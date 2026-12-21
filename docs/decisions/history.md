@@ -78979,6 +78979,20 @@ So `main` was described as red for two reasons; it is red for **four**, and
 links 33–52 had no local evidence of any kind while H45 was open. 50 of the 52
 links pass on this branch; the two that fail are both govulncheck.
 
+**Updated after the fact, same day:** H45 landed as #1285 (squash `1acdf0b9`)
+and cleared **both** govulncheck links, the `golang.org/x/text` bump included,
+so the engine finding above is closed rather than open — it is recorded here for
+how it was found, not as outstanding work. This branch was rebased onto it. Two
+consequences worth keeping: the rebase was needed because #1285 and this entry
+both appended to this file, which is **H18 (#983)** exactly — the append-only
+driver lives in `.git/config`, GitHub never sees it, so the server-side merge
+had no such option and went `CONFLICTING` with zero check runs. And with
+govulncheck passing, the chain reached further still and exposed a **fourth**
+decay failure behind it: `Container vulnerability scan (Trivy)`, 2 HIGH musl
+CVEs in the `alpine:3.20` runtime base, filed by H45's owner as **H49 (#1286)**.
+That is the pattern this entry is really about — each fix to a red `main`
+reveals the next link's state for the first time.
+
 **The lesson is the chain, not any one suite.** One `&&` chain reports only its
 first failure, so a red `main` hides an unknown number of further reds, and
 "I fixed the failing check" never implies "the chain is green" — it does not
