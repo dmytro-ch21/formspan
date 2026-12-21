@@ -3,6 +3,8 @@ import { BackHandler, Platform } from 'react-native';
 import { useNavigation, useNavigationContainerRef, useRoute, useSegments } from 'expo-router';
 import { NativeTabs } from 'expo-router/unstable-native-tabs';
 
+import { useLayoutCanvas } from '@/lib/useLayoutCanvas';
+
 import { vola } from '@/constants/Colors';
 import { useAccent } from '@/lib/AccentProvider';
 import { PlatformTopInsetContext } from '@/lib/headerInset';
@@ -81,6 +83,7 @@ type TabRouteNavigation = {
 export default function TabLayout() {
   const { ready } = useModules();
   const accent = useAccent();
+  const canvas = useLayoutCanvas();
   // Called on every render, unconditionally — same rule as `useAccent()` and
   // `useModules()` above: a hook cannot sit after the `if (!ready)` return
   // below without breaking React's hook-order contract the moment `ready`
@@ -239,7 +242,36 @@ export default function TabLayout() {
         }}
       >
         {TABS.map(({ name, title, icon }) => (
-          <NativeTabs.Trigger key={name} name={name}>
+          <NativeTabs.Trigger
+            key={name}
+            name={name}
+            // **The horizontal half of the safe area, which NativeTabs does not
+            // supply to a tab's CONTENT.** `app/_layout.tsx` pads every pushed
+            // Stack screen by `insets.left`/`insets.right` and deliberately
+            // exempts `(tabs)` — because the tab BAR is a real
+            // `UITabBarController` that insets itself, and padding it from
+            // outside would inset it twice. That exemption is right for the bar
+            // and leaves the content with nothing, which is this prop.
+            //
+            // Read from the installed `expo-router@57.0.23` rather than
+            // assumed: `NativeTabsView.android.js` wraps a tab's content in
+            // `<SafeAreaView edges={{ bottom: true }}>` — left and right are
+            // not among them — and `NativeTabsView.shared.js`'s `ScreenContent`
+            // applies `options.contentStyle` to the content View, which is the
+            // lever here. `NativeTabTriggerProps['contentStyle']` admits
+            // `paddingLeft`/`paddingRight` explicitly (`types.d.ts`).
+            //
+            // Padding the container rather than each element is what reaches
+            // the absolutely-positioned controls too: Yoga positions an
+            // absolute child against its containing block's PADDING box, so
+            // Today's and Workouts' floating buttons at `right: 16` become 16pt
+            // from the reserved edge instead of 16pt from the screen edge,
+            // without either screen being edited.
+            //
+            // Zero on every phone shipping today — both insets are 0 in
+            // portrait, and the tab screens' own `Spacing.gutter` is unchanged.
+            contentStyle={{ paddingLeft: canvas.insets.left, paddingRight: canvas.insets.right }}
+          >
             <NativeTabs.Trigger.Icon
               src={tabIconSource(icon, sources, Platform.OS)}
               renderingMode={tabIconRenderingMode(Platform.OS)}

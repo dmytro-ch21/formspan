@@ -5,6 +5,7 @@ import { Text, View } from '@/components/Themed';
 import { vola } from '@/constants/Colors';
 import { useAccent } from '@/lib/AccentProvider';
 import { clampTimeOfDay, formatPlanTime, TIME_OF_DAY_PRESETS } from '@/lib/planTime';
+import { MODAL_ORIENTATIONS } from '@/lib/modalOrientations';
 
 /**
  * "What time, roughly?" — N126/#520's mobile entry point for
@@ -61,7 +62,7 @@ export function PlanTimeSheet({
   }
 
   return (
-    <Modal
+    <Modal supportedOrientations={MODAL_ORIENTATIONS}
       visible={visible}
       animationType="slide"
       presentationStyle="pageSheet"

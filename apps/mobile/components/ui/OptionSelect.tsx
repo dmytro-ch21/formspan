@@ -14,6 +14,7 @@ import { Typography } from '@/constants/Typography';
 import { useAccent } from '@/lib/AccentProvider';
 import { useLayoutCanvas } from '@/lib/useLayoutCanvas';
 import type { GuideEntry } from '@/lib/setGuide';
+import { MODAL_ORIENTATIONS } from '@/lib/modalOrientations';
 
 /**
  * A compact "what is this set" control — a label, its current answer, and a
@@ -276,7 +277,7 @@ function Popover({
     : {};
 
   return (
-    <Modal
+    <Modal supportedOrientations={MODAL_ORIENTATIONS}
       visible={anchor !== null}
       transparent
       animationType="fade"

@@ -61,6 +61,7 @@ import {
 } from '@/lib/modules';
 import { useAuthToken } from '@/lib/useAuthToken';
 import { PRESS_OPACITY } from '@/constants/Motion';
+import { MODAL_ORIENTATIONS } from '@/lib/modalOrientations';
 
 /**
  * The Library — **one** library.
@@ -1264,7 +1265,7 @@ export default function LibraryScreen() {
           box — whether or not it is showing. `shownFacet` rather than
           `openFacet` so the subtree survives the dismissal animation. */}
       {shownFacet !== null && (
-      <Modal
+      <Modal supportedOrientations={MODAL_ORIENTATIONS}
         visible={openFacet !== null}
         animationType="slide"
         transparent
@@ -1422,7 +1423,7 @@ export default function LibraryScreen() {
         already does, and review caught this sheet skipping it.
       */}
       {shownExtras && (
-      <Modal
+      <Modal supportedOrientations={MODAL_ORIENTATIONS}
         visible={openExtras}
         animationType="slide"
         transparent

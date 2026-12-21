@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import { useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets, type EdgeInsets } from 'react-native-safe-area-context';
 
@@ -90,7 +91,7 @@ export type LayoutCanvas = {
   height: number;
   /** `regular` once the window is wide enough for a two-across layout. */
   widthClass: SizeClass;
-  /** `compact` whenever the window is shorter than it is tall-ish — see below. */
+  /** `compact` whenever the window is shorter than `REGULAR_HEIGHT_FROM` (600pt). */
   heightClass: SizeClass;
   /** Strictly wider than tall. Not a proxy for "open": the cover display rotates too. */
   landscape: boolean;
@@ -98,7 +99,17 @@ export type LayoutCanvas = {
   insets: EdgeInsets;
   /**
    * Standard horizontal screen padding with the safe-area inset already added,
-   * per side. Use this instead of a hardcoded gutter for anything anchored to a
+   * per side.
+   *
+   * **Use this for content the root padding does NOT reach, not everywhere.**
+   * `app/_layout.tsx` already pads every pushed Stack screen by the horizontal
+   * insets, and `app/(tabs)/_layout.tsx` pads each tab's content the same way,
+   * so adding `gutter` inside either one applies the inset TWICE. What it is
+   * for is anything that escapes both — a React Native `<Modal>`, which is
+   * presented at window level and inherits neither — and screens that need the
+   * combined number in one place rather than a container's padding.
+   *
+   * Use it instead of a hardcoded gutter for anything anchored to a
    * screen edge.
    */
   gutter: { left: number; right: number };
@@ -140,16 +151,25 @@ export function useLayoutCanvas(): LayoutCanvas {
   const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
 
-  return {
-    width,
-    height,
-    widthClass: width >= REGULAR_WIDTH_FROM ? 'regular' : 'compact',
-    heightClass: height >= REGULAR_HEIGHT_FROM ? 'regular' : 'compact',
-    landscape: width > height,
-    insets,
-    gutter: {
-      left: SCREEN_GUTTER + insets.left,
-      right: SCREEN_GUTTER + insets.right,
-    },
-  };
+  // Memoised so the returned object is reference-stable between renders.
+  // Nothing today puts it in a dependency array — every caller reads scalars
+  // off it — but an un-memoised literal is a trap for the first `useEffect`
+  // or `useMemo` that does, and it would misfire on every render rather than
+  // on a real canvas change. `useSafeAreaInsets` already returns a stable
+  // object, so `insets` is a sound dependency.
+  return useMemo(
+    () => ({
+      width,
+      height,
+      widthClass: width >= REGULAR_WIDTH_FROM ? 'regular' : 'compact',
+      heightClass: height >= REGULAR_HEIGHT_FROM ? 'regular' : 'compact',
+      landscape: width > height,
+      insets,
+      gutter: {
+        left: SCREEN_GUTTER + insets.left,
+        right: SCREEN_GUTTER + insets.right,
+      },
+    }),
+    [width, height, insets],
+  );
 }
