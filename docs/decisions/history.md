@@ -78665,6 +78665,195 @@ EAS Build's default image for SDK 57 is `macos-tahoe-26.5-xcode-26.6` — Xcode
 26.6, which does not trap. The crash is a property of *this Mac's* Xcode 27,
 not of the app, so a cloud build has been shippable throughout.
 
+## 2026-12-21 — H45 (#1274): the Go toolchain directive aged past four stdlib advisory batches, and the first thing it broke was somebody else's PR
+
+`backend/go.mod` and `engine/go.mod` both declared `go 1.26.8`. Measured today on
+a clean checkout of `origin/main` (`1b5e87aa`), with the exact command and pin
+CI runs — `go run golang.org/x/vuln/cmd/govulncheck@v1.7.0 ./...`, not `@latest`:
+
+- `backend/`: **16 reachable vulnerabilities from the Go standard library**,
+  plus 2 in imported packages and 2 in required modules that the call graph does
+  not reach.
+- `engine/`: **15 reachable**, from the standard library *and one module* —
+  `golang.org/x/text@v0.39.0` (GO-2026-6629, a panic parsing crafted input in
+  `x/text/secure/precis`), reached at
+  `engine/internal/worker/workspace.go:444` through pgx's connection setup. **No
+  Go version change clears that one**, and the ticket did not mention it.
+
+govulncheck prints `exit status 3` on a finding; the `go run` wrapper the script
+actually invokes exits **1**. Both are non-zero and both were observed — the
+distinction matters only if you are matching on the number.
+
+Every stdlib finding reports `Found in: <pkg>@go1.26.8` and a `Fixed in:` of
+`go1.26.9`, `.10`, `.11` or `.12` — **four separate advisory batches**, none of
+which anyone had to do anything wrong to accumulate. The traces are ordinary
+handler code: `apihttp.conditionalWriter.Write` → `http.response.Write`,
+`apihttp.compressWriter.Write` → `gzip.Writer.Write` →
+`http.response.WriteString`, `session.Handler.Delete` →
+`http.response.WriteHeader`. `net/http`, `mime/multipart`, `net/textproto`,
+`crypto/tls` and `crypto/x509` are all in the set.
+
+**The fix is one line per module, plus one dependency:** `go 1.26.8` →
+`go 1.26.12` in both `go.mod`s, and `golang.org/x/text` v0.39.0 → v0.41.0 in
+`engine/` (`backend/` was already there; `go mod tidy` carried
+`golang.org/x/sync` 0.21.0 → 0.22.0 with it). After: **both modules report `No
+vulnerabilities found.` and exit 0** — not merely a lower count, and not only the
+reachable ones, since the import-level and module-level findings cleared too.
+
+The apparatus is known to be able to fail, three ways rather than by assertion:
+the same command on the same checkout minutes earlier exited non-zero in both
+modules; re-running it against `origin/main`'s extracted modules on go1.26.8
+reproduced 16 and 15; and a scratch module containing nothing but `go 1.26.8` and
+one `net/http` call reports 14 stdlib vulnerabilities and `exit status 3`.
+
+### What this entry exists to correct — including its own first draft
+
+The premise this work started from was *"`main` has been red on this for 82
+days"*. That is **false**, and the first draft of this entry replaced it with a
+second claim that was *also* false. Both are recorded here because the second one
+is the more instructive mistake.
+
+**What is true:** `main`'s last `ci.yml` run is 2026-09-30 (`1b5e87aa`), and it
+*is* red — but the failing job is `Mobile (Expo)`, at `expo install --check` (the
+Expo dependency drift, H44/#1273). `Backend (Go)` on that same run was **green,
+both govulncheck steps and the Docker build included**, read step by step rather
+than inferred from the job's conclusion. go1.26.9 is dated 2026-10-08, after that
+run. So this never failed on `main`.
+
+**What the first draft then claimed, and what is wrong with it:** that *"there is
+no run that records it"*, and that the failure was waiting for *"whichever PR
+unblocked the Expo drift"* to inherit it. Neither survives contact with the PR
+list. **PR #1275 (`n582-testflight`) has four CI runs on 2026-11-27 whose
+`Backend (Go)` job failed at `Vulnerability scan (govulncheck)`** — 45914582126,
+45916270459, 45916681772, 45917294590. It had already surfaced, on a real PR,
+three weeks before #1274 was even filed. Two of this repo's own rules caught
+that draft, and both are rules it already had: *absence is not evidence* (I had
+searched `main`'s runs and read the empty result as "nowhere"), and *a check that
+could not succeed, because its subject had ceased to exist* — `gh run list
+--branch main` cannot show a failure that only ever happened on a branch.
+
+Two smaller corrections of the same kind: *"`main` has had no CI run in 82
+days"* is overbroad — no **`ci.yml`** run, but `codeql.yml` ran weekly and
+`content-snapshot.yml` daily against `1b5e87aa` throughout. And the first draft
+said the follow-up below had been "filed" before it had been; it is **H48
+(#1282)** now, which is the only reason that sentence is true.
+
+**The durable point survives all three corrections, and is why this is worth the
+space.** Nothing re-asks the question on a schedule. A green `Backend (Go)` is a
+statement about the standard library *as understood on the day it ran*, it does
+not stay true, and nothing re-evaluates it while a branch is quiet. The failure
+therefore does not land where the cause is — it lands on whoever pushes next, and
+on 2026-11-27 that was a TestFlight PR with no Go files in it at all. **Any repo
+pinning an exact Go patch acquires a scheduled failure whose date it cannot see.**
+
+### `backend/Dockerfile` is now pinned to the exact patch, reversing this PR's own first answer
+
+The ticket asks that `go.mod`, CI and `backend/Dockerfile` pin the same Go
+version, verified by reading all three. Read:
+
+- `backend/go.mod` → `go 1.26.12`; `engine/go.mod` → `go 1.26.12`.
+- CI needs **no edit**: all three workflows that install Go (`ci.yml:53`,
+  `codeql.yml:75`, `content-snapshot.yml:63`) resolve it with
+  `go-version-file: backend/go.mod`, so the directive *is* the CI pin. `ci.yml`'s
+  engine steps run in the same job under the same `setup-go`, so `engine/` gets
+  the same toolchain.
+- `backend/Dockerfile` → **`FROM golang:1.26.12-alpine`**.
+
+**It was `FROM golang:1.26-alpine` until review, and the argument for keeping it
+floating was wrong in a way worth recording**, because it is the plausible answer.
+That argument ran: the official images set `GOTOOLCHAIN=local`, so a base *behind*
+the directive cannot fetch a toolchain and fails loudly rather than shipping an
+old stdlib — measured, against a real stale base (`golang:1.26-bookworm`,
+go1.26.7, `--network none`):
+
+```
+go: go.mod requires go >= 1.26.12 (running go 1.26.7; GOTOOLCHAIN=local)
+```
+
+That part is true and still is. **What it misses is the other direction.** A
+floating tag can also run *ahead*: the moment go1.26.13 ships, a fresh pull builds
+the deployed binary against .13 while CI tested and scanned .12, and **nothing
+reports that at all** — which is precisely the "CI and the image disagree" state
+#1274 was filed on. One direction fails loudly, the other is silent, and a guard
+that only covers the loud one is not a guard.
+
+The stated benefit did not survive either: floating was supposed to pick up future
+stdlib batches "with no edit at all", but CI's govulncheck scans the **directive's**
+toolchain, so the next batch turns it red and forces a `go.mod` edit regardless.
+Floating saves no work; it only gives up reproducibility. The two lines move
+together, in one commit, and govulncheck says when.
+
+### Verified
+
+- `check:govulncheck-api` and `check:govulncheck-engine`: exit 0, `No
+  vulnerabilities found.` in both, against non-zero before.
+- `pnpm run test:api:all` with `TEST_DATABASE_URL` set (local Colima Postgres,
+  its own `vola_test_h45` database, all 99 migrations applied): **exit 0, exactly
+  one skip — `TestLiveComplete`**, the one the gate accounts for. Re-run twice
+  more with `GOFLAGS=-count=1`, because `scripts/check-api-tests.py` does not pass
+  `-count=1` and the first pass reported packages as `(cached)`: same result both
+  times, no second skip. The toolchain actually used was `go1.26.12 darwin/arm64`
+  (the host `go` is 1.26.1; `GOTOOLCHAIN=auto` fetched the directive's version).
+- `docker build -f backend/Dockerfile backend`: **fails on this host, and it is
+  the OOM the ticket anticipated, not the bump.** Steps 1–5 pass — including
+  `FROM` and `RUN go mod download`, i.e. *every step that consumes the `go`
+  directive*. `RUN go build` then dies with
+  `anthropics/anthropic-sdk-go: .../compile: signal: killed` (and
+  `openai-go/v3` likewise on a second run): the compiler OOM-killed inside this
+  host's **2 CPU / 2 GiB** Colima VM (`~/.colima/default/colima.yaml`, read, not
+  assumed). Confirmed as memory rather than inferred: the identical source and
+  base image, with compile parallelism dropped to `GOFLAGS=-p=1`, **builds
+  cleanly** on go1.26.12. CI's `Build Docker image` step is the evidence for the
+  default-parallelism path.
+- `pnpm run verify`: **cannot complete on any branch in this repo today**, and
+  does not here. It is one `&&` chain, and it stops at **link 26 of 52,
+  `check:expo-compat`** — the Expo SDK-57 drift, H44/#1273, which fails
+  identically on untouched `main`. The remaining links were run as `&&` chains
+  from there: links 27–42 all pass (`fmt`/`vet`/`build` and **both govulnchecks**
+  for `backend/` and `engine/`, `test:contract`, `test:engine`, `lint:openapi`,
+  `lint:mobile`, `check:lint-ratchet`, `check:rntl-awaits`), **link 43
+  `test:mobile` fails** — 10 of 6,416 tests, all in
+  `apps/mobile/lib/__tests__/healthConnectSync.test.ts` (H47/#1281, a third
+  aged-out clock) — and links 44–52 (`typecheck:mobile`, the brand checks, and
+  web and admin lint/typecheck/test), run as their own chain, **all pass**. So the
+  only two reds in the entire 52-link chain are 26 and 43.
+
+**Neither red can have originated here, and the proof is tree identity rather
+than reproduction.** `git diff origin/main HEAD -- apps/ package.json
+pnpm-lock.yaml pnpm-workspace.yaml scripts/check-expo-compat.py` is empty, and
+`apps/` and `scripts/` hash to the same git tree objects on this branch as on
+`origin/main` (`9dc91ff4…`, `bc4844c4…`). Both failing checks read only those
+trees, so subject and checker are byte-identical to `main`.
+
+**`main` therefore does not go green when this lands.** Three unrelated reds have
+to clear — H44 (#1273, Expo drift), this one, and H47 (#1281) — and all three are
+time-decay, none caused by anyone's code. H46 (#1276) is the adjacent observation
+that `check:verify-chain` cannot see workflow-only gates, which is part of why
+this went unnoticed.
+
+### Gap this leaves
+
+**Nothing re-asks the question on a schedule**, which is the mechanism above and
+is not fixed by bumping a version. Filed as **H48 (#1282)**: a `schedule:`
+trigger running only the two govulncheck steps against `main`, so a latent
+failure becomes a dated one. It is not done here because `.github/workflows/**`
+is a human-gate path in `.vola-agent/policy.json`, and because a scheduled
+workflow that silently stops firing is indistinguishable from one that keeps
+passing — it needs the "can it fail / can it pass" treatment in its own right,
+not a trigger bolted on at the end of a dependency bump.
+
+#1282 also carries a second toolchain pin this PR deliberately did not touch:
+`engine/internal/worker/sandbox.go:33` sets
+`DefaultSandboxImage = "golang:1.26-bookworm"`, and the comment above it claims
+that image carries the same toolchain as `go.mod`. A floating minor tag only
+equals the directive when freshly pulled, and the copy cached on this host is
+go1.26.7, which cannot build either module. Nothing outside that package's tests
+calls `RunSandboxed` today, so the blast radius is small — but the comment
+asserts an invariant nothing checks, which is how this ticket started.
+
+And Go 1.26 stops receiving patches when 1.28 ships. After that neither a pinned
+nor a floating base helps, so the move to 1.27 is separate, dated work.
+
 ## Open items / known gaps as of this entry
 
 - **N167: stuck sync rows report nothing off the device.** No count, age or

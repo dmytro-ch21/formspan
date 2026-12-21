@@ -1,7 +1,30 @@
 # Builds every binary under cmd/* into /app/bin/. Railway services all use
 # this same image; which binary actually runs is decided per-service by the
 # start command in the matching railway/*.toml (see railway/api.toml).
-FROM golang:1.26-alpine AS build
+#
+# The patch version is PINNED, and it must move in the same commit as the `go`
+# directive in go.mod -- the two are one decision, not two.
+#
+# Why pinned rather than a floating `golang:1.26-alpine`: this image's toolchain
+# is where the DEPLOYED BINARY's standard library comes from, while CI tests and
+# scans whatever `go-version-file: backend/go.mod` resolves to. A floating tag
+# can drift in BOTH directions away from that:
+#
+#   * Behind the directive -- caught loudly. The official golang images set
+#     GOTOOLCHAIN=local, so the image cannot fetch a toolchain to cover the gap
+#     and `go mod download` fails by name:
+#       go: go.mod requires go >= 1.26.12 (running go 1.26.7; GOTOOLCHAIN=local)
+#     (Reproduced against a real stale base, go1.26.7, with --network none.)
+#   * AHEAD of the directive -- SILENT, and this is the case that decided it.
+#     The moment go1.26.13 ships, a fresh pull builds the deployed binary with
+#     .13 while CI tested and scanned .12. Nothing anywhere reports that, and it
+#     is exactly the "CI and the image disagree" state H45 (#1274) was filed on.
+#
+# Floating buys nothing to offset that. CI's govulncheck scans the DIRECTIVE's
+# toolchain, so the next stdlib advisory batch turns it red and forces a go.mod
+# edit regardless -- a floating base saves no work, it only gives up
+# reproducibility. Bump both lines together; govulncheck will tell you when.
+FROM golang:1.26.12-alpine AS build
 
 WORKDIR /src
 
