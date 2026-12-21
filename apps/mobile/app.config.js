@@ -40,7 +40,14 @@ module.exports = () => ({
     name: "VOLA",
     slug: "vola",
     version: "1.0.0",
-    orientation: "portrait",
+    // Unlocked for N584 (#1278). Apple's foldable iPhone presents three
+    // canvases — folded cover display, open inner display in portrait, and open
+    // inner display in landscape — and the app is expected to fill whichever it
+    // is on. A portrait lock makes two of the three unreachable. Note that on
+    // iOS 27 an orientation lock is a *preference* in several contexts anyway,
+    // so this was already a weaker guarantee than it reads as; the layout now
+    // handles the canvas it is given instead of asserting one.
+    orientation: "default",
     icon: "./assets/images/icon.png",
     scheme: "vola",
     userInterfaceStyle: "dark",

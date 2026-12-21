@@ -79283,6 +79283,149 @@ time in 83 days** — the same shape as H47 (#1281) on the mobile side. Neither
 was a new bug; both were an old one becoming visible once the failure in
 front of it moved.
 
+## 2026-12-21 — N584 (#1278): the adaptive-layout foundation, before any screen needs it
+
+Apple's foldable iPhone presents **three** canvases rather than one — folded cover
+display, open inner display in portrait, open inner display in landscape — and
+expects an app to fill whichever it is on. VOLA could fill one of the three, and
+this entry records what was measured about why, what was built, and what was
+deliberately not built yet.
+
+**The whole Duo-specific API surface is Expo SDK 58**, and this repo is on
+`expo@~57.0.22`. `expo-hinge` (posture), `react-native-reserved-regions` (the
+fold's own rectangle), `ArrangementView`, `NativeTabs preferredPlacement`,
+`SplitView` and `useVerticalBarEdgeIOS` are all gated behind that upgrade, which
+is filed as N585 (#1279); the per-canvas adaptation that uses them is N586
+(#1280). So this ticket is deliberately the part that needs **none** of it, and
+would be needed whatever the upgrade's timing.
+
+### What was measured on `origin/main` at 1b5e87aa, not assumed
+
+- `app.config.js` set `orientation: "portrait"`, and there are **zero** runtime
+  `ScreenOrientation.lockAsync` calls — one line was the entire lock.
+- **No responsive layer existed at all.** `useWindowDimensions` appeared in 4
+  files of ~247 (80 routes, 167 components), `Dimensions.get` in 2, and
+  `isTablet` / `breakpoint` / `Platform.isPad` in **0**.
+- **Horizontal safe-area insets were never read anywhere**: 12 reads of
+  `insets.top`, 10 of `insets.bottom`, **0** of `insets.left` or `insets.right`.
+  The inner display reserves roughly 84pt down one side for the system's vertical
+  bar, so every edge-anchored control was going to sit under it — and nothing in
+  the suite could have said so, because no test renders at a width that reserves
+  anything.
+- Hardcoded pixel widths are icon-sized only (28–56). There is no fixed layout
+  container anywhere, which is why this is a foundation to add rather than a mess
+  to undo.
+- The tab bar is already `NativeTabs`, a real `UITabBarController`. Expo's guide
+  warns that hand-built JS tab bars "will have a hard time" following system
+  placement; this repo had already moved off one, so nothing needed undoing.
+
+### What was built
+
+`apps/mobile/lib/useLayoutCanvas.ts` — one hook returning the window size, a
+`compact`/`regular` width and height class, `landscape`, the raw insets, and
+`gutter`: the screen's standard 20pt padding **with the horizontal inset already
+added, per side**. `gutter` is the part that matters, because it makes the
+reserved strip handled by construction rather than by each caller remembering.
+
+Three things about it are worth stating because they are the parts a later
+session is most likely to get wrong:
+
+- **`REGULAR_WIDTH_FROM` is this repo's threshold, not Apple's.** Apple does not
+  publish where it flips a size class, and the inner display's point dimensions
+  are, as of writing, available only from third-party write-ups this repo has not
+  checked against hardware. So the number is justified by two things that *can*
+  be checked — it is above every shipping iPhone's portrait width (440pt on the
+  16 Pro Max), so no device in use changes class and no existing screen moves;
+  and it is the width at which VOLA's cards fit two-across at a readable measure,
+  which is the only question a VOLA screen asks of it. A test pins the first
+  half. **When the Duo simulator can actually be instantiated here, measure the
+  real widths and correct the comment** rather than leaving an unverified number
+  reading as a measured one.
+- **`landscape` is not a proxy for "open".** A rotated cover display is landscape
+  *and* compact, and a test holds that pose specifically, because collapsing the
+  two would answer every "is it unfolded?" question wrongly in exactly that case.
+- **Which side the vertical bar takes follows the camera, not the writing
+  direction.** Both sides are read everywhere. A layout that assumes a trailing
+  edge is wrong in half the poses and wrong in the other half under RTL, and the
+  gutter test drives `left` and `right` to *different* non-zero values for that
+  reason — a symmetric fixture cannot tell a correct implementation from one that
+  reads `insets.left` twice.
+
+Also: the portrait lock is gone; `app/_layout.tsx` applies the horizontal insets
+once, at the root `Stack`'s `contentStyle`, instead of in 80 routes; and the two
+`Dimensions.get('window')` call sites are gone.
+
+**The tab shell is exempt from that root padding, deliberately.** `NativeTabs`
+applies the safe area to its own bar natively, and padding it from outside as
+well would inset the bar twice and leave it floating off the edge it is supposed
+to sit on. `(tabs)` therefore overrides `contentStyle` with the background alone.
+
+### The two `Dimensions.get` sites were the same mistake in different flavours
+
+Worth separating, because only one of them looks wrong on reading:
+
+- `components/TrainingSummary.tsx` computed its grid-width seed at **module
+  scope**. That is not "stale after a resize" — it was evaluated once at the
+  first import and could never be right again on a device whose window changes
+  size at all. The seed paints the frame before `onLayout` fires, which is every
+  mount and every span change, so on a foldable the first frame after unfolding
+  came up sized for the folded window. It is now a function of the live canvas,
+  and it takes the live gutters rather than a hardcoded 40, which is the other
+  half of the same fix: on a canvas that reserves one side the two gutters are no
+  longer equal.
+- `components/ui/OptionSelect.tsx` read it in a component body. That **re-reads
+  on every render**, which is exactly why it reads as safe and is not: reading
+  cannot *cause* a render, so a popover already open when the window changed kept
+  positioning itself against the window it opened in. Its horizontal clamp now
+  also clamps against the safe edges rather than the window's, so the card stops
+  short of the reserved strip instead of sliding under it.
+
+### Found while verifying, and not caused by this branch
+
+**Mobile suites were already failing on pristine `origin/main`, and CI has never
+reported it.** Confirmed by restoring this worktree to `origin/main` and running
+them there; the work was WIP-committed first and restored by checkout
+afterwards, then re-run to confirm the restore rather than grepped.
+`healthConnectSync`, `trackerModel`, `trackerTapLabels`, `trackerCard` and
+`trackerTapList` hardcode August 2026 dates and freeze no clock
+(`grep -c 'setSystemTime\|useFakeTimers'` is **0** in all five) — the H43/#1262
+class, come due.
+
+**The count is not stable within a single day, and that turned out to be the
+more useful half of the finding.** The first run gave 5 suites / 31 tests; a run
+a few hours later the same day, with nothing changed in between, gave **1 suite /
+10 tests**. The four tracker suites are **time-of-day** sensitive rather than
+merely date-sensitive — the N77 assertion that failed expected `last at 23:58`,
+which is a clock-of-day fact, not a calendar one. Only `healthConnectSync` fails
+consistently, and its 10 failing test names are identical on this branch and on
+pristine `origin/main`, checked name for name. So a count taken once is not a
+measurement of this problem, and a CI re-run that appears to fix it will have
+fixed nothing.
+
+The reason CI is silent about them is the part worth keeping: the
+`Mobile (Expo)` job fails *earlier*, at `expo install --check` (H44, #1273), so
+it never reaches the test step. The moment H44 goes green these 31 become that
+job's new failure, and H44 will look as though it did not work. Recorded on
+#1262 with the measurement so nobody re-derives it.
+
+### What this leaves open
+
+- **Nothing here has been seen on the device.** The iPhone Duo simulator device
+  type exists under Xcode 27.2 and the iOS 27.2 runtime was downloaded for this
+  ticket, but `simctl create` still refuses the pairing with
+  `Incompatible device` (the device type reports a minimum runtime of 27.1, so
+  the version alone does not explain it). Both device criteria on #1278 are
+  therefore outstanding, and the evidence latch will correctly hold the ticket
+  open on merge.
+- **Unlocking the orientation makes landscape reachable on every existing phone
+  too**, and no screen has ever rendered in it. The hook is what a screen needs
+  to cope; it is not itself a claim that any screen does. That is N586's work,
+  and the honest state until then is that landscape is reachable and unexamined.
+- `REGULAR_HEIGHT_FROM` currently equals `REGULAR_WIDTH_FROM`. That is a
+  placeholder that happens to read correctly for today's devices, not a measured
+  boundary, and it should be revisited the first time a screen actually branches
+  on height.
+
 ## Open items / known gaps as of this entry
 
 - **N167: stuck sync rows report nothing off the device.** No count, age or

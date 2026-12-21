@@ -6,6 +6,7 @@ import { initVoice } from '@/lib/voice';
 import { clearSessionToken } from '@/lib/session';
 import { useResumeSignOutGuard } from '@/lib/authResume';
 import { useReducedMotion } from '@/lib/useReducedMotion';
+import { useLayoutCanvas } from '@/lib/useLayoutCanvas';
 
 import { AccentProvider, useAccent } from '@/lib/AccentProvider';
 import { ModulesProvider } from '@/lib/ModulesProvider';
@@ -344,6 +345,7 @@ function RootLayoutNav() {
 // default near-black — the app has one palette.
 function RootStack() {
   const accent = useAccent();
+  const canvas = useLayoutCanvas();
   // Three states, not two, and the `?? false` is the whole point: `null` means
   // the OS has not answered yet, and the first push can easily happen before it
   // does. Treating `null` as "reduced" would silently replace the platform
@@ -372,12 +374,39 @@ function RootStack() {
           headerShadowVisible: false,
           headerTintColor: accent.accent,
           headerTitleStyle: { color: vola.text },
-          contentStyle: { backgroundColor: vola.bg },
+          // Horizontal safe-area insets applied once, here, rather than in each
+          // of 80 routes (N584, #1278). On every shipping iPhone in portrait
+          // both are 0, so this is a no-op on hardware anyone is holding today;
+          // it earns its keep on the two canvases that DO reserve horizontal
+          // space — a notched phone in landscape, now reachable because the
+          // portrait lock is gone, and the foldable's inner display, which
+          // reserves a strip down whichever side the camera is on.
+          //
+          // Both sides are read. Which side is reserved follows the camera, not
+          // the writing direction, so assuming a trailing edge is wrong in half
+          // the poses and wrong the other half under RTL.
+          contentStyle: {
+            backgroundColor: vola.bg,
+            paddingLeft: canvas.insets.left,
+            paddingRight: canvas.insets.right,
+          },
         }}
       >
         {/* `title` is never shown (the header is hidden) but it is what the
             next screen's back button says — without it that reads "(tabs)". */}
-        <Stack.Screen name="(tabs)" options={{ headerShown: false, title: 'Today' }} />
+        {/* The tab shell is deliberately exempt from the horizontal padding
+            above. `NativeTabs` is a real `UITabBarController`, which applies the
+            safe area to its own bar and content; padding it from outside as well
+            would inset the bar twice and leave it floating off the edge it is
+            supposed to sit on. */}
+        <Stack.Screen
+          name="(tabs)"
+          options={{
+            headerShown: false,
+            title: 'Today',
+            contentStyle: { backgroundColor: vola.bg },
+          }}
+        />
         <Stack.Screen name="sign-in" options={{ title: 'Sign in' }} />
         <Stack.Screen name="sign-up" options={{ title: 'Create account' }} />
         <Stack.Screen name="forgot-password" options={{ title: 'Reset password' }} />

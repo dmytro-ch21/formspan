@@ -25074,3 +25074,47 @@ No native rebuild is needed.
   `TestAnOutageAndAnExhaustedAllowanceAreDistinguishableByCode`.
 - **Not reachable:** the real endpoint at a real cap, and how the cap line and
   the refusal read together on a phone. Those need a device.
+
+## N584 — the app fills whichever canvas it is on (`apps/mobile/lib/useLayoutCanvas.ts`, #1278)
+
+Apple's foldable iPhone presents three canvases, and unlocking the orientation
+makes landscape reachable on every existing phone as well. Until N584 the app
+asserted one canvas; now it reacts to the one it is given. The scenarios below
+split cleanly into what a test can decide and what it cannot, and the split is
+most of the value here — **no test in this repo renders at a width that reserves
+horizontal space**, so nothing about the reserved strip is reachable from jest.
+
+- **Reachable (jest, `lib/__tests__/useLayoutCanvas.test.ts`, driving the window
+  and the insets directly):**
+  - the width class flips compact → regular when the window grows **under a
+    mounted hook**, and regular → compact when it shrinks again — both
+    directions, because a hook that latched on first sight would pass one and
+    fail the other;
+  - the threshold sits above every shipping iPhone's portrait width, so no
+    device in use is reclassified;
+  - the threshold value itself classifies as regular, so the boundary is not a
+    one-point gap;
+  - `landscape` is strictly wider-than-tall, a square window reads as portrait,
+    and a **rotated cover display is landscape AND compact** — the pose that
+    breaks any code treating landscape as a proxy for unfolded;
+  - `gutter` equals the plain 20pt gutter when nothing is reserved (every
+    current device in portrait, which is the assertion that says adding the hook
+    moves nothing today);
+  - `gutter` adds `left` and `right` **independently**, driven to different
+    non-zero values, and recomputes when an inset changes under a mounted hook.
+
+- **Worth adding to `tests/functional/` when the Duo simulator can be driven:**
+  - open the app folded, log a set, unfold mid-set, and confirm the set and the
+    rest timer survive rather than resetting;
+  - rotate the inner display on each tab and confirm the current screen is kept
+    rather than popping back to Today;
+  - with the device half-open, confirm nothing is rendered into the hinge;
+  - confirm no control sits under the system's vertical bar in either camera
+    orientation, and under RTL — the side follows the camera, not the writing
+    direction, so one pose is not evidence about the other.
+
+- **Not reachable, and needs a device or the Duo simulator:** whether the
+  in-workout path is still genuinely one-handed in the folded pose; whether any
+  of the 80 routes is visually broken in landscape, which none has ever rendered
+  in; and whether the width threshold matches the hardware's real point width,
+  which is currently this repo's own number rather than a measured one.
