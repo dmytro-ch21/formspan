@@ -18,7 +18,14 @@ import path from 'node:path';
 const MOBILE = path.resolve(__dirname, '..', '..');
 const read = (p: string) => fs.readFileSync(path.join(MOBILE, p), 'utf8');
 
-/** Every file under `app/` and `components/`, which is the whole surface. */
+/**
+ * Every file under `app/`, `components/` and `lib/` — the whole surface.
+ *
+ * `lib/` is in the list because leaving it out made the runtime-lock half of
+ * the orientation guard unfalsifiable: a mutation adding `ScreenOrientation` to
+ * `lib/sounds.ts` was not seen, and the test passed. The mutation check caught
+ * what the test could not.
+ */
 function sourceFiles(): string[] {
   const out: string[] = [];
   const walk = (dir: string) => {
@@ -33,6 +40,7 @@ function sourceFiles(): string[] {
   };
   walk('app');
   walk('components');
+  walk('lib');
   return out.sort();
 }
 
@@ -80,10 +88,19 @@ const CONTENT_STYLE_OVERRIDES: Record<string, string> = {
 const readsHorizontalInset = (src: string) =>
   /insets\.(left|right)/.test(src) || /useLayoutCanvas/.test(src) || /canvas\.gutter/.test(src);
 
-/** `<Modal` as JSX, not the several prose mentions of the tag in doc comments. */
+/**
+ * `<Modal` as a JSX TAG — not the several prose mentions of it in doc comments,
+ * and not a type name that merely starts with it.
+ *
+ * The tag must be followed by whitespace, `>` or end of line. A bare
+ * `includes('<Modal')` also matched `NonNullable<ModalProps[...]>` in
+ * `lib/modalOrientations.ts`, which reported that file as an unguarded modal —
+ * found when widening the scan, and a reminder that this detector could be
+ * fooled in the other direction too.
+ */
 function modalJsxLines(src: string): string[] {
   return src.split('\n').filter((line) => {
-    if (!line.includes('<Modal')) return false;
+    if (!/<Modal(\s|>|$)/.test(line)) return false;
     const t = line.trimStart();
     if (t.startsWith('*') || t.startsWith('//') || t.startsWith('/*')) return false;
     // A mention inside a code span is prose too — `…` quoting on the same line.
@@ -92,6 +109,24 @@ function modalJsxLines(src: string): string[] {
 }
 
 describe('horizontal safe-area insets', () => {
+  it('no orientation lock has come back, in config or at runtime', () => {
+    // **Nothing else in the repo checks this.** `check:expo-config`,
+    // `check:expo-native-config`, `check:agent-policy` and
+    // `check-health-permissions-parity` all parse `app.config.js` and not one
+    // of them contains the string `orientation` — so the load-bearing product
+    // change of N584 could be reverted, by a merge or by a hand that thought it
+    // was restoring a default, with every gate still green. Found by the
+    // pre-merge checker, which noticed the unlock was covered by zero checks.
+    const config = read('app.config.js');
+    expect(config).toMatch(/orientation:\s*'default'|orientation:\s*"default"/);
+    expect(config).not.toMatch(/orientation:\s*['"]portrait/);
+
+    // A runtime lock would defeat the config just as completely and is the
+    // likelier regression, since it reads as a per-screen decision.
+    const lockers = sourceFiles().filter((f) => /ScreenOrientation|lockAsync/.test(read(f)));
+    expect(lockers).toEqual([]);
+  });
+
   it('the root Stack pads every pushed screen by BOTH horizontal insets', () => {
     const src = read('app/_layout.tsx');
     expect(src).toMatch(/paddingLeft:\s*canvas\.insets\.left/);
