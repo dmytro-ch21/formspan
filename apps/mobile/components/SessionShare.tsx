@@ -25,6 +25,7 @@ import { getSessionCard, type SessionCardNumbers } from '@/lib/sessionCardApi';
 import { CARD_EXPORT_WIDTH, shareCard } from '@/lib/shareCard';
 import { useAuthToken } from '@/lib/useAuthToken';
 import { PressableScale } from '@/components/ui/PressableScale';
+import { MODAL_ORIENTATIONS } from '@/lib/modalOrientations';
 
 /**
  * Sharing a session's card, from wherever that session is on screen.
@@ -461,7 +462,7 @@ export function ShareCardHost({ share }: { share: SessionShare }) {
         <SessionCard ref={cardRef} data={card} width={360} />
       </RNView>
 
-      <Modal
+      <Modal supportedOrientations={MODAL_ORIENTATIONS}
         transparent
         animationType="fade"
         visible={previewing}
