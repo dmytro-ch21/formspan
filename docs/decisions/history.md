@@ -78854,6 +78854,192 @@ asserts an invariant nothing checks, which is how this ticket started.
 And Go 1.26 stops receiving patches when 1.28 ships. After that neither a pinned
 nor a floating base helps, so the move to 1.27 is separate, dated work.
 
+## 2026-12-21 — H44 (#1273): the fifth round of Expo patch drift, and the two further reds on `main` it uncovered
+
+`check:expo-compat` had been failing on clean `main` since 2026-09-30, so
+`verify` and CI's Mobile job were red for every open pull request in the repo.
+Seventeen `apps/mobile` packages had drifted behind what `expo@57` asks for.
+This is a **patch batch inside SDK 57, not an SDK upgrade** — the SDK 58 move is
+N585 (#1279) and stayed out of this.
+
+**This is the fifth round of the same chore**: H31 (#1141), H38 (#1243), H39
+(#1245), H41 (#1254), now H44. H41's batch landed on 2026-09-30 in #1263; eight
+weeks of Expo patches had accumulated on top of it by the time this was
+measured.
+
+### What moved
+
+`expo` 57.0.25 → 57.0.34, and sixteen others: `expo-auth-session` →57.0.17,
+`expo-camera` →57.0.6, `expo-constants` →57.0.25, `expo-crypto` →57.0.4,
+`expo-dev-client` →57.0.22, `expo-image-manipulator` →57.0.23,
+`expo-image-picker` →57.0.22, `expo-linking` →57.0.14, `expo-location` →57.0.24,
+`expo-router` →57.0.32, `expo-sharing` →57.0.27, `expo-splash-screen` →57.0.12,
+`expo-sqlite` →57.0.7, `expo-task-manager` →57.0.24, `expo-build-properties`
+→57.0.24, `jest-expo` →57.0.6.
+
+**`react-native` did NOT move**, which was the thing to check: `expo install
+--fix` is allowed to move it and here it did not. Read the diff rather than
+trusting the tool — dependabot's open #1271 wants `react-native` 0.86.3 →
+**0.88.1**, which SDK 57 does not ask for, so that PR would re-break this exact
+check in the opposite direction. It carries **zero** `expo-*` packages, so it
+overlaps this work not at all; it was deliberately left alone rather than
+rebased or absorbed.
+
+### `expo install --fix` exits 1 without having failed — and this is NOT new
+
+`--fix` bumped fifteen packages and then **aborted with exit 1** on
+
+```
+Cannot automatically write to dynamic config at: app.config.js
+Add the following to your Expo config  { "plugins": ["expo-sqlite"] }
+```
+
+**An earlier draft of this very entry called that new, and said
+`expo-sqlite@57.0.7` "now ships a config plugin". Both claims were false, and
+`frontend-reviewer` caught them by fetching and diffing the npm tarballs instead
+of taking the entry's word.** `expo-sqlite@57.0.3` — the version this repo was
+already on — ships a `plugin/` directory and `app.plugin.js` **byte-identical**
+to 57.0.7's, re-verified here with `npm pack` on both and `diff -r`. And the
+prompt is already in this file twice: the entries near lines 59980 and 74067,
+the second of which records the same exit 1 and the same suggestion, for five
+plugins. Whether to register any of them is an open decision, **N520 (#916)**,
+which this does not pre-empt.
+
+The correction is recorded rather than quietly swapped in, because the failure
+mode is the one this file exists to prevent: a plausible "new in this round"
+claim, written from a genuine local observation, that the sixth round would have
+trusted and re-derived. **Reading `--fix`'s console output tells you what it
+wants; only the registry tells you whether that is new.**
+
+What survives is narrower, and was measured here: because `--fix` aborts at that
+prompt, it **never reaches `devDependencies`** — `expo-build-properties` and
+`jest-expo` were still stale afterwards and were bumped by hand. So line 74067's
+rule stands with one addition: do not read `--fix`'s exit code, re-run `--check`
+afterwards, **and check `devDependencies` specifically**, because a run that
+stopped early looks identical to a complete one if you only read
+`dependencies`.
+
+The plugin was not registered. Read rather than assumed:
+`node_modules/expo-sqlite/plugin/build/withSQLite.js` writes a gradle/Podfile
+property only `if (value !== undefined)`, and with no props every one of its ten
+options is `undefined`. Registering it is a no-op today; `expo install --check`
+does not gate on it.
+
+### The permission trap did not reopen, and was checked rather than reasoned about
+
+`expo-location`'s plugin owns `NSMotionUsageDescription` through
+`motionUsagePermission`, and a plugin bump can change which keys a plugin claims
+— three App Store rejections in this project (camera, microphone, and
+`NSMotionUsageDescription`, ITMS-90683) trace to exactly that. So the resolved
+`Info.plist` was captured with `expo config --type introspect --json` **before
+and after** the bump and diffed key by key: **34 keys before, 34 after, nothing
+added, removed or changed.** `withLocation.js` claims the same four keys at the
+same lines with the same defaults in 57.0.24 as in 57.0.20. The bump is
+permission-neutral.
+
+**What that diff also records, and should not be mistaken for this bump's
+doing:** on `main` today `motionUsagePermission: false`, so
+`NSMotionUsageDescription` is **absent** from the resolved plist, and
+`UIApplicationSceneManifest` is absent too. Both are the pre-existing state this
+bump preserves exactly; their fixes are in flight in #1275 (N581/N582), which
+also touches `app.config.js`, `package.json`, `pnpm-lock.yaml` and
+`pnpm-workspace.yaml` and will therefore conflict with this. Nothing here tried
+to fix either — a dependency bump is the wrong place to change a purpose string.
+
+### Two more reds on `main`, found by running the links the chain never reaches
+
+**`verify` does NOT reach `test:mobile` on this branch, and an earlier draft of
+this entry wrongly implied it did** — it said fixing `check:expo-compat` "let
+`verify` walk further down its `&&` chain" and so surfaced the suite failure.
+`ac-verifier` caught it. `verify` stops at **`check:govulncheck-api`**, link 32
+of 52, which is **H45 (#1274)**; `test:mobile` is link 43 and never starts. H47
+was found by running the mobile suite **directly**, not by `verify` getting
+further. The distinction matters because the false version implies `verify` goes
+green once H47 lands, and it does not — H45 is upstream of it.
+
+With that corrected, what the links past link 32 actually show, each run by hand
+because nothing in the chain can reach them while H45 is open:
+
+- **H47 (#1281)** — `lib/__tests__/healthConnectSync.test.ts` fails 10 of its 46
+  tests. Verified pre-existing three independent ways rather than asserted: a
+  throwaway worktree at untouched `origin/main` with the old dependencies fails
+  the identical 10 names (lists diffed); the branch does not touch that file;
+  and, decisively, pinning `Date` to 2026-09-15 with the *new* dependencies in
+  place makes it **46/46 green**. Cause is `CANDIDATE_LOOKBACK_DAYS = 30`
+  against sessions seeded at a hardcoded `2026-09-01`, 111 days ago — the
+  **third** aged-out clock after the two H42 (#1261) froze.
+- **`check:govulncheck-engine` (link 37) is red too, and widens H45.** 15
+  vulnerabilities, 14 overlapping the API scan, plus one that is **not stdlib**:
+  GO-2026-6629 in `golang.org/x/text` v0.39.0, reachable from
+  `engine/internal/worker/workspace.go:444`, fixed in v0.41.0. **A Go toolchain
+  bump alone will not clear it** — the engine module needs that dependency
+  moved. Nobody had seen this, because the chain dies five links earlier.
+
+So `main` was described as red for two reasons; it is red for **four**, and
+links 33–52 had no local evidence of any kind while H45 was open. 50 of the 52
+links pass on this branch; the two that fail are both govulncheck.
+
+**Updated after the fact, same day:** H45 landed as #1285 (squash `1acdf0b9`)
+and cleared **both** govulncheck links, the `golang.org/x/text` bump included,
+so the engine finding above is closed rather than open — it is recorded here for
+how it was found, not as outstanding work. This branch was rebased onto it. Two
+consequences worth keeping: the rebase was needed because #1285 and this entry
+both appended to this file, which is **H18 (#983)** exactly — the append-only
+driver lives in `.git/config`, GitHub never sees it, so the server-side merge
+had no such option and went `CONFLICTING` with zero check runs. And with
+govulncheck passing, the chain reached further still and exposed a **fourth**
+decay failure behind it: `Container vulnerability scan (Trivy)`, 2 HIGH musl
+CVEs in the `alpine:3.20` runtime base, filed by H45's owner as **H49 (#1286)**.
+That is the pattern this entry is really about — each fix to a red `main`
+reveals the next link's state for the first time.
+
+**The lesson is the chain, not any one suite.** One `&&` chain reports only its
+first failure, so a red `main` hides an unknown number of further reds, and
+"I fixed the failing check" never implies "the chain is green" — it does not
+even imply the next link has ever been *run*. The remedy that would have caught
+all of this is a `verify` mode that runs every link and reports all failures;
+not built here.
+
+One more thing worth recording, because it cuts against a heuristic this repo
+relies on: H47's signature — `attempted: 0`, "Number of calls: 0" — is the
+*missing element* shape this repo reads as CPU contention. Here it was not; it
+reproduces under `--runInBand` in isolation. Contention was real on this host at
+the same time, and separately produced a genuine 15s timeout in
+`components/__tests__/timerContinuity.test.tsx` under a load average of 176–370,
+which passed at 29/29 with a longer timeout. **Both shapes appeared in one
+afternoon, one real and one not**, so the heuristic narrows the search and does
+not settle it.
+
+### Can anything stop the sixth round? Honestly, no — and this bump is not a fix for the recurrence
+
+Worth stating plainly, because five rounds of "bump it again" can start to read
+as progress. **Nothing in this repo prevents a sixth, and this change does not
+make one less likely.** `check:expo-compat` is a *detector*, and a good one: H38
+and H39 taught it to tolerate a target npm has not published and a release batch
+still inside pnpm's 24-hour window, so it no longer cries wolf. But detecting
+drift is all it does. The drift itself is produced by Expo publishing patches on
+its own schedule, which no amount of work here influences.
+
+So the recurrence is structural, and the honest options are:
+
+- **Keep paying it**, roughly monthly, which is what the five rounds are. The
+  bump is cheap; what is expensive is that it blocks *every* open PR in the repo
+  while it is red, because it is a `verify` link.
+- **Automate the bump.** Dependabot is already configured here, and #1271 shows
+  why it does not solve this: it groups by package-name pattern, not by what the
+  pinned SDK asks for, so it proposes versions Expo does *not* want
+  (`react-native` 0.88.1) while proposing nothing for the seventeen it does.
+  A scheduled job running `expo install --fix` and opening a PR would match the
+  actual invariant. Not built here, and it is a workflow change.
+- **Stop gating `verify` on it** and let it warn. Rejected without hesitation:
+  this check exists because the 2026-08-09 `dyld` symbol-not-found abort crashed
+  every installed device, and `expo install --check` had been printing that exact
+  mismatch for weeks as a cosmetic warning nobody read. Demoting it recreates
+  precisely the conditions of the incident it was built for.
+
+The second option is the only real one. It is not done here, and until somebody
+does it, a sixth round is a matter of when.
+
 ## Open items / known gaps as of this entry
 
 - **N167: stuck sync rows report nothing off the device.** No count, age or
