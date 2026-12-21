@@ -78854,7 +78854,7 @@ asserts an invariant nothing checks, which is how this ticket started.
 And Go 1.26 stops receiving patches when 1.28 ships. After that neither a pinned
 nor a floating base helps, so the move to 1.27 is separate, dated work.
 
-## 2026-12-21 — H44 (#1273): the fifth round of Expo patch drift, and the third red on `main` it uncovered
+## 2026-12-21 — H44 (#1273): the fifth round of Expo patch drift, and the two further reds on `main` it uncovered
 
 `check:expo-compat` had been failing on clean `main` since 2026-09-30, so
 `verify` and CI's Mobile job were red for every open pull request in the repo.
@@ -78885,30 +78885,45 @@ check in the opposite direction. It carries **zero** `expo-*` packages, so it
 overlaps this work not at all; it was deliberately left alone rather than
 rebased or absorbed.
 
-### `expo install --fix` exits 1 even when it succeeds
+### `expo install --fix` exits 1 without having failed — and this is NOT new
 
-New in this round, and worth knowing before the sixth: `--fix` bumped fifteen
-packages and then **aborted with exit 1** on
+`--fix` bumped fifteen packages and then **aborted with exit 1** on
 
 ```
 Cannot automatically write to dynamic config at: app.config.js
 Add the following to your Expo config  { "plugins": ["expo-sqlite"] }
 ```
 
-`expo-sqlite@57.0.7` now ships a config plugin, and `--fix` wants it registered.
-Because it aborted there, it **never reached `devDependencies`** —
-`expo-build-properties` and `jest-expo` were still stale afterwards and were
-bumped by hand. A run of `--fix` that reports failure has therefore still done
-most of its work, and a run that reports nothing may still have left two
-packages behind: **re-run `--check` afterwards rather than reading `--fix`'s
-exit code.**
+**An earlier draft of this very entry called that new, and said
+`expo-sqlite@57.0.7` "now ships a config plugin". Both claims were false, and
+`frontend-reviewer` caught them by fetching and diffing the npm tarballs instead
+of taking the entry's word.** `expo-sqlite@57.0.3` — the version this repo was
+already on — ships a `plugin/` directory and `app.plugin.js` **byte-identical**
+to 57.0.7's, re-verified here with `npm pack` on both and `diff -r`. And the
+prompt is already in this file twice: the entries near lines 59980 and 74067,
+the second of which records the same exit 1 and the same suggestion, for five
+plugins. Whether to register any of them is an open decision, **N520 (#916)**,
+which this does not pre-empt.
 
-The plugin was deliberately **not** registered. Read rather than assumed:
+The correction is recorded rather than quietly swapped in, because the failure
+mode is the one this file exists to prevent: a plausible "new in this round"
+claim, written from a genuine local observation, that the sixth round would have
+trusted and re-derived. **Reading `--fix`'s console output tells you what it
+wants; only the registry tells you whether that is new.**
+
+What survives is narrower, and was measured here: because `--fix` aborts at that
+prompt, it **never reaches `devDependencies`** — `expo-build-properties` and
+`jest-expo` were still stale afterwards and were bumped by hand. So line 74067's
+rule stands with one addition: do not read `--fix`'s exit code, re-run `--check`
+afterwards, **and check `devDependencies` specifically**, because a run that
+stopped early looks identical to a complete one if you only read
+`dependencies`.
+
+The plugin was not registered. Read rather than assumed:
 `node_modules/expo-sqlite/plugin/build/withSQLite.js` writes a gradle/Podfile
 property only `if (value !== undefined)`, and with no props every one of its ten
-options is `undefined`. Registering it is a no-op; adding a plugin entry to
-`app.config.js` is a native-visible change, and one is not worth making for the
-other. `expo install --check` does not gate on it.
+options is `undefined`. Registering it is a no-op today; `expo install --check`
+does not gate on it.
 
 ### The permission trap did not reopen, and was checked rather than reasoned about
 
@@ -78931,26 +78946,55 @@ also touches `app.config.js`, `package.json`, `pnpm-lock.yaml` and
 `pnpm-workspace.yaml` and will therefore conflict with this. Nothing here tried
 to fix either — a dependency bump is the wrong place to change a purpose string.
 
-### The third red on `main`, which only became visible once this one was fixed
+### Two more reds on `main`, found by running the links the chain never reaches
 
-Fixing `check:expo-compat` let `verify` walk further down its `&&` chain, and
-`lib/__tests__/healthConnectSync.test.ts` **fails 10 of its 46 tests on clean
-`main`** — filed as H47 (#1281). Verified pre-existing rather than assumed: a
-throwaway worktree at untouched `origin/main` with the old dependencies fails
-the identical 10 test names, confirmed by diffing the two failure lists. Cause
-is `CANDIDATE_LOOKBACK_DAYS = 30` against sessions seeded at a hardcoded
-`2026-09-01`, 111 days ago — the **third** aged-out clock, after the two H42
-(#1261) froze.
+**`verify` does NOT reach `test:mobile` on this branch, and an earlier draft of
+this entry wrongly implied it did** — it said fixing `check:expo-compat` "let
+`verify` walk further down its `&&` chain" and so surfaced the suite failure.
+`ac-verifier` caught it. `verify` stops at **`check:govulncheck-api`**, link 32
+of 52, which is **H45 (#1274)**; `test:mobile` is link 43 and never starts. H47
+was found by running the mobile suite **directly**, not by `verify` getting
+further. The distinction matters because the false version implies `verify` goes
+green once H47 lands, and it does not — H45 is upstream of it.
 
-**The lesson is the chain, not the suite.** `main` was described as red for two
-reasons; it was red for three, and the third was *unknowable* while either of
-the first two failed, because one `&&` chain reports only its first failure.
-Every fix to a red `main` can therefore reveal another, and "I fixed the failing
-check" never implies "the chain is green". Note also that this failure's
-signature — `attempted: 0`, "Number of calls: 0" — is the *missing element*
-shape this repo treats as a sign of CPU contention. Here it was not: it
-reproduces under `--runInBand` in isolation. A useful counterexample to that
-heuristic.
+With that corrected, what the links past link 32 actually show, each run by hand
+because nothing in the chain can reach them while H45 is open:
+
+- **H47 (#1281)** — `lib/__tests__/healthConnectSync.test.ts` fails 10 of its 46
+  tests. Verified pre-existing three independent ways rather than asserted: a
+  throwaway worktree at untouched `origin/main` with the old dependencies fails
+  the identical 10 names (lists diffed); the branch does not touch that file;
+  and, decisively, pinning `Date` to 2026-09-15 with the *new* dependencies in
+  place makes it **46/46 green**. Cause is `CANDIDATE_LOOKBACK_DAYS = 30`
+  against sessions seeded at a hardcoded `2026-09-01`, 111 days ago — the
+  **third** aged-out clock after the two H42 (#1261) froze.
+- **`check:govulncheck-engine` (link 37) is red too, and widens H45.** 15
+  vulnerabilities, 14 overlapping the API scan, plus one that is **not stdlib**:
+  GO-2026-6629 in `golang.org/x/text` v0.39.0, reachable from
+  `engine/internal/worker/workspace.go:444`, fixed in v0.41.0. **A Go toolchain
+  bump alone will not clear it** — the engine module needs that dependency
+  moved. Nobody had seen this, because the chain dies five links earlier.
+
+So `main` was described as red for two reasons; it is red for **four**, and
+links 33–52 had no local evidence of any kind while H45 was open. 50 of the 52
+links pass on this branch; the two that fail are both govulncheck.
+
+**The lesson is the chain, not any one suite.** One `&&` chain reports only its
+first failure, so a red `main` hides an unknown number of further reds, and
+"I fixed the failing check" never implies "the chain is green" — it does not
+even imply the next link has ever been *run*. The remedy that would have caught
+all of this is a `verify` mode that runs every link and reports all failures;
+not built here.
+
+One more thing worth recording, because it cuts against a heuristic this repo
+relies on: H47's signature — `attempted: 0`, "Number of calls: 0" — is the
+*missing element* shape this repo reads as CPU contention. Here it was not; it
+reproduces under `--runInBand` in isolation. Contention was real on this host at
+the same time, and separately produced a genuine 15s timeout in
+`components/__tests__/timerContinuity.test.tsx` under a load average of 176–370,
+which passed at 29/29 with a longer timeout. **Both shapes appeared in one
+afternoon, one real and one not**, so the heuristic narrows the search and does
+not settle it.
 
 ### Can anything stop the sixth round? Honestly, no — and this bump is not a fix for the recurrence
 
