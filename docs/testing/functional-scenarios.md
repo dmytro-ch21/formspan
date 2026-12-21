@@ -25118,3 +25118,32 @@ horizontal space**, so nothing about the reserved strip is reachable from jest.
   of the 80 routes is visually broken in landscape, which none has ever rendered
   in; and whether the width threshold matches the hardware's real point width,
   which is currently this repo's own number rather than a measured one.
+
+### Modals, after the orientation unlock
+
+Added because the unlock made these reachable on hardware in use today, not just
+on a foldable. React Native resolves an unset `supportedOrientations` to
+portrait-only on a **phone** (`MaskAll` on iPad), so these are phone scenarios
+and an iPad run will pass them vacuously.
+
+- **Happy path** — on a landscape iPhone, open each of: Food → an entry's menu,
+  Library → the filter sheet, Workouts → the session start sheet, a set's option
+  menu mid-session, the end-time correction sheet, and the share sheet. Each
+  presents in landscape, aligned with the screen behind it.
+- **Edge case** — open a sheet in portrait, then rotate with it open. It stays
+  on screen and re-lays-out; it does not dismiss or strand.
+- **Regression** — a sheet presenting rotated 90° against its backdrop is the
+  exact defect; it looks like a broken animation and is a missing prop.
+
+### Tab content against a reserved edge
+
+- **Happy path** — on a canvas that reserves a vertical bar, every tab's content
+  clears it on both sides, and Today's and Workouts' floating buttons are fully
+  visible and tappable.
+- **Edge case** — rotate 180° so the reservation swaps sides; check the other
+  edge of each tab. A layout that reads one inset twice passes the first check
+  and fails this one.
+- **Not reachable by a test** — all of the above. The guard
+  (`lib/__tests__/horizontalInsets.test.ts`) is file-level: it holds that the
+  padding is declared and that no new `<Modal>` arrives unexamined, not that any
+  particular element clears the bar.

@@ -79345,7 +79345,7 @@ session is most likely to get wrong:
   *and* compact, and a test holds that pose specifically, because collapsing the
   two would answer every "is it unfolded?" question wrongly in exactly that case.
 - **Which side the vertical bar takes follows the camera, not the writing
-  direction.** Both sides are read everywhere. A layout that assumes a trailing
+  direction.** A layout that assumes a trailing
   edge is wrong in half the poses and wrong in the other half under RTL, and the
   gutter test drives `left` and `right` to *different* non-zero values for that
   reason — a symmetric fixture cannot tell a correct implementation from one that
@@ -79355,10 +79355,88 @@ Also: the portrait lock is gone; `app/_layout.tsx` applies the horizontal insets
 once, at the root `Stack`'s `contentStyle`, instead of in 80 routes; and the two
 `Dimensions.get('window')` call sites are gone.
 
-**The tab shell is exempt from that root padding, deliberately.** `NativeTabs`
-applies the safe area to its own bar natively, and padding it from outside as
-well would inset the bar twice and leave it floating off the edge it is supposed
-to sit on. `(tabs)` therefore overrides `contentStyle` with the background alone.
+**The tab shell is exempt from that root padding, deliberately — and the first
+version of that exemption was half a fix.** `NativeTabs` applies the safe area
+to its own BAR natively, and padding it from outside as well would inset the bar
+twice and leave it floating off the edge it is supposed to sit on, so `(tabs)`
+overrides `contentStyle`. What that missed, and review caught, is that the
+exemption then left the tab CONTENT with nothing: read from the installed
+`expo-router@57.0.23` rather than assumed, `NativeTabsView.android.js` wraps a
+tab's content in `<SafeAreaView edges={{ bottom: true }}>` — left and right are
+not among them — and nothing on the iOS side pads RN layout sideways either.
+This repo's own comment in `app/(tabs)/_layout.tsx` had already measured the
+Android half for an unrelated reason, which is what corroborated it.
+
+Each `NativeTabs.Trigger` therefore carries its own `contentStyle` with both
+insets — the lever `NativeTabsView.shared.js`'s `ScreenContent` reads, and one
+`NativeTabTriggerProps` admits `paddingLeft`/`paddingRight` for explicitly.
+Padding the container rather than each element is also what reaches the
+absolutely-positioned controls: Yoga positions an absolute child against its
+containing block's PADDING box, so Today's and Workouts' floating buttons at
+`right: 16` become 16pt from the reserved edge without either screen being
+edited.
+
+### Unlocking the orientation would have broken every modal, on phones in use today
+
+This is the finding that mattered most, and it is the mirror of the invariant
+this change was built around. The claim was that adding the hook changes nothing
+on current hardware — true of the hook, and **false of the unlock**, for a reason
+visible only in native source. RN 0.86.3's
+`RCTModalHostViewComponentView.mm`, end of `supportedOrientationsMask`:
+
+```
+if (supportedOrientations == 0) {
+  if ([[UIDevice currentDevice] userInterfaceIdiom] == UIUserInterfaceIdiomPad) {
+    return UIInterfaceOrientationMaskAll;
+  } else {
+    return UIInterfaceOrientationMaskPortrait;
+  }
+}
+```
+
+An unset `supportedOrientations` prop is mask 0, and **not one of this app's 18
+`<Modal>` sites set it.** While `app.config.js` pinned the app to portrait that
+was unobservable; the moment the lock came off, every sheet, picker and menu
+would have presented portrait-only on a landscape iPhone — rotated against the
+screen behind it. All 18 now pass a shared `MODAL_ORIENTATIONS` constant.
+
+Two things about the shape of this are worth keeping. **iPad was always fine**,
+because the same branch returns `MaskAll` there — so a check on a tablet
+simulator, which is the obvious place to look at a newly-unlocked layout, would
+have reported success. And **nothing in the pipeline could have caught it**:
+`verify` was green, every check passed, and the defect lives in a UIKit default
+that no test in this repo can reach.
+
+**The fourth acceptance criterion asked for a grep-backed guard and the first
+attempt shipped without one**, which the AC check called out before the PR
+existed. `apps/mobile/lib/__tests__/horizontalInsets.test.ts` is it: six
+assertions covering the root padding, the tab-content padding, the per-screen
+`contentStyle` override allowlist, that every `<Modal>` declares its
+orientations, and that any file rendering one is either inset-aware or on an
+explicit list of what is **owed** to N586 (#1280) — so a new sheet fails by
+default rather than shipping unexamined. A sixth fails if a listed file is since
+fixed or deleted, because an allowlist nobody revisits is the failure mode of
+every allowlist. All six were mutation-checked individually, each confirmed as a
+test failure rather than a compile error, and each restore confirmed by
+re-running rather than by grepping the file.
+
+**It is a FILE-level check and the test says so in its own doc comment.** It
+cannot prove a given element applies the inset; scanning every `position:
+'absolute'` was considered and rejected as too noisy to stay honest, on the
+grounds that a guard which cries wolf is one somebody deletes. Sixteen of the
+eighteen modal files are on the owed list rather than fixed — they are recorded,
+not clean, and that is the accurate state.
+
+**And the mutation run ate two of the fixes before it was done, which is this
+file's own warning arriving from an unexpected direction.** `git checkout --
+<file>` restores to HEAD, and HEAD was the commit *before* these fixes — so
+undoing a mutation reverted the fix underneath it, silently, leaving the file
+looking untouched. CLAUDE.md's "Review before every PR" section already records
+a reviewer's restore sweeping uncommitted work; the same mechanism applies to
+your own harness, and the lesson is the narrower one: **commit before you mutate,
+or back the file up outside git — `git checkout` is not an undo for anything that
+is not committed yet.** It was caught because the guard test went red after the
+supposed restore; a grep on the file would have reported the opposite.
 
 ### The two `Dimensions.get` sites were the same mistake in different flavours
 
@@ -79410,13 +79488,26 @@ job's new failure, and H44 will look as though it did not work. Recorded on
 
 ### What this leaves open
 
-- **Nothing here has been seen on the device.** The iPhone Duo simulator device
-  type exists under Xcode 27.2 and the iOS 27.2 runtime was downloaded for this
-  ticket, but `simctl create` still refuses the pairing with
-  `Incompatible device` (the device type reports a minimum runtime of 27.1, so
-  the version alone does not explain it). Both device criteria on #1278 are
-  therefore outstanding, and the evidence latch will correctly hold the ticket
-  open on merge.
+- **Nothing here has been seen on the device, though the simulator now runs.**
+  The pairing failure recorded earlier in this entry had a cause: `simctl
+  create` against the GENERIC `com.apple.CoreSimulator.SimRuntime.iOS-27-2`
+  refuses with `Incompatible device` even though the version constraint is
+  satisfied, because the device type's `profile.plist` reports
+  `modelIdentifier = iPhone19,4` and wants the DEVICE-SPECIFIC runtime
+  `…iOS-27-2-iPhone19-4` (build `24B91016s`), which `-downloadPlatform iOS`
+  installs alongside the generic one. With that, `VOLA-Duo` boots and
+  `set_posture` moves the hinge through closed, half-open and open. **What has
+  not happened is building VOLA onto it**, so both device criteria on #1278 are
+  still outstanding and the evidence latch will correctly hold the ticket open
+  on merge. One caution for whoever does: the per-pose dimensions the tooling
+  reports (905×1316 closed, 924×1314 open) are the simulator's screenshot
+  coordinate space, NOT UIKit points — the near-identical figures either side of
+  a fold are the tell. Real `useWindowDimensions` widths remain unmeasured.
+- **The device run may be blocked by N581 (#1259), which is still open.**
+  `enableSceneSupport` is not on `main` — it lives only on the unmerged
+  `n582-testflight` branch — and this entry's H41 account records that locally
+  built binaries die at launch under Xcode 27 without it. Settle that before
+  reading a launch failure on the Duo as a fault of this change.
 - **Unlocking the orientation makes landscape reachable on every existing phone
   too**, and no screen has ever rendered in it. The hook is what a screen needs
   to cope; it is not itself a claim that any screen does. That is N586's work,
