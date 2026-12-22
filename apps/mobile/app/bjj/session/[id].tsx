@@ -63,6 +63,7 @@ import { useSessionHRTimeline } from '@/lib/useSessionHRTimeline';
 import { hrSourceSentence } from '@/lib/hrMonitor/hrSourceLine';
 import { cacheSessionHR } from '@/lib/sessionHR';
 import { PressableScale } from '@/components/ui/PressableScale';
+import { MODAL_ORIENTATIONS } from '@/lib/modalOrientations';
 
 /**
  * Reading a BJJ session back.
@@ -1071,7 +1072,7 @@ export default function BjjSessionScreen() {
         restriction on the grid — the backend does not police it either, see
         `Reschedule`'s own comment, and an athlete logging the morning after
         or entering a class a day ahead of a scheduled seminar are both real. */}
-    <Modal
+    <Modal supportedOrientations={MODAL_ORIENTATIONS}
       visible={reschedulingAnchor !== null}
       animationType="slide"
       presentationStyle="pageSheet"

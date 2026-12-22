@@ -10,6 +10,7 @@ import { enabledSports, offSports } from '@/lib/modules';
 import type { Module } from '@/lib/modules';
 import { cachedWorkouts } from '@/lib/sessionStore';
 import type { Workout } from '@/lib/workouts';
+import { MODAL_ORIENTATIONS } from '@/lib/modalOrientations';
 
 /**
  * "What do you want to train?" — one sheet, two callers.
@@ -89,7 +90,7 @@ export function PickSessionSheet({
   }, [visible, userId]);
 
   return (
-    <Modal
+    <Modal supportedOrientations={MODAL_ORIENTATIONS}
       visible={visible}
       animationType="slide"
       presentationStyle="pageSheet"

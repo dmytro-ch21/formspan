@@ -56,6 +56,7 @@ import { Card } from '@/constants/Card';
 import { Radius, Spacing } from '@/constants/Spacing';
 import { Typography } from '@/constants/Typography';
 import { PRESS_OPACITY } from '@/constants/Motion';
+import { MODAL_ORIENTATIONS } from '@/lib/modalOrientations';
 
 /**
  * "1 exercise", not "1 exercises".
@@ -871,7 +872,7 @@ function NewWorkoutSheet({
   }
 
   return (
-    <Modal
+    <Modal supportedOrientations={MODAL_ORIENTATIONS}
       visible={visible}
       animationType="slide"
       presentationStyle="pageSheet"

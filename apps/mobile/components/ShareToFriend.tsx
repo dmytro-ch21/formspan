@@ -17,6 +17,7 @@ import { shareResource } from '@/lib/shares';
 import { useAccent } from '@/lib/AccentProvider';
 import { useAuthToken } from '@/lib/useAuthToken';
 import { PressableScale } from '@/components/ui/PressableScale';
+import { MODAL_ORIENTATIONS } from '@/lib/modalOrientations';
 
 /**
  * Send this thing to a training partner.
@@ -200,7 +201,7 @@ export function ShareSheet({
   );
 
   return (
-    <Modal
+    <Modal supportedOrientations={MODAL_ORIENTATIONS}
       visible={open}
       transparent
       animationType="fade"

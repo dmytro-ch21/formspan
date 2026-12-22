@@ -6,6 +6,7 @@ import { Icon } from '@/components/ui/Icon';
 import { vola } from '@/constants/Colors';
 import { useAccent } from '@/lib/AccentProvider';
 import { PressableScale } from '@/components/ui/PressableScale';
+import { MODAL_ORIENTATIONS } from '@/lib/modalOrientations';
 
 /**
  * The ⓘ beside a section label, and the explanation behind it.
@@ -81,7 +82,7 @@ export function InfoMark({
         </RNView>
       </PressableScale>
 
-      <Modal
+      <Modal supportedOrientations={MODAL_ORIENTATIONS}
         visible={open}
         animationType="slide"
         presentationStyle="pageSheet"

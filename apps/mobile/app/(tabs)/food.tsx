@@ -104,6 +104,7 @@ import { useTrackerDay } from '@/lib/useTrackerDay';
 import { useUnits } from '@/lib/useUnits';
 import { request as requestSync, useSyncState } from '@/lib/sync';
 import { PressableScale } from '@/components/ui/PressableScale';
+import { MODAL_ORIENTATIONS } from '@/lib/modalOrientations';
 
 const MEAL_LABELS: Record<Meal, string> = {
   breakfast: 'Breakfast',
@@ -1014,7 +1015,7 @@ export default function FoodScreen() {
         screen's version differs only in what a tap on a cell means: a DAY,
         not a week.
       */}
-      <Modal
+      <Modal supportedOrientations={MODAL_ORIENTATIONS}
         visible={monthOpen}
         animationType="slide"
         presentationStyle="pageSheet"

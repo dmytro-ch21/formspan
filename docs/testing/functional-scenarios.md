@@ -25074,3 +25074,76 @@ No native rebuild is needed.
   `TestAnOutageAndAnExhaustedAllowanceAreDistinguishableByCode`.
 - **Not reachable:** the real endpoint at a real cap, and how the cap line and
   the refusal read together on a phone. Those need a device.
+
+## N584 — the app fills whichever canvas it is on (`apps/mobile/lib/useLayoutCanvas.ts`, #1278)
+
+Apple's foldable iPhone presents three canvases, and unlocking the orientation
+makes landscape reachable on every existing phone as well. Until N584 the app
+asserted one canvas; now it reacts to the one it is given. The scenarios below
+split cleanly into what a test can decide and what it cannot, and the split is
+most of the value here — **no test in this repo renders at a width that reserves
+horizontal space**, so nothing about the reserved strip is reachable from jest.
+
+- **Reachable (jest, `lib/__tests__/useLayoutCanvas.test.ts`, driving the window
+  and the insets directly):**
+  - the width class flips compact → regular when the window grows **under a
+    mounted hook**, and regular → compact when it shrinks again — both
+    directions, because a hook that latched on first sight would pass one and
+    fail the other;
+  - the threshold sits above every shipping iPhone's portrait width, so no
+    device in use is reclassified;
+  - the threshold value itself classifies as regular, so the boundary is not a
+    one-point gap;
+  - `landscape` is strictly wider-than-tall, a square window reads as portrait,
+    and a **rotated cover display is landscape AND compact** — the pose that
+    breaks any code treating landscape as a proxy for unfolded;
+  - `gutter` equals the plain 20pt gutter when nothing is reserved (every
+    current device in portrait, which is the assertion that says adding the hook
+    moves nothing today);
+  - `gutter` adds `left` and `right` **independently**, driven to different
+    non-zero values, and recomputes when an inset changes under a mounted hook.
+
+- **Worth adding to `tests/functional/` when the Duo simulator can be driven:**
+  - open the app folded, log a set, unfold mid-set, and confirm the set and the
+    rest timer survive rather than resetting;
+  - rotate the inner display on each tab and confirm the current screen is kept
+    rather than popping back to Today;
+  - with the device half-open, confirm nothing is rendered into the hinge;
+  - confirm no control sits under the system's vertical bar in either camera
+    orientation, and under RTL — the side follows the camera, not the writing
+    direction, so one pose is not evidence about the other.
+
+- **Not reachable, and needs a device or the Duo simulator:** whether the
+  in-workout path is still genuinely one-handed in the folded pose; whether any
+  of the 80 routes is visually broken in landscape, which none has ever rendered
+  in; and whether the width threshold matches the hardware's real point width,
+  which is currently this repo's own number rather than a measured one.
+
+### Modals, after the orientation unlock
+
+Added because the unlock made these reachable on hardware in use today, not just
+on a foldable. React Native resolves an unset `supportedOrientations` to
+portrait-only on a **phone** (`MaskAll` on iPad), so these are phone scenarios
+and an iPad run will pass them vacuously.
+
+- **Happy path** — on a landscape iPhone, open each of: Food → an entry's menu,
+  Library → the filter sheet, Workouts → the session start sheet, a set's option
+  menu mid-session, the end-time correction sheet, and the share sheet. Each
+  presents in landscape, aligned with the screen behind it.
+- **Edge case** — open a sheet in portrait, then rotate with it open. It stays
+  on screen and re-lays-out; it does not dismiss or strand.
+- **Regression** — a sheet presenting rotated 90° against its backdrop is the
+  exact defect; it looks like a broken animation and is a missing prop.
+
+### Tab content against a reserved edge
+
+- **Happy path** — on a canvas that reserves a vertical bar, every tab's content
+  clears it on both sides, and Today's and Workouts' floating buttons are fully
+  visible and tappable.
+- **Edge case** — rotate 180° so the reservation swaps sides; check the other
+  edge of each tab. A layout that reads one inset twice passes the first check
+  and fails this one.
+- **Not reachable by a test** — all of the above. The guard
+  (`lib/__tests__/horizontalInsets.test.ts`) is file-level: it holds that the
+  padding is declared and that no new `<Modal>` arrives unexamined, not that any
+  particular element clears the bar.

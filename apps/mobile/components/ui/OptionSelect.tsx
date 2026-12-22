@@ -1,6 +1,5 @@
 import { useRef, useState } from 'react';
 import {
-  Dimensions,
   Modal,
   Pressable,
   ScrollView,
@@ -13,7 +12,9 @@ import { vola } from '@/constants/Colors';
 import { Radius, Spacing } from '@/constants/Spacing';
 import { Typography } from '@/constants/Typography';
 import { useAccent } from '@/lib/AccentProvider';
+import { useLayoutCanvas } from '@/lib/useLayoutCanvas';
 import type { GuideEntry } from '@/lib/setGuide';
+import { MODAL_ORIENTATIONS } from '@/lib/modalOrientations';
 
 /**
  * A compact "what is this set" control — a label, its current answer, and a
@@ -220,7 +221,12 @@ function Popover({
   children: React.ReactNode;
 }) {
   const accent = useAccent();
-  const screen = Dimensions.get('window');
+  // `Dimensions.get('window')` until N584 (#1278). It re-read on every render,
+  // which reads as safe and is not: reading cannot CAUSE a render, so a popover
+  // already open when the window changed size — folding the device, rotating it
+  // — kept positioning itself against the window it opened in. `useLayoutCanvas`
+  // re-renders on the change, which is the whole difference.
+  const screen = useLayoutCanvas();
 
   /*
     Which side, and how tall — and the height half is the part that was missing.
@@ -255,8 +261,14 @@ function Popover({
   );
   const position = anchor
     ? {
-        // Clamped so a control near the right edge does not push the card off.
-        left: Math.max(8, Math.min(anchor.x, screen.width - CARD_WIDTH - 8)),
+        // Clamped so a control near either edge does not push the card off —
+        // and clamped against the SAFE edges, not the window's, so on a canvas
+        // that reserves a strip down one side (the foldable's vertical bar) the
+        // card stops short of it instead of sliding underneath.
+        left: Math.max(
+          screen.insets.left + 8,
+          Math.min(anchor.x, screen.width - screen.insets.right - CARD_WIDTH - 8),
+        ),
         maxHeight,
         ...(below
           ? { top: anchor.y + anchor.height + ANCHOR_GAP }
@@ -265,7 +277,7 @@ function Popover({
     : {};
 
   return (
-    <Modal
+    <Modal supportedOrientations={MODAL_ORIENTATIONS}
       visible={anchor !== null}
       transparent
       animationType="fade"

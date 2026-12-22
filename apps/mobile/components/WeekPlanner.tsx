@@ -51,6 +51,7 @@ import {
   type Theme,
 } from '@/lib/themes';
 import { useAuthToken, type TokenGetter } from '@/lib/useAuthToken';
+import { MODAL_ORIENTATIONS } from '@/lib/modalOrientations';
 
 /**
  * The workout a planned row opens, or null when it opens nothing.
@@ -691,7 +692,7 @@ export function WeekPlanner({
         }}
       />
 
-      <Modal
+      <Modal supportedOrientations={MODAL_ORIENTATIONS}
         visible={monthOpen}
         animationType="slide"
         presentationStyle="pageSheet"

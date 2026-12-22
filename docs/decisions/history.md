@@ -79283,6 +79283,240 @@ time in 83 days** — the same shape as H47 (#1281) on the mobile side. Neither
 was a new bug; both were an old one becoming visible once the failure in
 front of it moved.
 
+## 2026-12-21 — N584 (#1278): the adaptive-layout foundation, before any screen needs it
+
+Apple's foldable iPhone presents **three** canvases rather than one — folded cover
+display, open inner display in portrait, open inner display in landscape — and
+expects an app to fill whichever it is on. VOLA could fill one of the three, and
+this entry records what was measured about why, what was built, and what was
+deliberately not built yet.
+
+**The whole Duo-specific API surface is Expo SDK 58**, and this repo is on
+`expo@~57.0.22`. `expo-hinge` (posture), `react-native-reserved-regions` (the
+fold's own rectangle), `ArrangementView`, `NativeTabs preferredPlacement`,
+`SplitView` and `useVerticalBarEdgeIOS` are all gated behind that upgrade, which
+is filed as N585 (#1279); the per-canvas adaptation that uses them is N586
+(#1280). So this ticket is deliberately the part that needs **none** of it, and
+would be needed whatever the upgrade's timing.
+
+### What was measured on `origin/main` at 1b5e87aa, not assumed
+
+- `app.config.js` set `orientation: "portrait"`, and there are **zero** runtime
+  `ScreenOrientation.lockAsync` calls — one line was the entire lock.
+- **No responsive layer existed at all.** `useWindowDimensions` appeared in 4
+  files of ~247 (80 routes, 167 components), `Dimensions.get` in 2, and
+  `isTablet` / `breakpoint` / `Platform.isPad` in **0**.
+- **Horizontal safe-area insets were never read anywhere**: 12 reads of
+  `insets.top`, 10 of `insets.bottom`, **0** of `insets.left` or `insets.right`.
+  The inner display reserves roughly 84pt down one side for the system's vertical
+  bar, so every edge-anchored control was going to sit under it — and nothing in
+  the suite could have said so, because no test renders at a width that reserves
+  anything.
+- Hardcoded pixel widths are icon-sized only (28–56). There is no fixed layout
+  container anywhere, which is why this is a foundation to add rather than a mess
+  to undo.
+- The tab bar is already `NativeTabs`, a real `UITabBarController`. Expo's guide
+  warns that hand-built JS tab bars "will have a hard time" following system
+  placement; this repo had already moved off one, so nothing needed undoing.
+
+### What was built
+
+`apps/mobile/lib/useLayoutCanvas.ts` — one hook returning the window size, a
+`compact`/`regular` width and height class, `landscape`, the raw insets, and
+`gutter`: the screen's standard 20pt padding **with the horizontal inset already
+added, per side**. `gutter` is the part that matters, because it makes the
+reserved strip handled by construction rather than by each caller remembering.
+
+Three things about it are worth stating because they are the parts a later
+session is most likely to get wrong:
+
+- **`REGULAR_WIDTH_FROM` is this repo's threshold, not Apple's.** Apple does not
+  publish where it flips a size class, and the inner display's point dimensions
+  are, as of writing, available only from third-party write-ups this repo has not
+  checked against hardware. So the number is justified by two things that *can*
+  be checked — it is above every shipping iPhone's portrait width (440pt on the
+  16 Pro Max), so no device in use changes class and no existing screen moves;
+  and it is the width at which VOLA's cards fit two-across at a readable measure,
+  which is the only question a VOLA screen asks of it. A test pins the first
+  half. **When the Duo simulator can actually be instantiated here, measure the
+  real widths and correct the comment** rather than leaving an unverified number
+  reading as a measured one.
+- **`landscape` is not a proxy for "open".** A rotated cover display is landscape
+  *and* compact, and a test holds that pose specifically, because collapsing the
+  two would answer every "is it unfolded?" question wrongly in exactly that case.
+- **Which side the vertical bar takes follows the camera, not the writing
+  direction.** A layout that assumes a trailing
+  edge is wrong in half the poses and wrong in the other half under RTL, and the
+  gutter test drives `left` and `right` to *different* non-zero values for that
+  reason — a symmetric fixture cannot tell a correct implementation from one that
+  reads `insets.left` twice.
+
+Also: the portrait lock is gone; `app/_layout.tsx` applies the horizontal insets
+once, at the root `Stack`'s `contentStyle`, instead of in 80 routes; and the two
+`Dimensions.get('window')` call sites are gone.
+
+**The tab shell is exempt from that root padding, deliberately — and the first
+version of that exemption was half a fix.** `NativeTabs` applies the safe area
+to its own BAR natively, and padding it from outside as well would inset the bar
+twice and leave it floating off the edge it is supposed to sit on, so `(tabs)`
+overrides `contentStyle`. What that missed, and review caught, is that the
+exemption then left the tab CONTENT with nothing: read from the installed
+`expo-router@57.0.23` rather than assumed, `NativeTabsView.android.js` wraps a
+tab's content in `<SafeAreaView edges={{ bottom: true }}>` — left and right are
+not among them — and nothing on the iOS side pads RN layout sideways either.
+This repo's own comment in `app/(tabs)/_layout.tsx` had already measured the
+Android half for an unrelated reason, which is what corroborated it.
+
+Each `NativeTabs.Trigger` therefore carries its own `contentStyle` with both
+insets — the lever `NativeTabsView.shared.js`'s `ScreenContent` reads, and one
+`NativeTabTriggerProps` admits `paddingLeft`/`paddingRight` for explicitly.
+Padding the container rather than each element is also what reaches the
+absolutely-positioned controls: Yoga positions an absolute child against its
+containing block's PADDING box, so Today's and Workouts' floating buttons at
+`right: 16` become 16pt from the reserved edge without either screen being
+edited.
+
+### Unlocking the orientation would have broken every modal, on phones in use today
+
+This is the finding that mattered most, and it is the mirror of the invariant
+this change was built around. The claim was that adding the hook changes nothing
+on current hardware — true of the hook, and **false of the unlock**, for a reason
+visible only in native source. RN 0.86.3's
+`RCTModalHostViewComponentView.mm`, end of `supportedOrientationsMask`:
+
+```
+if (supportedOrientations == 0) {
+  if ([[UIDevice currentDevice] userInterfaceIdiom] == UIUserInterfaceIdiomPad) {
+    return UIInterfaceOrientationMaskAll;
+  } else {
+    return UIInterfaceOrientationMaskPortrait;
+  }
+}
+```
+
+An unset `supportedOrientations` prop is mask 0, and **not one of this app's 18
+`<Modal>` sites set it.** While `app.config.js` pinned the app to portrait that
+was unobservable; the moment the lock came off, every sheet, picker and menu
+would have presented portrait-only on a landscape iPhone — rotated against the
+screen behind it. All 18 now pass a shared `MODAL_ORIENTATIONS` constant.
+
+Two things about the shape of this are worth keeping. **iPad was always fine**,
+because the same branch returns `MaskAll` there — so a check on a tablet
+simulator, which is the obvious place to look at a newly-unlocked layout, would
+have reported success. And **nothing in the pipeline could have caught it**:
+`verify` was green, every check passed, and the defect lives in a UIKit default
+that no test in this repo can reach.
+
+**The fourth acceptance criterion asked for a grep-backed guard and the first
+attempt shipped without one**, which the AC check called out before the PR
+existed. `apps/mobile/lib/__tests__/horizontalInsets.test.ts` is it: six
+assertions covering the root padding, the tab-content padding, the per-screen
+`contentStyle` override allowlist, that every `<Modal>` declares its
+orientations, and that any file rendering one is either inset-aware or on an
+explicit list of what is **owed** to N586 (#1280) — so a new sheet fails by
+default rather than shipping unexamined. A sixth fails if a listed file is since
+fixed or deleted, because an allowlist nobody revisits is the failure mode of
+every allowlist. All six were mutation-checked individually, each confirmed as a
+test failure rather than a compile error, and each restore confirmed by
+re-running rather than by grepping the file.
+
+**It is a FILE-level check and the test says so in its own doc comment.** It
+cannot prove a given element applies the inset; scanning every `position:
+'absolute'` was considered and rejected as too noisy to stay honest, on the
+grounds that a guard which cries wolf is one somebody deletes. Sixteen of the
+eighteen modal files are on the owed list rather than fixed — they are recorded,
+not clean, and that is the accurate state.
+
+**And the mutation run ate two of the fixes before it was done, which is this
+file's own warning arriving from an unexpected direction.** `git checkout --
+<file>` restores to HEAD, and HEAD was the commit *before* these fixes — so
+undoing a mutation reverted the fix underneath it, silently, leaving the file
+looking untouched. CLAUDE.md's "Review before every PR" section already records
+a reviewer's restore sweeping uncommitted work; the same mechanism applies to
+your own harness, and the lesson is the narrower one: **commit before you mutate,
+or back the file up outside git — `git checkout` is not an undo for anything that
+is not committed yet.** It was caught because the guard test went red after the
+supposed restore; a grep on the file would have reported the opposite.
+
+### The two `Dimensions.get` sites were the same mistake in different flavours
+
+Worth separating, because only one of them looks wrong on reading:
+
+- `components/TrainingSummary.tsx` computed its grid-width seed at **module
+  scope**. That is not "stale after a resize" — it was evaluated once at the
+  first import and could never be right again on a device whose window changes
+  size at all. The seed paints the frame before `onLayout` fires, which is every
+  mount and every span change, so on a foldable the first frame after unfolding
+  came up sized for the folded window. It is now a function of the live canvas,
+  and it takes the live gutters rather than a hardcoded 40, which is the other
+  half of the same fix: on a canvas that reserves one side the two gutters are no
+  longer equal.
+- `components/ui/OptionSelect.tsx` read it in a component body. That **re-reads
+  on every render**, which is exactly why it reads as safe and is not: reading
+  cannot *cause* a render, so a popover already open when the window changed kept
+  positioning itself against the window it opened in. Its horizontal clamp now
+  also clamps against the safe edges rather than the window's, so the card stops
+  short of the reserved strip instead of sliding under it.
+
+### Found while verifying, and not caused by this branch
+
+**Mobile suites were already failing on pristine `origin/main`, and CI has never
+reported it.** Confirmed by restoring this worktree to `origin/main` and running
+them there; the work was WIP-committed first and restored by checkout
+afterwards, then re-run to confirm the restore rather than grepped.
+`healthConnectSync`, `trackerModel`, `trackerTapLabels`, `trackerCard` and
+`trackerTapList` hardcode August 2026 dates and freeze no clock
+(`grep -c 'setSystemTime\|useFakeTimers'` is **0** in all five) — the H43/#1262
+class, come due.
+
+**The count is not stable within a single day, and that turned out to be the
+more useful half of the finding.** The first run gave 5 suites / 31 tests; a run
+a few hours later the same day, with nothing changed in between, gave **1 suite /
+10 tests**. The four tracker suites are **time-of-day** sensitive rather than
+merely date-sensitive — the N77 assertion that failed expected `last at 23:58`,
+which is a clock-of-day fact, not a calendar one. Only `healthConnectSync` fails
+consistently, and its 10 failing test names are identical on this branch and on
+pristine `origin/main`, checked name for name. So a count taken once is not a
+measurement of this problem, and a CI re-run that appears to fix it will have
+fixed nothing.
+
+The reason CI is silent about them is the part worth keeping: the
+`Mobile (Expo)` job fails *earlier*, at `expo install --check` (H44, #1273), so
+it never reaches the test step. The moment H44 goes green these 31 become that
+job's new failure, and H44 will look as though it did not work. Recorded on
+#1262 with the measurement so nobody re-derives it.
+
+### What this leaves open
+
+- **Nothing here has been seen on the device, though the simulator now runs.**
+  The pairing failure recorded earlier in this entry had a cause: `simctl
+  create` against the GENERIC `com.apple.CoreSimulator.SimRuntime.iOS-27-2`
+  refuses with `Incompatible device` even though the version constraint is
+  satisfied, because the device type's `profile.plist` reports
+  `modelIdentifier = iPhone19,4` and wants the DEVICE-SPECIFIC runtime
+  `…iOS-27-2-iPhone19-4` (build `24B91016s`), which `-downloadPlatform iOS`
+  installs alongside the generic one. With that, `VOLA-Duo` boots and
+  `set_posture` moves the hinge through closed, half-open and open. **What has
+  not happened is building VOLA onto it**, so both device criteria on #1278 are
+  still outstanding and the evidence latch will correctly hold the ticket open
+  on merge. One caution for whoever does: the per-pose dimensions the tooling
+  reports (905×1316 closed, 924×1314 open) are the simulator's screenshot
+  coordinate space, NOT UIKit points — the near-identical figures either side of
+  a fold are the tell. Real `useWindowDimensions` widths remain unmeasured.
+- **The device run may be blocked by N581 (#1259), which is still open.**
+  `enableSceneSupport` is not on `main` — it lives only on the unmerged
+  `n582-testflight` branch — and this entry's H41 account records that locally
+  built binaries die at launch under Xcode 27 without it. Settle that before
+  reading a launch failure on the Duo as a fault of this change.
+- **Unlocking the orientation makes landscape reachable on every existing phone
+  too**, and no screen has ever rendered in it. The hook is what a screen needs
+  to cope; it is not itself a claim that any screen does. That is N586's work,
+  and the honest state until then is that landscape is reachable and unexamined.
+- `REGULAR_HEIGHT_FROM` currently equals `REGULAR_WIDTH_FROM`. That is a
+  placeholder that happens to read correctly for today's devices, not a measured
+  boundary, and it should be revisited the first time a screen actually branches
+  on height.
+
 ## Open items / known gaps as of this entry
 
 - **N167: stuck sync rows report nothing off the device.** No count, age or

@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useState } from 'react';
 import type { TokenGetter } from '@/lib/useAuthToken';
-import { ActivityIndicator, Dimensions, StyleSheet, View as RNView } from 'react-native';
+import { ActivityIndicator, StyleSheet, View as RNView } from 'react-native';
+import { useLayoutCanvas } from '@/lib/useLayoutCanvas';
 import { useFocusEffect } from 'expo-router';
 
 import { Text, View } from '@/components/Themed';
@@ -258,6 +259,7 @@ function Tile({ label, value, change }: { label: string; value: string; change: 
  * 153pt — half the card spent on the space between things.
  */
 function Grid({ history, streak }: { history: History; streak: number | null }) {
+  const canvas = useLayoutCanvas();
   const weeks = useMemo(
     () => buildGrid(history.from, history.to, history.days),
     [history],
@@ -274,7 +276,11 @@ function Grid({ history, streak }: { history: History; streak: number | null }) 
   // unmounts this. At 0 the card came up at 4pt cells and jumped to full size
   // a frame later, shoving the whole page. The seed is the real layout
   // arithmetic, so on almost every device it is already the answer.
-  const [width, setWidth] = useState(estimatedGridWidth);
+  // Seeded from the window as it is at mount, not as it was at the first import
+  // (N584). A later window change — folding, unfolding, rotating — re-lays-out
+  // this view and so fires `onLayout` again, which is the measurement; the seed
+  // only ever has to be right for the frame before that.
+  const [width, setWidth] = useState(() => estimateGridWidth(canvas.width, canvas.gutter));
   const cell = useMemo(() => {
     if (width <= 0 || columns === 0) return CELL_MIN;
     const raw = (width - gap * (columns - 1)) / columns;
@@ -526,15 +532,33 @@ function ThisWeek({ history, units }: { history: History; units: UnitSystem }) {
  */
 const WEEKDAY_INITIALS = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
 
+/** The card's own horizontal padding, 14pt each side. */
+const CARD_PADDING_X = 14;
+
 /**
  * The grid's width before `onLayout` measures it for real.
  *
- * Not a guess: the screen's own gutters (20pt each side) and the card's padding
- * (14pt each side) are the entire difference between the window and the grid,
- * so on a phone this IS the measurement — `onLayout` corrects it only where a
- * safe-area inset or a wider container makes it wrong.
+ * Not a guess: the screen's own gutters and the card's padding (14pt each side)
+ * are the entire difference between the window and the grid, so on a phone this
+ * IS the measurement — `onLayout` corrects it only where a wider container
+ * makes it wrong.
+ *
+ * **This used to be a module-level `const` reading `Dimensions.get('window')`,
+ * and that was frozen for the life of the process** (N584, #1278). It was
+ * evaluated once, at the first import, so it was never merely "stale after a
+ * resize" — it could never be right again on a device whose window changes
+ * size at all. The seed is what paints the frame before `onLayout` fires, which
+ * is every mount and every span change, so on a foldable the first frame after
+ * unfolding came up sized for the folded window.
+ *
+ * It takes the live gutters now rather than a hardcoded 40, which is the other
+ * half of the same fix: on a canvas that reserves space down one side the two
+ * gutters are no longer equal, and assuming they are puts the grid under the
+ * system's vertical bar.
  */
-const estimatedGridWidth = Math.max(120, Dimensions.get('window').width - 40 - 28);
+function estimateGridWidth(windowWidth: number, gutter: { left: number; right: number }) {
+  return Math.max(120, windowWidth - gutter.left - gutter.right - CARD_PADDING_X * 2);
+}
 
 /**
  * Where the grid stops being a calendar and becomes a heatmap.

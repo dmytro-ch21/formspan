@@ -23,6 +23,7 @@ import {
 import { formatVolume, type UnitSystem } from '@/lib/units';
 import { useSessionHRSummaries } from '@/lib/useSessionHRSummaries';
 import type { SessionHRSummary } from '@/lib/sessionHR';
+import { MODAL_ORIENTATIONS } from '@/lib/modalOrientations';
 
 /**
  * The training calendar: a week you can open, and a month behind it.
@@ -401,7 +402,7 @@ export function TrainingCalendar({
         </RNView>
       )}
 
-      <Modal
+      <Modal supportedOrientations={MODAL_ORIENTATIONS}
         visible={monthOpen}
         animationType="slide"
         presentationStyle="pageSheet"
