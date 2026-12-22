@@ -79606,9 +79606,9 @@ the bar.
 
 **Worth recording rather than quietly fixing: a ticket about checks that decay
 silently shipped a first implementation whose own decay detector was
-fail-open — in two independent ways, both found by review (`ac-verifier` and
-an automated security pass) after the local check suite and six mutation tests
-were green.**
+fail-open — in THREE independent ways, every one found by review (`ac-verifier`,
+an automated security pass, and `backend-reviewer`) after the local check suite
+and six mutation tests were green.**
 
 **One: a hand dispatch read as a living cron.** The freshness query asked for
 *every* run of the workflow, unfiltered. So a single `workflow_dispatch` —
@@ -79656,7 +79656,7 @@ claimed to believe — the issue is the signal, and a red tick nobody is
 subscribed to is the silence this replaces — so the exit code had been
 contradicting the design document sitting above it.
 
-**What makes this worth a section rather than a line in a diff:** both defects
+**What makes this worth a section rather than a line in a diff:** all three
 passed a green `verify`, six mutation tests and a self-test the author wrote
 specifically to prove the check could fail. Every one of those mutations asked
 "does this check catch a broken *scan*". None asked "does this check catch a
