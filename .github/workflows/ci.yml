@@ -175,8 +175,18 @@ jobs:
       # removing it would surface nothing. An EOL branch goes QUIET, not
       # loud, and this step keeps printing zero while its packages age. The
       # guard against that is keeping the base supported (see
-      # `backend/Dockerfile`), not tuning this filter. Trivy's
-      # `--exit-on-eol` would make it loud and is not wired up yet.
+      # `backend/Dockerfile`), not tuning this filter.
+      #
+      # H51 (#1288): Trivy's `--exit-on-eol` was the obvious candidate for that
+      # guard and was MEASURED AND REJECTED — it is inert for the tag this repo
+      # ships. Trivy v0.70.0 (the version `trivy-action@v0.36.0` pins) carries
+      # an `eolDates` map ending at 3.23, and treats a version missing from it
+      # as supported: `alpine:3.24` scans to `WARN This OS version is not on
+      # the EOL list` and exit 0, while `alpine:3.20` gives `ERROR Detected EOL
+      # OS` and exit 1. Green from that flag would therefore mean "Trivy has
+      # not heard of this branch", which reads exactly like "supported". The
+      # EOL question is asked instead by the `scripts` job's base-image check,
+      # against Alpine's own releases.json, which does know about 3.24.
       - name: Container vulnerability scan (Trivy)
         uses: aquasecurity/trivy-action@v0.36.0
         with:
@@ -335,6 +345,23 @@ jobs:
       # Stdlib-only, like every other check in this job.
       - name: Release-age exemptions are decisions, not tool artefacts
         run: python3 scripts/check-release-age-exemptions.py --self-test && python3 scripts/check-release-age-exemptions.py
+
+      # H51 (#1288). `backend/Dockerfile`'s runtime base sat on `alpine:3.20`
+      # for eight months past that branch's EOL and nothing noticed, because an
+      # EOL Alpine branch goes QUIET: its secdb stops publishing fixes, so the
+      # Trivy step below keeps printing zero while the packages age (H49/#1286
+      # measured it — upgraded 3.20 still shipped busybox 1.36.1-r31 against
+      # 3.24's 1.37.0-r35). A vulnerability count cannot catch that; only a
+      # question about the TAG can.
+      #
+      # Deliberately in THIS job and not beside the Trivy step: whether a base
+      # is still supported is a fact about the Dockerfile's text, so it is
+      # answerable with no Docker, no toolchain and — the part that matters —
+      # even when `docker build` is broken, which is exactly when the Trivy
+      # step does not run at all. Stdlib-only, offline (the EOL table is
+      # vendored in `scripts/alpine-eol.json`), like every other check here.
+      - name: Base image is still a supported Alpine branch
+        run: python3 scripts/check-base-image-eol.py --self-test && python3 scripts/check-base-image-eol.py
 
       # N149 (#553). Two agents branching from the same base can independently
       # pick the same next migration version — this repo already lost an
