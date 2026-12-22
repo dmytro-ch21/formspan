@@ -176,9 +176,9 @@ lose the convenience, never correctness. Install it by hand with
 
 **When it does leave you markers, do not grep for them** — `history.md`
 documents merge conflicts, so it quotes conflict markers at column 0 inside
-code fences, and `grep -c '^<<<<<<<'` answers **2** on a file with exactly one
-real conflict. The first match is ~37,000 lines from where an appended entry
-conflicts. Use:
+code fences, and `grep -c '^<<<<<<<'` answers **1** on a clean file and **2**
+once there is one real conflict — with the DECOY first, ~37,000 lines from
+where an appended entry conflicts. Use:
 
 ```bash
 pnpm run conflicts:locate      # exit 0 = resolved, 1 = markers remain

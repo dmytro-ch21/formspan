@@ -887,9 +887,9 @@ the entry describing the trap.
 
 **The same trap exists for CONFLICT MARKERS in this file, and it is worse
 because it fires while you are mid-resolution** — `grep -c '^<<<<<<<'` answers
-2 on a clean `history.md`. See *Hand-resolving one: `history.md` has DECOY
-conflict markers* below, and run `pnpm run conflicts:locate` rather than a
-count.
+**1** on a clean `history.md` and **2** once there is one real conflict, with the
+DECOY first. See *Hand-resolving one: `history.md` has DECOY conflict markers*
+below, and run `pnpm run conflicts:locate` rather than a count.
 
 Skip the entry only for truly trivial changes (typo fixes, formatting) that don't represent a decision anyone would need to know about later.
 
@@ -932,7 +932,8 @@ they sit ~37,000 lines above where an appended entry conflicts. Verified
 hit was 41623, the conflict was at 79284.
 
 **This is structurally the same trap as `## Open items / known gaps as of this
-entry`** (7 occurrences now, 1 of them the heading) and it has the same
+entry`** (8 occurrences once this section's own history entry lands, 1 of them
+the heading) and it has the same
 self-worsening property: every repair adds another decoy, because describing
 the trap means quoting the markers again. **Do not fix it by deleting the
 decoys** — CLAUDE.md's own rules depend on that prose existing.
@@ -964,9 +965,11 @@ Two things a grep gets wrong that it does not:
   Reproduced live while writing this section.
 
 **Verify by counting, as always — but count with the tool.** `pnpm run
-check:doc-merge` now prints the number of fenced marker lines it found in its
-*passing* output, so the figure the raw grep should produce comes from the tool
-rather than from this paragraph going stale.
+check:doc-merge` now prints, in its *passing* output, how many marker lines it
+found inside code fences — **4** today. That is the decoy count, not the grep's
+answer (the grep matches only `<<<<<<<`, so it sees one of the four); it is
+there so the number comes from the tool rather than from this paragraph going
+stale. `pnpm run conflicts:locate` prints both figures side by side.
 
 **What you have to do: nothing, except `pnpm install` once.** The driver
 definition lives in `.git/config`, which is not versioned, and `postinstall`
@@ -985,7 +988,9 @@ run ZERO checks" section above exists for.
 So the honest statement is: **the driver fixes your `git rebase`; it does not
 fix the `refs/pull/N/merge` commit GitHub builds, and that is the one that
 decides whether CI runs.** Your rebase prints `append-only merge: … kept both`
-and succeeds; GitHub had no such option and was never wrong to refuse.
+and succeeds **for a pure append** — see "One case is literal" above for the
+edit-your-own-entry case, where it refuses and you resolve by hand; GitHub had
+no such option either way and was never wrong to refuse.
 
 **Measured twice, and the second time is worse than the first.** 2026-09-08 on
 #982: three forced rebases in one afternoon. 2026-09-11, across one session
