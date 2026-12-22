@@ -79494,6 +79494,7 @@ in both cases the thing that caught it was a gate reading the *produced*
 artefact rather than the source. **A tool you run by hand does not belong in the
 dependency graph** — `npx` with a pinned version gives reproducibility without
 surface area.
+
 ## 2026-12-22 — H51 (#1288): the EOL guard Trivy could not be, because an unknown version reads as supported
 
 H49 (#1286) moved `backend/Dockerfile`'s runtime base off `alpine:3.20` — eight
@@ -79544,8 +79545,9 @@ route is used, 3.24 is still missing from the version table at the other end.
 
 **What landed instead**: `scripts/check-base-image-eol.py`
 (`pnpm run check:base-image-eol`, in `verify` and in CI's `Scripts (Python)`
-job). It reads the `FROM alpine:` line out of `backend/Dockerfile` and compares
-the branch against a vendored snapshot of `alpinelinux.org/releases.json` —
+job). It resolves the LAST `FROM` in `backend/Dockerfile` — following `AS` aliases
+back to an external image — and compares that branch against a vendored
+snapshot of `alpinelinux.org/releases.json` —
 the source H49 used for every EOL date in that Dockerfile's comment, and one
 that *does* know about 3.24 (`"rel_branch": "v3.24"`, `"eol_date":
 "2028-06-01"`; contract verified live, HTTP 200, 43,381 bytes). A partial
@@ -79586,15 +79588,44 @@ final stage — all green against a `3.24` helper.
 
 So the check now resolves **the stage that actually ships**: the last `FROM`,
 followed back through `AS` aliases to an external image, which must resolve to a
-recognised `alpine:<branch>`. Anything unresolvable — a variable, an alias
-cycle, an unparseable or continued `FROM` — is REFUSED rather than skipped,
-because a base the check cannot read is a base it is not covering. Every other
+recognised `alpine:<branch>`. Anything unresolvable — a variable, an
+unparseable `FROM`, a heredoc, an `# escape=` directive — is REFUSED rather
+than skipped, because a base the check cannot read is a base it is not
+covering. (A *continued* `FROM` is not in that list: continuations are joined
+and judged, which an earlier draft of this paragraph got wrong.) Every other
 Alpine stage is still aged (a certs stage copies files into the image, so an EOL
 helper is a real finding), but a helper never satisfies the final-stage
 requirement. Two smaller instances of the same shape went with it: an emptied
 `DOCKERFILES` tuple used to exit 0 silently, and `--from-file` passed without
 `--refresh` was accepted and ignored — which fooled the check-suite agent for
 one round, reading exactly like a passing run. Both are errors now.
+
+**The rewrite was then reviewed in its own right, and that found four more of
+exactly the same thing** — which is the part worth recording, because the
+obvious move after fixing a finding is to treat the fix as reviewed. It was
+not: the rewrite was new code nobody had read. Checked against BuildKit's own
+`parser.go` rather than against intuition, four more silent passes fell out:
+
+- a **comment ending in a backslash** swallowed the line under it, so
+  `FROM alpine:3.24` / `# note \` / `FROM debian:bookworm` reported "Alpine
+  3.24 supported" while Docker shipped Debian. A commented-out multi-line `RUN`
+  above a `FROM` produces that shape by accident, which makes it the most
+  likely of the lot;
+- **comments and blank lines inside an open continuation** ended it, so a
+  `FROM` belonging to an earlier instruction read as a new stage;
+- an **escaped** backslash (`\\`) counted as a continuation, hiding the `FROM`
+  beneath it;
+- an alias resolved to a **later** stage, which Docker never does — so
+  `FROM debian AS base` / `FROM alpine:3.24 AS debian` / `FROM base` passed
+  while shipping Docker Hub's `debian`.
+
+A heredoc (`RUN <<EOF`) also let a `FROM` inside its body read as a stage. The
+first three are fixed by stripping comments and blank lines before continuations
+are considered and by counting trailing backslashes for parity; the fourth by
+searching only earlier stages (which is also what makes the walk terminate); the
+heredoc and `# escape=` directive are **refused outright**, because a file this
+check would misread is one it is not covering and teaching it those two
+deliberately beats guessing.
 
 Three deliberate choices, each with a reason that is not obvious:
 
@@ -79605,7 +79636,7 @@ Three deliberate choices, each with a reason that is not obvious:
   branch the table has never heard of fails loudly, while a branch whose EOL date
   Alpine moves EARLIER stays green until somebody runs `--refresh`. (Checked
   2026-12-22: the snapshot matches the live `releases.json` exactly.)
-- **The 60-day window FAILS rather than warns.** A warning inside a 54-link
+- **The 60-day window FAILS rather than warns.** A warning inside a 53-link
   `verify` chain is not read, and quiet is the exact failure mode this check
   exists to end. Sixty days is a real deadline against a fix that is one line of
   Dockerfile, so there is no window in which suppressing it is cheaper than doing
@@ -79636,10 +79667,30 @@ Restored by `git checkout` and confirmed green by **re-running**, not by
 grepping the file — which is this repo's own rule after a grep answered
 correctly about a moment that had already passed.
 
-The `--self-test` was itself mutation-checked rather than trusted: replacing
-`elif days <= window_days` with `elif False` turns it red naming the window
-case, so its coverage of the approaching-EOL branch is not vacuous. It now
-carries 25 cases, 5 of them in the passing direction.
+The `--self-test` was itself mutation-checked rather than trusted, and the
+claim here is the re-run against the CURRENT code, not an earlier one — an
+intermediate draft of this entry quoted a mutation of `elif days <=
+window_days`, **a line that no longer existed after the rewrite**, which review
+caught and which is worth naming because a stale measurement reads exactly like
+a fresh one. Eleven mutations, each applied to a scratch copy rather than the
+repo, every one killed: the comment skip in `_logical_lines`; the
+backwards-only alias search; the heredoc and `# escape=` refusals; the alias
+lowercasing; the unparseable-`FROM` record; `days < 0` → `days <= 0` (caught
+only by the WORDING test, since both are red — CLAUDE.md's rule that a guard
+whose outcome is redundant still needs a test on its message); the helper-stage
+variable refusal; backslash parity; and the final- and helper-stage
+`image != "alpine"` identity checks. The suite now carries 42 cases, 6 of them
+in the passing direction.
+
+One of those mutations found a real defect in this check rather than confirming
+it. Making the alias search look at every stage instead of only earlier ones
+did not make `resolve_final_base` wrong — **it made it HANG**, because the
+backwards-only walk was the only thing preventing a cycle and the `seen` guard
+had been removed as redundant when the walk was introduced. A hang in CI is a
+job timeout with no message, which is the same silent failure this entire
+ticket is about, so the walk is now explicitly bounded and refuses past
+`len(stages) + 1` hops with a message saying it should be impossible. The
+mutation that exposed it is in the list above.
 
 One local-environment note worth recording because it cost a traceback: this
 host's python.org framework build ships no CA bundle, so `--refresh` cannot

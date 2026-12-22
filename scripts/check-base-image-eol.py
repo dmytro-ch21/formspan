@@ -100,11 +100,17 @@ the vendored date keeps that branch green until someone runs `--refresh`.
 (Checked 2026-12-22: the snapshot matches the live `releases.json` exactly.)
 
 `WINDOW_DAYS` is 60, and it FAILS rather than warns. A warning inside a
-54-link `verify` chain is not read; quiet is the exact failure mode this
+53-link `verify` chain is not read; quiet is the exact failure mode this
 check exists to end. Sixty days is a real deadline against a fix that is one
 line of Dockerfile, so there is no window in which suppressing it is cheaper
 than doing it -- which is what keeps a gate from being ripped out (CLAUDE.md,
 *And verify that it can PASS*).
+
+One limit worth stating rather than discovering: a reference carrying BOTH a
+tag and a digest (`alpine:3.24@sha256:...`) is judged by its TAG, while Docker
+pulls the DIGEST. The two can disagree. Judging the tag is still the useful
+answer -- it is what a human reads and maintains -- but it is an assumption,
+not a proof, about the bytes that ship.
 
 Scope is the images literally named `alpine`. The build stage's
 `golang:1.26.12-alpine` is deliberately not treated as an Alpine base: its
@@ -178,21 +184,38 @@ def _normalise_image(ref: str) -> tuple[str, str]:
 
 
 def _logical_lines(text: str) -> list[tuple[int, str]]:
-    """Join Dockerfile line continuations, keeping the first line's number.
+    """Join Dockerfile line continuations the way BuildKit does.
 
-    A `FROM \\` split across lines is one instruction. Review found the
-    original single-line reader missed it -- harmless alone (an unparseable
-    `FROM` is refused) but silent next to a helper stage, which is exactly the
-    combination this check must not be quiet about.
+    Checked against BuildKit's `frontend/dockerfile/parser/parser.go` rather
+    than guessed, because every one of this function's original mistakes was a
+    SILENT PASS, and review found all of them:
+
+      * a comment line is stripped BEFORE continuations are considered, so
+        `# note \\` does not swallow the `FROM` under it. The original joined
+        it, and `FROM alpine:3.24` / `# note \\` / `FROM debian:bookworm`
+        therefore reported "Alpine 3.24 supported" while Docker shipped Debian.
+        A commented-out multi-line `RUN` above a `FROM` produces that shape by
+        accident.
+      * comments and blank lines INSIDE an open continuation are skipped and
+        the continuation keeps going, so a `FROM` on the far side of one is
+        still part of the earlier instruction, not a new stage.
+      * a line ending in an ESCAPED backslash (`\\\\`) is not a continuation.
+        An odd number of trailing backslashes continues; an even number does
+        not.
     """
     out: list[tuple[int, str]] = []
     buf = ""
     start = 0
     for lineno, raw in enumerate(text.splitlines(), start=1):
         stripped = raw.rstrip()
+        # Comments and blank lines are invisible to the instruction stream,
+        # whether or not a continuation is open.
+        if not stripped or stripped.lstrip().startswith("#"):
+            continue
         if not buf:
             start = lineno
-        if stripped.endswith("\\"):
+        trailing = len(stripped) - len(stripped.rstrip("\\"))
+        if trailing % 2 == 1:
             buf += stripped[:-1] + " "
             continue
         out.append((start, (buf + stripped).strip()))
@@ -202,15 +225,40 @@ def _logical_lines(text: str) -> list[tuple[int, str]]:
     return out
 
 
+def unsupported_syntax(text: str) -> str:
+    """Why this file cannot be read at all, or "" if it can.
+
+    Refusing beats half-reading. Both forms below make the instruction stream
+    mean something other than it looks like, and a parser that ignores them
+    reports confidently about the wrong stage:
+
+      * a heredoc (`RUN <<EOF`) puts arbitrary text where instructions would
+        be, so a `FROM debian` inside one reads as a stage that does not
+        exist -- review demonstrated exactly that passing green;
+      * a `# escape=` directive changes the continuation character, which
+        makes every backslash judgement above wrong.
+
+    Neither appears in this repo's Dockerfile, and if one ever does this check
+    should be taught it deliberately rather than quietly mis-parse.
+    """
+    for lineno, raw in enumerate(text.splitlines(), start=1):
+        line = raw.strip()
+        if re.match(r"^#\s*escape\s*=", line, re.IGNORECASE):
+            return f"line {lineno} sets a `# escape=` directive, which changes the continuation character"
+        if not line.startswith("#") and "<<" in line:
+            return f"line {lineno} opens a heredoc, whose body would be read as instructions"
+    return ""
+
+
 def parse_stages(text: str) -> list[Stage]:
     """Every `FROM` in the file, in order, as Stage records.
 
-    Comments are skipped. An unparseable `FROM` is kept with ref="" so the
-    caller can REFUSE it rather than silently not see it.
+    An unparseable `FROM` is kept with ref="" so the caller can REFUSE it
+    rather than silently not see it.
     """
     stages: list[Stage] = []
-    for lineno, line in _logical_lines(text):
-        if line.startswith("#") or not FROM_HEAD_RE.match(line):
+    for lineno, line in _logical_lines(text.lstrip("\ufeff")):
+        if not FROM_HEAD_RE.match(line):
             continue
         m = FROM_RE.match(line)
         if not m:
@@ -225,12 +273,26 @@ def resolve_final_base(stages: list[Stage]) -> tuple[Stage, str, str]:
 
     Returns (stage, resolved_ref, error). `error` is non-empty when the chain
     cannot be resolved, and the caller must then FAIL rather than skip.
+
+    **An alias only resolves to an EARLIER stage**, which is what Docker does
+    (BuildKit's `addState` looks the base up among stages already registered)
+    and what the first version of this function got wrong: it searched every
+    stage, so `FROM debian AS base` / `FROM alpine:3.24 AS debian` / `FROM
+    base` resolved `base` -> `debian` -> the LATER alpine stage and passed,
+    while Docker ships Docker Hub's `debian`. Searching backwards also means
+    the walk strictly decreases, so it cannot cycle and needs no guard.
     """
-    final = stages[-1]
-    by_alias = {s.alias: s for s in stages if s.alias}
-    seen: set[str] = set()
-    cur = final
-    while True:
+    i = len(stages) - 1
+    final = stages[i]
+    cur_i = i
+    # The walk strictly decreases, so this bound is unreachable today. It is
+    # here because the mutation that removes the backwards-only search does
+    # not make this function wrong, it makes it HANG -- and a hang in CI is a
+    # job timeout with no message, which is the silent failure this whole
+    # check exists to refuse. A loud refusal is the right shape even for a
+    # state that should be impossible.
+    for _ in range(len(stages) + 1):
+        cur = stages[cur_i]
         if not cur.ref:
             return final, "", f"the `FROM` on line {cur.lineno} could not be parsed"
         if "$" in cur.ref:
@@ -239,13 +301,18 @@ def resolve_final_base(stages: list[Stage]) -> tuple[Stage, str, str]:
                 f"cannot resolve"
             )
         key = cur.ref.lower()
-        nxt = by_alias.get(key)
-        if nxt is None or nxt is cur:
+        nxt_i = None
+        for j in range(cur_i - 1, -1, -1):
+            if stages[j].alias == key:
+                nxt_i = j
+                break
+        if nxt_i is None:
             return final, cur.ref, ""
-        if key in seen:
-            return final, cur.ref, f"the stage aliases form a cycle at `{cur.ref}`"
-        seen.add(key)
-        cur = nxt
+        cur_i = nxt_i
+    return final, final.ref, (
+        f"its stage aliases could not be resolved in {len(stages) + 1} hops, which "
+        f"should be impossible -- treat this as a bug in the check, not a pass"
+    )
 
 
 def _check_branch(tag: str, where: str, table: dict[str, str], today: dt.date,
@@ -291,10 +358,18 @@ def evaluate(
     today: dt.date,
     window_days: int = WINDOW_DAYS,
     label: str = "backend/Dockerfile",
+    unsupported: str = "",
 ) -> tuple[list[str], list[str]]:
     """Return (problems, notes). Empty `problems` means the gate passes."""
     problems: list[str] = []
     notes: list[str] = []
+
+    if unsupported:
+        problems.append(
+            f"{label}: this check cannot parse the file -- {unsupported}. Refused rather "
+            f"than half-read: a Dockerfile this check misreads is one it is not covering."
+        )
+        return problems, notes
 
     if not stages:
         problems.append(
@@ -327,14 +402,27 @@ def evaluate(
     # 2. Every other Alpine stage. A builder or certs stage copies files into
     #    the final image, so an EOL one is a real finding -- but it is never
     #    what satisfies the check above.
-    for s in stages:
-        if s is final or not s.ref:
+    for st in stages:
+        if st is final:
             continue
-        image, tag = _normalise_image(s.ref)
+        where_h = f"{label}:{st.lineno}"
+        if not st.ref:
+            problems.append(
+                f"{where_h}: this `FROM` could not be parsed, so the check cannot tell "
+                f"whether the stage is an EOL Alpine. Refused rather than skipped."
+            )
+            continue
+        if "$" in st.ref:
+            problems.append(
+                f"{where_h}: this stage's image is built from a variable (`{st.ref}`), "
+                f"which this check cannot resolve. Refused rather than skipped -- a "
+                f"helper stage copies files into the final image."
+            )
+            continue
+        image, tag = _normalise_image(st.ref)
         if image != "alpine":
             continue
-        p, _ = _check_branch(tag, f"{label}:{s.lineno}", table, today, window_days,
-                             "helper stage:")
+        p, _ = _check_branch(tag, where_h, table, today, window_days, "helper stage:")
         if p:
             problems.append(p)
     return problems, notes
@@ -436,7 +524,8 @@ TABLE = {"3.20": "2026-04-01", "3.23": "2027-11-01", "3.24": "2028-06-01"}
 
 
 def _case(name, dockerfile, expect_fail, expect_in=""):
-    problems, _ = evaluate(parse_stages(dockerfile), TABLE, TODAY)
+    problems, _ = evaluate(parse_stages(dockerfile), TABLE, TODAY,
+                           unsupported=unsupported_syntax(dockerfile))
     failed = bool(problems)
     joined = " | ".join(problems)
     if failed != expect_fail:
@@ -491,14 +580,68 @@ def self_test() -> int:
               "FROM alpine:3.24 AS certs\nFROM golang:1.20-alpine3.18\n", True, "not an Alpine"),
         _case("variable final stage is refused",
               "FROM alpine:3.24 AS certs\nARG B=alpine:3.20\nFROM ${B}\n", True, "from a variable"),
-        _case("alias cycle is refused, not hung",
-              "FROM b AS a\nFROM a AS b\nFROM a\n", True, "cycle"),
+        # A mutual-alias pair cannot cycle any more (the walk only goes
+        # backwards), but it must still be refused rather than resolved to
+        # something flattering.
+        _case("mutual aliases are refused, not resolved",
+              "FROM b AS a\nFROM a AS b\nFROM a\n", True, "not an Alpine"),
         # An EOL helper stage still copies files into the image.
         _case("EOL helper stage fails even with a supported final",
               "FROM alpine:3.20 AS certs\nFROM alpine:3.24\n", True, "helper stage"),
+
+        # --- round two. Every case below PASSED GREEN before the second
+        # review pass, each by making the instruction stream mean something
+        # other than it looks like. BuildKit's parser is the reference.
+        _case("comment ending in a backslash does not swallow the next FROM",
+              "FROM alpine:3.24\n# note \\\nFROM debian:bookworm\n", True, "not an Alpine"),
+        _case("comment inside a continuation does not end it",
+              "FROM debian\nRUN true \\\n# c\nFROM alpine:3.24\n", True, "not an Alpine"),
+        _case("blank line inside a continuation does not end it",
+              "FROM debian\nRUN true \\\n\nFROM alpine:3.24\n", True, "not an Alpine"),
+        _case("escaped backslash does not hide the FROM under it",
+              "FROM alpine:3.24\nRUN echo a\\\\\nFROM debian:bookworm\n", True, "not an Alpine"),
+        _case("EOL helper split by a comment is still seen",
+              "FROM alpine:3.20 \\\n# c\n AS certs\nFROM alpine:3.24\n", True, "helper stage"),
+        # An alias resolves only BACKWARDS, as Docker does.
+        _case("alias does not resolve to a later stage",
+              "FROM debian AS base\nFROM alpine:3.24 AS debian\nFROM base\n", True, "not an Alpine"),
+        _case("a later duplicate alias does not win",
+              "FROM debian:12 AS x\nFROM x AS y\nFROM alpine:3.24 AS x\nFROM y\n", True, "not an Alpine"),
+        _case("self-alias resolves outward, not to itself",
+              "FROM alpine:3.24 AS certs\nFROM a AS a\n", True, "not an Alpine"),
+        # Syntax this check refuses outright rather than misreading.
+        _case("heredoc is refused",
+              "FROM debian\nRUN <<EOF\nFROM alpine:3.24\nEOF\n", True, "heredoc"),
+        _case("escape directive is refused",
+              "# escape=`\nFROM alpine:3.24\n", True, "escape"),
+        # An unreadable or variable HELPER stage is refused too, not skipped.
+        _case("variable helper stage is refused",
+              "ARG B=alpine:3.20\nFROM ${B} AS certs\nFROM alpine:3.24\n", True, "built from a variable"),
+        _case("unparseable final FROM is refused",
+              "FROM alpine:3.24 AS certs\nFROM alpine:3.24 extra tokens\n", True, "could not be parsed"),
+        # Alias lookup is case-insensitive, as Docker's is. Without the
+        # lowercasing this reads as a non-Alpine final stage and fails.
+        _case("alias case is normalised", "FROM alpine:3.24 AS Certs\nFROM certs\n", False),
+        # A registry host with a port is not Docker Hub's alpine.
+        _case("registry host with a port is refused",
+              "FROM localhost:5000/alpine:3.20\n", True, "not an Alpine"),
     ]
 
-    n_cases = len(failures) + 2  # the _case vectors, plus both window sides
+    # The EOL message distinguishes past from imminent. Both are red, so only
+    # the WORDING separates them -- CLAUDE.md: a guard whose outcome is
+    # redundant still needs a test on its message.
+    yesterday = {"3.99": (TODAY - dt.timedelta(days=1)).isoformat()}
+    today_tbl = {"3.99": TODAY.isoformat()}
+    p_past, _ = evaluate(parse_stages("FROM alpine:3.99\n"), yesterday, TODAY)
+    if not p_past or "END OF LIFE" not in " ".join(p_past):
+        failures.append(f"FAIL eol yesterday: expected END OF LIFE, got {p_past}")
+    p_today, _ = evaluate(parse_stages("FROM alpine:3.99\n"), today_tbl, TODAY)
+    if not p_today or "reaches end of life" not in " ".join(p_today):
+        failures.append(f"FAIL eol today: expected the imminent wording, got {p_today}")
+    if p_today and "END OF LIFE" in " ".join(p_today):
+        failures.append("FAIL eol today: the last supported day must not read as already EOL")
+
+    n_cases = len(failures) + 5  # the _case vectors, both window sides, three wording checks
 
     # The window, both sides, with the same `today`.
     p_in, _ = evaluate(parse_stages("FROM alpine:3.99\n"), near, TODAY)
@@ -569,7 +712,9 @@ def main() -> int:
         if not path.exists():
             problems.append(f"{rel}: not found -- this check names it in DOCKERFILES.")
             continue
-        p, n = evaluate(parse_stages(path.read_text(encoding="utf-8")), table, dt.date.today(), label=rel)
+        text = path.read_text(encoding="utf-8")
+        p, n = evaluate(parse_stages(text), table, dt.date.today(), label=rel,
+                        unsupported=unsupported_syntax(text))
         problems += p
         notes += n
 
