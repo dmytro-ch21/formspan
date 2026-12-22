@@ -276,6 +276,15 @@ jobs:
     name: Scripts (Python)
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # H48 (#1282). Declared because one step here asks GitHub whether the
+    # scheduled vulnerability scan is still firing, which needs `actions:
+    # read`. Without a block the job inherits the repository default — which
+    # happens to include it today, and is exactly the kind of unstated
+    # dependency that breaks silently when somebody tightens a setting. Every
+    # other step in this job needs only the checkout.
+    permissions:
+      contents: read
+      actions: read
     steps:
       # `fetch-depth: 0`, and it has to be. `check-tasks-integrity.py` compares
       # against the MERGE BASE with `origin/main`, and a merge base needs shared
@@ -556,6 +565,32 @@ jobs:
       # the label comes off when it merges cleanly, and `--dry-run` cannot write.
       - name: Conflicting-PR label decides correctly
         run: python3 scripts/conflict-label.py --self-test
+
+      # H48 (#1282). `vuln-watch.yml` re-asks govulncheck weekly, on a
+      # schedule, where nobody is watching. Same split as the two steps above:
+      # the workflow self-tests before every scan, and this puts the guard on
+      # the PR that CHANGES it. What it holds: the parser sees a real
+      # transcript (and refuses a count it cannot corroborate against
+      # govulncheck's own summary), the decision table writes nothing on the
+      # healthy path and comments only when the finding set changes, and the
+      # workflow still declares no `pull_request` trigger — which is what keeps
+      # EXPECTED_CHECK_RUNS below unchanged.
+      - name: Scheduled vulnerability scan decides correctly
+        run: python3 scripts/vuln-watch.py --self-test
+
+      # And the half a self-test cannot cover: whether that schedule is still
+      # FIRING. A cron that stops looks exactly like one that keeps passing —
+      # both are an absence — and nothing inside a workflow that did not run
+      # can report it. So the detector lives here, in the one job that runs on
+      # every pull request and every push to `main`. One REST call; it fails
+      # when the newest SUCCESSFUL scheduled run is over ten days old, and
+      # names its own cause rather than letting a stale advisory database
+      # surface as some unrelated PR's mystery failure.
+      - name: The scheduled vulnerability scan is still firing
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: python3 scripts/vuln-watch.py --freshness
 
       # The `.vola-agent/` policy contract is what the AI-SDLC dev engine reads
       # before touching a ticket: human-gated paths, raise-only risk rules, the
