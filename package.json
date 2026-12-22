@@ -46,6 +46,7 @@
     "units:write": "python3 scripts/sync-units.py --write",
     "check:verify-chain": "python3 scripts/check-verify-chain.py",
     "ci:checks": "python3 scripts/check-ci-checks.py",
+    "conflicts:locate": "python3 scripts/append-only-merge.py --locate-conflicts",
     "dev:admin": "pnpm --filter admin dev",
     "dev:api": "cd backend && set -a && . ./.env && set +a && go run ./cmd/api",
     "dev:mobile": "pnpm --filter mobile start",
