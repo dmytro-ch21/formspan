@@ -88,6 +88,14 @@ RUN CGO_ENABLED=0 go build \
 # 100/101 to 101/102 across this bump. Nothing in `railway/` references a uid
 # and the container writes no host-mounted volume, so this is noted rather than
 # handled.
+#
+# H51 (#1288): this tag is now CHECKED, not merely commented. `pnpm run
+# check:base-image-eol` (in `verify` and in CI's `Scripts (Python)` job) reads
+# this line and fails once the branch is past its EOL date, or within 60 days
+# of it, against a vendored snapshot of alpinelinux.org/releases.json. It also
+# fails if the branch is unknown to that snapshot, and if this file stops
+# naming an `alpine` base at all — an unknown base read as supported is the
+# precise reason Trivy's own `--exit-on-eol` could not be used here.
 FROM alpine:3.24
 
 # This stage upgrades while the build stage above pins the toolchain EXACTLY,
