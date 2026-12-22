@@ -226,6 +226,43 @@ async function seedFinishedRemoteSession(
   await upsert(session, USER, false, true);
 }
 
+/**
+ * H47 — every fixture below sits on 2026-09-01/02, and `collectCandidates`
+ * only looks back `CANDIDATE_LOOKBACK_DAYS` (30) from `now`
+ * (`lib/healthConnectSync.ts:105`). So the calendar alone decided the result:
+ * from roughly 2026-10-01 the fixtures fell outside the window, every
+ * candidate query returned nothing, and 10 of these 46 tests began failing
+ * with `attempted: 0` and "Number of calls: 0".
+ *
+ * That signature normally means CPU contention in this repo. Here it did not,
+ * and the distinguishing check is cheap: it reproduces under `--runInBand` in
+ * isolation. Worth knowing as a counterexample before trusting the heuristic.
+ *
+ * Freezing the clock is what makes these fixtures mean what they say. The date
+ * is a few days after the newest fixture so all of them sit inside the
+ * lookback, and is otherwise arbitrary.
+ *
+ * Neither this file nor `healthConnectSync.ts` uses a timer, so faking them
+ * costs nothing here — the `doNotFake` list is `planSync.test.ts`'s, kept
+ * identical because the awaited work is the same real-SQLite fixture and it
+ * resolves through microtasks.
+ */
+const FROZEN_NOW = new Date('2026-09-05T12:00:00.000Z');
+
+beforeEach(() => {
+  jest.useFakeTimers({ doNotFake: ['nextTick', 'queueMicrotask'] });
+  jest.setSystemTime(FROZEN_NOW);
+  // The canary `planSync.test.ts` established: this file fakes `setTimeout`
+  // too, so a test added here that awaits a real timer would hang to the 15s
+  // timeout with no explanation, and a future jest that changes the
+  // fakeable-API list would silently alter that. Asserted, not assumed.
+  expect('clock' in Date).toBe(true);
+  expect('clock' in setTimeout).toBe(true);
+});
+afterEach(() => {
+  jest.useRealTimers();
+});
+
 beforeEach(async () => {
   mockFixture = await migratedFixture();
   mockSupported = true;
@@ -263,7 +300,11 @@ beforeEach(async () => {
  * `hrSampleCoverage`); only the native boundary differs.
  */
 describe('syncHealthConnectBiometrics — the watch\'s own window (W19/#985)', () => {
-  const sessionEnd = new Date(Date.now() - 3 * 60 * 60 * 1000);
+  // Anchored to FROZEN_NOW, not Date.now(): a describe body is evaluated at
+  // collection time, before any beforeEach has frozen the clock, so
+  // `Date.now()` here is the real one and the session would sit months in
+  // the future relative to the code under test.
+  const sessionEnd = new Date(FROZEN_NOW.getTime() - 3 * 60 * 60 * 1000);
   const sessionStart = new Date(sessionEnd.getTime() - 90 * 60_000);
   const offset = (minutes: number) => new Date(sessionStart.getTime() + minutes * 60_000);
 
@@ -751,7 +792,12 @@ describe('syncHealthConnectBiometrics — a refused grant is reported, not swall
 describe('enrichHealthConnectSessionNow — W18/#957, the "Sync heart rate" button on Android', () => {
   // Hourly-tier session (five hours old): the pass refuses a second attempt
   // moments after the first; the button must not.
-  const ended = new Date(Date.now() - 5 * 60 * 60 * 1000).toISOString();
+  // Anchored to FROZEN_NOW for the reason given on `sessionEnd` above — and
+  // here it is load-bearing rather than tidy: the retry tier is chosen by the
+  // session's AGE, so a real-clock fixture under a frozen code clock reads as
+  // negative age, lands in the wrong tier, and the pass stops refusing the
+  // second attempt this test exists to observe.
+  const ended = new Date(FROZEN_NOW.getTime() - 5 * 60 * 60 * 1000).toISOString();
   const started = new Date(new Date(ended).getTime() - 30 * 60 * 1000).toISOString();
   const enrichable = (id: string) => ({ id, started_at: started, ended_at: ended });
 

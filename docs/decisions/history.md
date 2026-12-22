@@ -79040,6 +79040,83 @@ So the recurrence is structural, and the honest options are:
 The second option is the only real one. It is not done here, and until somebody
 does it, a sixth round is a matter of when.
 
+## 2026-12-22 — H47 (#1281): the third aged-out clock, and the fixture that was computed before the clock was frozen
+
+`apps/mobile/lib/__tests__/healthConnectSync.test.ts` failed 10 of its 46
+tests on clean `main`, and had since roughly 2026-10-01. Same class as H42
+(#1261), which fixed two instances; this is the third. Fixed by freezing the
+clock, and the fix turned up a second bug underneath it that is worth more
+than the first.
+
+**Why nobody saw it.** `verify` is one `&&` chain and `test:mobile` sits
+after `check:expo-compat` and `check:govulncheck-api`, both of which had been
+red since 2026-09-30. The chain never reached the mobile suite, so a broken
+test file sat behind two earlier failures for eleven weeks. CI's Mobile job
+orders them the same way. That is the cost of a fail-fast chain nobody has
+seen the end of: the first red hides however many follow it, and the count is
+unknown until each is cleared in turn. H45 said the same thing about the
+backend side and was right to; this is the mobile half of it.
+
+**The cause.** `collectCandidates` looks back `CANDIDATE_LOOKBACK_DAYS` (30)
+from `now` (`lib/healthConnectSync.ts:105`), and every fixture in the file sat
+on an absolute `2026-09-01`/`02`. From about 2026-10-01 the fixtures fell
+outside the window, every candidate query returned nothing, and ten tests
+began failing with `attempted: 0` and "Number of calls: 0".
+
+**That signature is normally CPU contention in this repo, and here it was
+not.** Worth recording as a counterexample, because the heuristic is good and
+would have sent the next reader looking at the wrong thing. The
+distinguishing check is cheap: it reproduces under `--runInBand` in
+isolation, where contention cannot be the explanation.
+
+**The second bug, which only became visible once the clock was frozen.**
+Freezing took the file from 10 failures to 1 — and that one had been *passing*
+before. Three fixtures were computed as `Date.now() - N hours` inside
+`describe` bodies, and **a describe body is evaluated at collection time,
+before any `beforeEach` has frozen anything**, so those dates came from the
+real clock while the code under test saw the frozen one. A session seeded five
+hours before the real now sat about 108 days in the *future* relative to the
+frozen now; the retry tier is chosen by the session's age, so a negative age
+landed it in the wrong tier, the pass stopped refusing the second attempt, and
+the test that exists to observe that refusal failed. All three are now derived
+from a named `FROZEN_NOW` constant that the clock is also set from, so there
+is one instant in the file rather than two.
+
+This is the part worth carrying forward: **freezing a clock does not make a
+file's fixtures consistent, it makes them consistently *checkable*** — and a
+fixture built from `Date.now()` at collection time is not covered by any
+`beforeEach`, however early it runs. The first symptom of that was a test
+going red, which is the good case. The quiet case is the one H42 already
+named: a test that keeps passing for a reason that is no longer the reason it
+asserts.
+
+**Mutation-checked three ways, each restored from an out-of-git backup and
+re-run green** (`git checkout` restores to HEAD, which predated the fix and
+would have silently eaten it — N91's lesson, applied to one's own undo):
+
+| Mutation | Result |
+|---|---|
+| `FROZEN_NOW` moved a year forward | exactly the original 10 failures |
+| the hourly-tier fixture un-anchored back to `Date.now()` | exactly 1 — the cooldown test |
+| the clock freeze removed, anchors kept | 16 — more than the original, since fixtures then sit in September against a December clock |
+
+The first is the one that matters: it reproduces the original signature
+exactly, which is what proves the real clock no longer reaches these
+assertions. The third failing *harder* than the untouched file is expected
+rather than alarming, and is itself evidence the two halves are now coupled.
+
+Carries the canary `planSync.test.ts` established, for the same reason: this
+file fakes `setTimeout`, nothing in it or in `healthConnectSync.ts` uses a
+timer today, so a test added later that awaits a real one would hang to the
+15s timeout with no explanation.
+
+**What this does not fix.** `Mobile (Expo)` was one of two reds on `main`;
+the other is H49 (#1286), Trivy on two HIGH musl CVEs in the `Backend (Go)`
+job. Neither hides the other — they are different jobs — but nothing
+guarantees the mobile job has only this one failure behind it, for exactly
+the fail-fast reason above. The honest claim is that this file is green and
+the job gets further than it did, not that the job is green.
+
 ## Open items / known gaps as of this entry
 
 - **N167: stuck sync rows report nothing off the device.** No count, age or
