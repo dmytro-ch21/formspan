@@ -79449,6 +79449,51 @@ resolved config declares. `verify`, CI, the device installs and both reviewers
 all passed on binaries Apple rejected. Three instances now, and the only
 feedback channel is an email to one person.
 
+
+**A third silent-rejection cousin, caught on 2026-12-22 by a gate rather than by
+Apple: vendoring `eas-cli` as a devDependency put 19 high-severity advisories
+into the lockfile.** The branch added `eas-cli@24.8.0` to the root
+`devDependencies` so `pnpm --dir apps/mobile run build:ios` would resolve the
+binary locally. That pulled **2,050 lines** of transitive tree into
+`pnpm-lock.yaml`, including **`tar@7.5.23`** — a package `origin/main` does not
+contain at all — and GitHub's **Dependency review** job failed the PR on it with
+`fail-on-severity: high`, naming nineteen advisories: symlink-containment
+escapes out of the extraction directory (GHSA-mhqm-9wj8-w7r4,
+GHSA-jmj2-9c5q-vw73, GHSA-gvrf-jx37-rjv5, GHSA-6wwr-g865-f46r,
+GHSA-4pf9-5fpx-xmr6, GHSA-hqgx-p3r3-2cfg), PAX extended-header injection
+reaching npm-postinstall RCE on Windows (GHSA-mpg7-vg3p-wc3m,
+GHSA-ffhw-4r4q-5cwv, GHSA-rgjp-p5j7-w36x), and several uncatchable
+heap-exhaustion DoS paths through `PathReservations.getDirs()`
+(GHSA-5qxq-cgm8-6j7r, GHSA-343g-5v7x-x325, GHSA-xm6h-2993-3ch9,
+GHSA-7c32-79xj-j3jp).
+
+**There is no in-range bump.** Measured against the GitHub advisory API: every
+one of those is `vulnerable: < 8.0.0`, `first_patched_version: 8.0.0`, and npm's
+latest is `8.1.12` — while `eas-cli@24.8.0` pins the 7.x line. So an override to
+a patched `tar` would have been a silent major-version bump inside somebody
+else's dependency, discoverable only when a real EAS build broke.
+
+**The fix is that the dependency was never needed.** Every EAS command in this
+repo is developer-invoked, never run by CI — verified by grepping `.github/` and
+`scripts/` for `eas build`/`eas submit`/`eas-cli`, which match nothing. So
+`apps/mobile`'s five EAS scripts now call `npx --yes eas-cli@24.8.0` instead of
+a bare `eas`, which keeps the version pinned and reproducible while keeping the
+whole tree out of the lockfile. Re-measured after the change: `tar` entries in
+`pnpm-lock.yaml` **0**, `eas-cli` mentions **0**, lockfile 18,153 → 16,103
+lines, and **0** packages newly added by the edit itself (the 17 that still
+differ from `main` were already in the branch and were not what the gate
+flagged).
+
+**The generalisation, and the reason this sits in the N581/N582 entry rather
+than its own:** it is the same shape as the two `Info.plist` rejections above.
+A convenience added so one command would resolve — a plugin's permission string,
+a CLI on the path — quietly changed an artefact nobody re-reads: there the
+binary's declared capabilities, here the lockfile's transitive closure. Neither
+`verify` nor any of the eight CI jobs that existed before could see either one;
+in both cases the thing that caught it was a gate reading the *produced*
+artefact rather than the source. **A tool you run by hand does not belong in the
+dependency graph** — `npx` with a pinned version gives reproducibility without
+surface area.
 ## Open items / known gaps as of this entry
 
 - **N167: stuck sync rows report nothing off the device.** No count, age or
