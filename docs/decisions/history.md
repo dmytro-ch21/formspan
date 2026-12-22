@@ -79543,7 +79543,10 @@ something a human reads later" shape as `conflict-label.yml` and
 
 - **findings** → opened or reopened, body rewritten with the dated finding set,
   and a comment posted **only when the finding set changes**, so a weekly
-  re-scan of a known problem does not grow a comment a week;
+  re-scan of a known problem does not grow a comment a week. The run itself
+  still concludes `success`, carrying a `::warning::` annotation — see "the
+  watchdog could not see its own decay" below for why that is load-bearing
+  rather than lax;
 - **clean with the issue open** → a dated comment, and it closes;
 - **clean with no issue** → nothing. The healthy path costs nobody an issue, a
   comment or a notification.
@@ -79569,10 +79572,13 @@ stale advisory database surfacing as some unrelated PR's mystery failure.
 Three properties of that check are load-bearing, and each came from asking how
 it could be vacuous:
 
-1. **`success` only.** A workflow firing weekly and failing every time is not
-   fresh. That is also why a scan that cannot run writes nothing to the issue —
-   the red run plus a staleness clock is already the right signal, and filing a
-   ticket per transient network blip trains everyone to ignore the label.
+1. **`schedule` runs on the default branch that concluded `success`, and
+   nothing else.** All three qualifiers were wrong in the first draft; the
+   section below is the account. A workflow firing weekly and failing every
+   time is not fresh either, which is also why a scan that *cannot run* writes
+   nothing to the issue — the red run plus a staleness clock is already the
+   right signal, and filing a ticket per transient network blip trains
+   everyone to ignore the label.
 2. **"Never run" is tolerated briefly, and only once.** Tolerating it
    unconditionally is the hole this whole script is about (a cron with a typo
    never runs, so "no runs ever" stays green forever). But **refusing it
@@ -79595,6 +79601,72 @@ on `pull_request`, so `check-ci-checks.py`'s derived expected set and
 still finds 8 names and the constant is still 8. The self-test asserts the
 absent trigger, so an edit adding one fails there rather than silently moving
 the bar.
+
+### The watchdog could not see its own decay, and review is what caught it
+
+**Worth recording rather than quietly fixing: a ticket about checks that decay
+silently shipped a first implementation whose own decay detector was
+fail-open — in two independent ways, both found by review (`ac-verifier` and
+an automated security pass) after the local check suite and six mutation tests
+were green.**
+
+**One: a hand dispatch read as a living cron.** The freshness query asked for
+*every* run of the workflow, unfiltered. So a single `workflow_dispatch` —
+from any branch — satisfied "it ran recently", and the watchdog reported the
+schedule alive while the schedule was dead. Reproduced directly on the
+pre-fix code with the exact shape of the bug (cron last fired 51 days ago,
+somebody dispatched it by hand yesterday): **exit 0, "last succeeded 1.2 days
+ago"**. The same input against the fixed code exits 1 and says the cron has
+not fired in 51.2 days. The fix filters on `event == "schedule"` and
+`head_branch == main`, in the REST query *and* again inside
+`freshness_verdict`, so neither is load-bearing alone. Consequence worth
+knowing: **a hand dispatch no longer clears this check**, deliberately — it
+proves the machinery, not the cron — so the recovery advice is now
+`gh workflow enable vuln-watch.yml`, not `gh workflow run`.
+
+**Two, and subtler: a working scan that found something read as a stopped
+schedule.** The report step exited 1 on findings, on the reasonable-sounding
+ground that a finding should make the run red. But the freshness clock counts
+**successful** runs — so a cron firing perfectly every week and correctly
+finding an advisory would conclude `failure` every time, and `--freshness`
+would then report "the schedule has stopped" **on every pull request and on
+`main`**, about a scan that had just worked. Measured directly: a cron that
+fired weekly for three weeks while an advisory was outstanding reads as
+**26.2 days stale** under exit-1-on-findings, and **5.2 days** — correctly
+fresh — under the fix. `ac-verifier` called this blocking for a second reason
+too: it would have reddened `Scripts (Python)` repo-wide, including on the
+very PR that fixed the advisory, which contradicts this workflow's own header
+promise that nothing in it can block a merge.
+
+The fix separates the two questions at the source: **a run's conclusion
+answers "did the scan run and report"; the tracking issue answers "what did it
+find".** Findings exit 0 with a `::warning::` annotation, and only a scan that
+*could not run* exits non-zero. That is also exactly what the design already
+claimed to believe — the issue is the signal, and a red tick nobody is
+subscribed to is the silence this replaces — so the exit code had been
+contradicting the design document sitting above it.
+
+**What makes this worth a section rather than a line in a diff:** both defects
+passed a green `verify`, six mutation tests and a self-test the author wrote
+specifically to prove the check could fail. Every one of those mutations asked
+"does this check catch a broken *scan*". None asked "does this check catch a
+broken *clock*", because the clock was the thing doing the asking. That is
+CLAUDE.md's own warning — *nine guards mutation-tested, and the tenth did not
+exist* — arriving inside the mechanism built to prevent it. The self-test now
+holds five cases for it: a dispatch does not count, a feature-branch run does
+not count, a stale cron is red even when a manual run is fresh, a genuine
+scheduled run still passes, and findings do not make the run red.
+
+**A third, narrower finding from the same pass**, fixed rather than argued:
+`workflow_dispatch` plus `issues: write` with no branch restriction meant a
+dispatch from an arbitrary branch would run *that branch's*
+`scripts/vuln-watch.py` with a token that can write and close the shared
+tracking issue. Dispatching needs repository write access, so this was never a
+stranger's attack surface — the realistic shape is a collaborator or an agent
+doing something that looks harmless. Closed twice over: the job is gated with
+`if: github.ref == 'refs/heads/main'`, and `run_report` independently forces
+`--dry-run` when `GITHUB_REF_NAME` is not the default branch, so removing the
+YAML gate alone does not re-open it.
 
 ### Two measurements worth keeping
 
@@ -79637,12 +79709,24 @@ scanned toolchain to what the repo declares): **31 reachable stdlib
 vulnerabilities**, govulncheck exit status 3, `go run` exit 1. Restored, and
 green again by **re-running** rather than by grepping the file.
 
-Six further mutations, each confirmed to fail the self-test *as a check
+Nine further mutations, each confirmed to fail the self-test *as a check
 failure*: a `pull_request` trigger added (the EXPECTED_CHECK_RUNS invariant),
 the govulncheck pin drifted from `package.json`, `contents: write` granted,
-the parser's anchor regex broken (caught by the positive control — this is the
-one that would otherwise report zero findings forever), `freshness_verdict`
-made always-pass, and a clean scan made not to close an open issue.
+the default-branch job gate removed, the parser's anchor regex broken (caught
+by the positive control — this is the one that would otherwise report zero
+findings forever), `freshness_verdict` made always-pass, a clean scan made not
+to close an open issue, the `event`/`head_branch` filter reverted (reproducing
+the fail-open clock above, exit 0 on a 51-day-dead cron), and findings made to
+exit 1 again.
+
+**One of those mutations did not apply, and the guard around it is why this
+paragraph exists.** The attempt to re-introduce exit-1-on-findings anchored on
+a comment string that had since been reworded; the `assert` before the write
+raised, the mutation never landed, and the self-test then passed — which, read
+carelessly, is indistinguishable from "the mutation was caught". It was caught
+only because the mutation harness asserts its own anchor before writing, per
+CLAUDE.md's *a perl mutation whose escaping never matched* bullet. Re-anchored
+on the line number and re-run, it failed three self-test cases as expected.
 
 ### What this leaves open
 
@@ -79663,9 +79747,11 @@ made always-pass, and a clean scan made not to close an open issue.
   demonstration — a real dispatched run writing a real tracking issue — cannot
   happen before this merges. Everything upstream of the REST writes was
   exercised against real data: the self-test, the freshness query against the
-  live API, and `--report --dry-run` over both real transcripts (the clean
-  baseline, and the 31-finding aged one, which planned the correct issue body
-  and exited 1).
+  live API (REST only — the fleet shares one GraphQL budget), and
+  `--report --dry-run` over both real transcripts — the clean baseline (writes
+  nothing, exit 0), the 31-finding aged one (plans the correct issue body,
+  exit 0, `::warning::` emitted), an unparseable transcript (exit 1), and a
+  run with `GITHUB_REF_NAME` set to a feature branch (refuses to write at all).
 - **The weekly cadence is a guess at the advisory clock, not a measurement.**
   Four batches landed in 83 days, so roughly monthly; weekly is comfortably
   inside that and cheap. Nothing re-examines it.

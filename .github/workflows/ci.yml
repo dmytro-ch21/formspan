@@ -583,9 +583,15 @@ jobs:
       # both are an absence — and nothing inside a workflow that did not run
       # can report it. So the detector lives here, in the one job that runs on
       # every pull request and every push to `main`. One REST call; it fails
-      # when the newest SUCCESSFUL scheduled run is over ten days old, and
-      # names its own cause rather than letting a stale advisory database
-      # surface as some unrelated PR's mystery failure.
+      # when the newest successful `schedule` run on `main` is over ten days
+      # old, and names its own cause rather than letting a stale advisory
+      # database surface as some unrelated PR's mystery failure.
+      #
+      # `schedule` runs on `main` ONLY, and a run that finds advisories still
+      # concludes `success` — both deliberate, both corrections of a first
+      # draft in which a single hand dispatch made a dead cron read alive, and
+      # a working scan that found something read as a stopped schedule. The
+      # H48 history entry has the measurements.
       - name: The scheduled vulnerability scan is still firing
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
