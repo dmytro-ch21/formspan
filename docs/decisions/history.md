@@ -79619,6 +79619,53 @@ not: the rewrite was new code nobody had read. Checked against BuildKit's own
   `FROM debian AS base` / `FROM alpine:3.24 AS debian` / `FROM base` passed
   while shipping Docker Hub's `debian`.
 
+**And then a security review found a third round, which is the one with the
+sharpest lesson: this check's own Dockerfile parser could disagree with
+Docker.** Two parser differentials, both reported as MEDIUM on an exploit
+reading — the Dockerfile is ours and not attacker-controlled — and that framing
+undersells them, because the guard's entire job is to identify *which base
+actually ships*. A parser that disagrees with the builder about where an
+instruction ends reads a different `FROM` than Docker builds, and then reports
+green about an image that is not the runtime base. Both were **measured against
+real `docker build` rather than argued**, using a probe that cannot be
+misread: a second `FROM` naming an image that does not exist must fail the
+build if Docker sees it as an instruction, and cannot fail if Docker swallowed
+it.
+
+- **Trailing-backslash parity was not Docker's rule.** Docker 29.5.2,
+  `RUN echo a` + N backslashes, then `FROM vola-h51-does-not-exist:nope`: **one**
+  backslash → build succeeded (continuation, the `FROM` swallowed); **two,
+  three and four** → `pull access denied`, so Docker saw the `FROM`. The rule
+  is a trailing backslash that is not itself escaped, not a parity count.
+  Parity agrees at one and two and diverges from three up — which is exactly
+  why testing the easy cases missed it. **The previous version of this entry
+  and the code both cited BuildKit's `parser.go` as the authority for parity,
+  from memory, having never run it.** That citation was the bug's camouflage:
+  a measurement-shaped claim that was not a measurement, inside the check
+  written to replace another one of those.
+- **`str.splitlines()` breaks lines Docker does not.** U+2028, U+2029, U+0085,
+  form feed and vertical tab all end a line for Python; measured, **none of the
+  five ends one for Docker** — each probe built clean, so the `FROM` after the
+  separator was invisible to the builder.
+
+Both produced a false GREEN, demonstrated by reverting each rule in isolation
+and running the real gate against the Dockerfile whose behaviour Docker had
+already settled:
+
+| Dockerfile (Docker **measured** to ship `debian:bookworm`) | old | new |
+|---|---|---|
+| `FROM alpine:3.24` / `RUN echo a\\\` / `FROM debian:bookworm` | exit **0**, *"Alpine 3.24 supported"* | exit **1**, *"the final stage ships `debian:bookworm`"* |
+| `FROM debian:bookworm` / `# x`U+2028`FROM alpine:3.24` | exit **0**, *"Alpine 3.24 supported"* | exit **1**, *"contains U+2028 LINE SEPARATOR … Docker does not"* |
+
+The fix prefers **refusing** odd input to interpreting it, which is the general
+ruling this check has now arrived at three times: lines are split on `\n` only,
+continuation uses the measured rule, and a file containing any of those eight
+separator characters is refused outright rather than parsed with confidence.
+A guard that says *"I cannot read this"* is honest; one that guesses is the
+bug. The real `backend/Dockerfile` is asserted readable by the self-test, since
+a parser that refuses our own file would be worse than the differential it
+fixes.
+
 A heredoc (`RUN <<EOF`) also let a `FROM` inside its body read as a stage. The
 first three are fixed by stripping comments and blank lines before continuations
 are considered and by counting trailing backslashes for parity; the fourth by
@@ -79679,7 +79726,7 @@ lowercasing; the unparseable-`FROM` record; `days < 0` → `days <= 0` (caught
 only by the WORDING test, since both are red — CLAUDE.md's rule that a guard
 whose outcome is redundant still needs a test on its message); the helper-stage
 variable refusal; backslash parity; and the final- and helper-stage
-`image != "alpine"` identity checks. The suite now carries 42 cases, 6 of them
+`image != "alpine"` identity checks. The suite now carries 52 cases, 8 of them
 in the passing direction.
 
 One of those mutations found a real defect in this check rather than confirming
