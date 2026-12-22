@@ -33,7 +33,9 @@ Three states, and a different write for each:
 - **findings** — the tracking issue is opened (or reopened), labelled
   `vuln-watch`, and its body rewritten with the dated finding set. A comment
   is posted only when the finding set CHANGES, so a weekly re-scan of a known
-  problem does not grow a comment per week.
+  problem does not grow a comment per week. **The run still concludes
+  `success`**, with a `::warning::` annotation — the issue is the signal, and
+  a red run here would break the freshness clock below.
 - **clean, with the issue open** — a dated comment saying so, and the issue
   closes. That is the release gesture, and it is one the machinery performs
   itself (see "verify that it can PASS" below).
@@ -59,10 +61,23 @@ failure attributed to whichever pull request happened to be next.
 Three properties of that check are load-bearing, and each was arrived at by
 asking how it could be vacuous:
 
-1. **It counts `success` only.** A workflow that fires weekly and fails every
-   time is not fresh. That is also why a scan error (below) deliberately
-   writes nothing to the issue: the red run plus a staleness clock is already
-   the right signal, and a transient network blip should not file a ticket.
+1. **It counts `schedule` runs on the default branch that concluded
+   `success`, and nothing else.** All three qualifiers were found by review,
+   and the first version had none of them right:
+
+   - *event and branch*: asking for every run meant **one hand
+     `workflow_dispatch`, from any branch, made the watchdog report a dead
+     cron alive.** A dispatch proves the machinery; it says nothing about
+     whether the schedule fires.
+   - *conclusion*: a workflow that fires weekly and fails every time is not
+     fresh. That is also why a scan error (below) writes nothing to the
+     issue — a red run plus a staleness clock is already the right signal,
+     and a transient network blip should not file a ticket.
+   - *and therefore findings may NOT make the run red*, which is the subtler
+     half: see the exit-code note in `decide`. A scan that fired and
+     correctly found an advisory would otherwise conclude `failure` and be
+     reported here as a stopped schedule — on every pull request and on
+     `main` — about a scan that had just worked.
 2. **"Never run" is tolerated, but only briefly and only once.** Tolerating
    it unconditionally would be the hole this whole script is about — a cron
    with a typo never runs, so "no runs ever" would stay green forever.
@@ -329,7 +344,26 @@ def decide(parsed: list[Parsed], issue: dict | None, scanned_at: str,
             state="findings",
             summary=f"{total} reachable advisor{'y' if total == 1 else 'ies'} ({where})",
             new_body=render_body(parsed, scanned_at, run_url),
-            exit_code=1,
+            # EXIT 0, and this is the correction that mattered most in review.
+            #
+            # The first version exited 1 here, on the reasonable-sounding
+            # ground that a finding should make the run red. It collides with
+            # the freshness clock, which counts SUCCESSFUL runs: a schedule
+            # firing perfectly and correctly finding an advisory would
+            # conclude `failure`, so `--freshness` would start reporting "the
+            # schedule has stopped" — on every pull request and on `main` —
+            # about a scan that had just worked. The watchdog could not tell
+            # its own liveness from its own findings, inside the ticket about
+            # exactly that confusion.
+            #
+            # So the states are separated at the source: a run's conclusion
+            # answers "did the scan run and report", and the tracking ISSUE
+            # answers "what did it find". That is already what this workflow
+            # says it is for — its header says nothing here can block a merge,
+            # and a red tick nobody is subscribed to is the silence this
+            # replaces. A `::warning::` annotation keeps the finding visible
+            # on the run itself without lying to the clock.
+            exit_code=0,
         )
         if issue is None:
             plan.create_issue = True
@@ -373,6 +407,7 @@ def decide(parsed: list[Parsed], issue: dict | None, scanned_at: str,
 
 
 def freshness_verdict(runs: list[dict], landed_at: datetime | None, now: datetime,
+                      default_branch: str = "main",
                       stale_after_days: int = STALE_AFTER_DAYS) -> tuple[int, str]:
     """Whether the schedule is still firing. Pure. Returns (exit code, message).
 
@@ -393,9 +428,22 @@ def freshness_verdict(runs: list[dict], landed_at: datetime | None, now: datetim
     it is the SAME ten days, so a cron that never fires is named one cycle
     later rather than never; and it applies only when the workflow has never
     run AT ALL. A workflow that fires and fails every time gets no grace.
+
+    **Only `schedule` runs on the default branch count, and that was a real
+    defect, not a precaution.** The first version asked for every run of the
+    workflow, so **one `workflow_dispatch` — from any branch — made the
+    watchdog report the cron alive while the cron was dead.** A hand dispatch
+    proves the machinery works; it says nothing about whether the schedule
+    fires, which is the entire question here. The filter is applied HERE as
+    well as in the REST query, so the verdict is right about whatever it is
+    handed rather than only about what this script happens to ask for.
     """
+    relevant = [r for r in runs
+                if r.get("event") == "schedule"
+                and r.get("head_branch") in (None, default_branch)]
+
     successes = []
-    for r in runs:
+    for r in relevant:
         if r.get("conclusion") != "success":
             continue
         stamp = r.get("updated_at") or r.get("created_at")
@@ -407,11 +455,17 @@ def freshness_verdict(runs: list[dict], landed_at: datetime | None, now: datetim
             continue
 
     if not successes:
+        if relevant:
+            return 1, (
+                f"{WORKFLOW_FILE} has fired on schedule {len(relevant)} time(s) and "
+                "never completed successfully. It is firing and failing, which is "
+                "not freshness: read the newest run."
+            )
         if runs:
             return 1, (
-                f"{WORKFLOW_FILE} has run {len(runs)} time(s) and never completed "
-                "successfully. It is firing and failing, which is not freshness: "
-                "read the newest run."
+                f"{WORKFLOW_FILE} has {len(runs)} run(s) but NONE of them is a "
+                f"`schedule` run on {default_branch}. A hand dispatch proves the "
+                "machinery, not the cron — the schedule is not firing."
             )
         if landed_at is None:
             return 0, (
@@ -428,8 +482,10 @@ def freshness_verdict(runs: list[dict], landed_at: datetime | None, now: datetim
             )
         return 1, (
             f"{WORKFLOW_FILE} has been on the default branch for {waited:.1f} days "
-            "and has NEVER run. The schedule is not firing: check its cron, then "
-            "run it once by hand (`gh workflow run vuln-watch.yml`)."
+            "and has NEVER fired on schedule. Check its cron, and check whether "
+            "GitHub disabled the schedule: `gh workflow enable vuln-watch.yml`. "
+            "Note a hand dispatch will NOT clear this check — only a `schedule` "
+            f"run on {default_branch} will, which is the point."
         )
 
     newest = max(successes)
@@ -441,8 +497,9 @@ def freshness_verdict(runs: list[dict], landed_at: datetime | None, now: datetim
             f"({newest.isoformat()}), over the {stale_after_days}-day threshold. "
             "A schedule that has stopped looks exactly like one that keeps "
             "passing — this is that difference. Check whether GitHub disabled "
-            "the schedule (it does so after 60 days of repository inactivity), "
-            f"then run it by hand: `gh workflow run vuln-watch.yml`."
+            "the schedule (it does so after 60 days of repository inactivity): "
+            "`gh workflow enable vuln-watch.yml`. A hand dispatch will not clear "
+            f"this — only a `schedule` run on {default_branch} will."
         )
     return 0, (
         f"the scheduled vulnerability scan last succeeded {days:.1f} days ago "
@@ -601,11 +658,32 @@ def run_report(args: argparse.Namespace) -> int:
         run_url = (f"https://github.com/{slug}/actions/runs/"
                    f"{os.environ['GITHUB_RUN_ID']}")
 
+    # Defence in depth on the Python side, independent of the YAML gate.
+    # `workflow_dispatch` runs whatever ref it is given, with this job's
+    # `issues: write` token — so a dispatch from a feature branch would write
+    # (or CLOSE) the shared tracking issue using that branch's code and that
+    # branch's scan. Dispatching needs repository write access, so this is not
+    # a stranger's attack; it is a collaborator or an agent doing something
+    # that looks harmless. The workflow gates the whole job to the default
+    # branch, and this refuses to write even if that gate is ever removed.
+    ref = os.environ.get("GITHUB_REF_NAME", "").strip()
+    if ref and ref != default_branch():
+        print(f"ref is {ref!r}, not the default branch — forcing --dry-run: a "
+              "run off the default branch may scan, but may not write to the "
+              "shared tracking issue")
+        args.dry_run = True
+
     issue = find_issue(slug)
     plan = decide(parsed, issue, scanned_at, run_url)
 
     print(f"state: {plan.state}")
     print(f"summary: {plan.summary}")
+    # Visible on the run itself without making the run red — see the exit-code
+    # reasoning in `decide`. GitHub renders this in the job log and on the run
+    # summary page.
+    if plan.state == "findings":
+        print(f"::warning title=Reachable advisories::{plan.summary} — see the "
+              f"`{LABEL}` tracking issue")
     for note in plan.notes:
         print(f"note: {note}")
     step_summary(f"**govulncheck, {scanned_at}** — {plan.summary}")
@@ -630,8 +708,13 @@ def run_freshness(_args: argparse.Namespace) -> int:
     # once that file is on the default branch, so the pull request that ADDS
     # the workflow gets a 404 rather than an empty list. Both mean "no runs",
     # and `workflow_on_default` below is what decides whether that is allowed.
+    # `event=schedule&branch=<default>`: a hand dispatch, and a run on somebody's
+    # feature branch, are not evidence that the CRON fires — which is the only
+    # question this mode asks. `freshness_verdict` re-applies both filters, so
+    # neither this query nor that function is load-bearing alone.
     runs = (gh(f"/repos/{slug}/actions/workflows/"
-               f"{WORKFLOW_FILE.rsplit('/', 1)[-1]}/runs?per_page=100",
+               f"{WORKFLOW_FILE.rsplit('/', 1)[-1]}/runs"
+               f"?event=schedule&branch={branch}&per_page=100",
                allow_status=(404,))
             or {}).get("workflow_runs", [])
     # When the workflow last changed on the default branch — None if it is not
@@ -647,7 +730,8 @@ def run_freshness(_args: argparse.Namespace) -> int:
         if stamp:
             landed_at = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
 
-    code, message = freshness_verdict(runs, landed_at, datetime.now(timezone.utc))
+    code, message = freshness_verdict(runs, landed_at, datetime.now(timezone.utc),
+                                      default_branch=branch)
     print(message)
     return code
 
@@ -744,11 +828,11 @@ exit status 3
 
     p = decide(bad, None, at)
     check("findings with no issue opens one",
-          p.create_issue and p.new_body is not None and p.exit_code == 1)
+          p.create_issue and p.new_body is not None and p.exit_code == 0)
 
     p = decide(bad, issue_open, at)
     check("an unchanged finding set does not comment again",
-          p.comment is None and p.new_body is not None and p.exit_code == 1)
+          p.comment is None and p.new_body is not None and p.exit_code == 0)
 
     worse = [Parsed("backend", findings=("GO-2026-7052", "GO-2026-7051")),
              Parsed("engine")]
@@ -777,10 +861,16 @@ exit status 3
 
     # --- freshness --------------------------------------------------------
     now = datetime(2026, 12, 22, 12, 0, tzinfo=timezone.utc)
-    fresh = [{"conclusion": "success", "updated_at": "2026-12-20T06:00:00Z"}]
-    stale = [{"conclusion": "success", "updated_at": "2026-11-01T06:00:00Z"}]
-    failing = [{"conclusion": "failure", "updated_at": "2026-12-21T06:00:00Z"},
-               {"conclusion": "success", "updated_at": "2026-11-01T06:00:00Z"}]
+
+    def run(when: str, conclusion: str = "success", event: str = "schedule",
+            branch: str = "main") -> dict:
+        return {"conclusion": conclusion, "updated_at": when, "event": event,
+                "head_branch": branch}
+
+    fresh = [run("2026-12-20T06:00:00Z")]
+    stale = [run("2026-11-01T06:00:00Z")]
+    failing = [run("2026-12-21T06:00:00Z", conclusion="failure"),
+               run("2026-11-01T06:00:00Z")]
 
     just_landed = datetime(2026, 12, 20, 12, 0, tzinfo=timezone.utc)
     long_landed = datetime(2026, 10, 1, 12, 0, tzinfo=timezone.utc)
@@ -799,16 +889,46 @@ exit status 3
     check("never-run FAILS once the window has passed",
           freshness_verdict([], long_landed, now)[0] == 1)
     check("a workflow that fires and always fails gets no grace window",
-          freshness_verdict([{"conclusion": "failure",
-                              "updated_at": "2026-12-21T06:00:00Z"}],
+          freshness_verdict([run("2026-12-21T06:00:00Z", conclusion="failure")],
                             just_landed, now)[0] == 1)
+
+    # THE DEFECT REVIEW CAUGHT. A hand dispatch, or a run on a feature branch,
+    # proves the machinery and says nothing about the cron — the first version
+    # counted both, so one manual run made the watchdog report a dead schedule
+    # alive. The third case is the exact shape of the bug: schedule stale,
+    # dispatch recent.
+    check("a recent hand DISPATCH does not count as the schedule firing",
+          freshness_verdict([run("2026-12-21T06:00:00Z", event="workflow_dispatch")],
+                            long_landed, now)[0] == 1)
+    check("a recent run on a FEATURE BRANCH does not count",
+          freshness_verdict([run("2026-12-21T06:00:00Z", branch="some-feature")],
+                            long_landed, now)[0] == 1)
+    check("a stale schedule is RED even when a manual run is fresh",
+          freshness_verdict([run("2026-12-21T06:00:00Z", event="workflow_dispatch"),
+                             run("2026-11-01T06:00:00Z")],
+                            long_landed, now)[0] == 1)
+    check("and a genuine scheduled run on the default branch still passes",
+          freshness_verdict([run("2026-12-21T06:00:00Z", event="workflow_dispatch"),
+                             run("2026-12-20T06:00:00Z")],
+                            long_landed, now)[0] == 0)
     check("the threshold is the boundary, not a vibe",
-          freshness_verdict([{"conclusion": "success",
-                              "updated_at": "2026-12-12T13:00:00Z"}],
+          freshness_verdict([run("2026-12-12T13:00:00Z")],
                             long_landed, now)[0] == 0
-          and freshness_verdict([{"conclusion": "success",
-                                  "updated_at": "2026-12-12T11:00:00Z"}],
+          and freshness_verdict([run("2026-12-12T11:00:00Z")],
                                 long_landed, now)[0] == 1)
+
+    # The OTHER half of the same defect, and the one that would have reddened
+    # every PR in the repo: a scan that fires and correctly finds an advisory
+    # must still conclude `success`, or the freshness clock above reads a
+    # working scan as a dead schedule. The issue is the signal; the run's
+    # conclusion answers only "did it scan".
+    check("findings do NOT make the run red (the clock counts successes)",
+          decide(bad, None, at).exit_code == 0
+          and decide(bad, issue_open, at).exit_code == 0
+          and decide(bad, issue_closed, at).exit_code == 0)
+    check("a scan that could not run DOES make the run red",
+          decide([Parsed("backend", error="toolchain exploded")], None,
+                 at).exit_code == 1)
 
     # --- the workflow this all depends on ---------------------------------
     if not WORKFLOW_PATH.exists():
@@ -831,6 +951,11 @@ exit status 3
               re.search(r"^\s*contents:\s*write", uncommented, re.MULTILINE)
               is None)
         check("vuln-watch is bounded", "timeout-minutes:" in uncommented)
+        # The dispatch trust boundary: without this, a dispatch from any
+        # branch runs that branch's code with `issues: write`.
+        check("vuln-watch only runs on the default branch",
+              re.search(r"^\s*if:\s*github\.ref == 'refs/heads/main'",
+                        uncommented, re.MULTILINE) is not None)
         # Pin parity: a bump to one of these that misses the other leaves the
         # scheduled scan running an older tool against an older database, and
         # nothing else would notice.

@@ -29,7 +29,13 @@ name: Vulnerability watch
 #    runs to say so — so the detector lives in `ci.yml`'s `Scripts (Python)`
 #    job, which runs on every pull request and every push to `main`:
 #    `python3 scripts/vuln-watch.py --freshness` fails when the newest
-#    SUCCESSFUL run here is over ten days old. Measured first, though: this
+#    successful `schedule` run OF THIS WORKFLOW ON `main` is over ten days
+#    old. A hand dispatch deliberately does NOT clear it — that proves the
+#    machinery, not the cron — and, for the same clock to work, a run that
+#    finds advisories still concludes `success` and carries a `::warning::`
+#    instead (the tracking issue is the signal). Both of those were defects
+#    in the first version of this file; see the H48 history entry. Measured
+#    first, though: this
 #    repo's weekly CodeQL cron fired 15 weeks running straight through the
 #    same 83-day quiet stretch with no gap over 8 days, so a `schedule:`
 #    trigger is a working mechanism here, not an assumption.
@@ -66,6 +72,21 @@ jobs:
   scan:
     name: Scan for reachable advisories
     runs-on: ubuntu-latest
+    # Default branch only. A `schedule` run is always on the default branch,
+    # so this constrains exactly one thing: `workflow_dispatch`, which runs
+    # whatever ref it is handed — and would therefore run THAT branch's
+    # `scripts/vuln-watch.py` with this job's `issues: write` token, writing
+    # or closing the shared tracking issue from unreviewed code. Dispatching
+    # needs repository write access, so this is not a stranger's attack
+    # surface; it is a collaborator or an agent doing something that looks
+    # harmless. `refs/heads/main` is spelled out rather than derived, matching
+    # every other workflow here (`ci.yml`, `conflict-label.yml`, `codeql.yml`
+    # all say `branches: [main]`), because a derived value that comes back
+    # empty would skip this job silently — and a silently skipped watchdog is
+    # the failure this whole ticket is about. `run_report` refuses to write
+    # off the default branch as well, so removing this gate alone does not
+    # re-open the hole.
+    if: github.ref == 'refs/heads/main'
     # Every job in this repo is bounded; GitHub's default is six hours. Two
     # govulncheck runs plus a module download is a few minutes.
     timeout-minutes: 20
