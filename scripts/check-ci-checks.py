@@ -237,22 +237,36 @@ EXIT_STALE = 5
 # count is 1, not 0) and #1250 has two, bracketing a conflict on 2026-09-30
 # that no observation row covers at all.
 #
-# The two sources are merged rather than added, because they overlap: an
-# observation inside a `labeled` -> `unlabeled` window is the SAME episode the
-# label already counted, and adding them would inflate the number and fire the
-# trigger spuriously — the opposite failure, and a worse one.
+# The two sources are merged rather than added, and getting that merge right
+# is the whole difficulty — see `count_cycles`. The first version of this
+# change paired them by "is the observation inside the window", which
+# DOUBLE-COUNTS the ordinary sequence (this script sees the conflict, the cron
+# labels it up to 30 minutes later): #1247 and #1233 each went 1 -> 2, and
+# #1185 went 3 -> 4, firing H18's revisit trigger on a pull request with three
+# cycles. An inflated count is the WORSE failure, because the trigger exists to
+# be believed. Caught by `ac-verifier`; the comment it replaced claimed the
+# opposite had been handled.
 #
 # It is STILL A FLOOR, and that is now said at every place the number is
 # printed rather than only in this comment. What it still cannot see: a
 # conflict that both this script and the 30-minute label cron missed, i.e. one
-# created and rebased away inside one cron window with nobody polling. Nothing
-# local can see that, because no server-side record of it exists either.
+# created and rebased away inside one cron window with nobody polling — nothing
+# local can see that, because no server-side record of it exists either; and
+# several heads within one unbroken label window that were separate episodes.
+# The one way it can still read HIGH is a label removed by hand and restored
+# by the workflow while the pull request is still conflicting, which emits a
+# real `unlabeled` and so looks like a resolution: recorded in `label_windows`
+# rather than claimed away.
 REBASE_CYCLE_THRESHOLD = 4
 CONFLICT_LOG_NAME = "vola-conflict-cycles.log"
 
 # The label `conflict-label.yml` writes. Kept here so a rename on that side
 # fails this script's self-test rather than silently emptying the inference.
 NEEDS_REBASE_LABEL = "needs-rebase"
+
+# Timeline pages read per pull request, 100 events each. The endpoint is
+# oldest-first, so stopping early drops the NEWEST labels — see `label_events`.
+MAX_EVENT_PAGES = 5
 
 REMEDY = (
     "  git fetch origin && git rebase origin/main && git push --force-with-lease"
@@ -635,8 +649,14 @@ def label_windows(events: list[dict]) -> list[tuple[str, str | None]]:
         if e["event"] == "labeled":
             if open_at is None:
                 open_at = when
-            # A second `labeled` with no `unlabeled` between is the workflow
-            # restoring a label somebody removed by hand — the same episode.
+            # A second `labeled` with no `unlabeled` between is a duplicate
+            # write, not a second episode. A label genuinely removed by hand
+            # DOES emit `unlabeled`, so that case closes the window and the
+            # workflow's restore opens a new one — one episode counted twice.
+            # Accepted and recorded rather than guessed at: distinguishing a
+            # hand removal from the workflow's own needs the actor, and
+            # `conflict-label.py` writes as the same `github-actions` bot it
+            # would have to be told apart from.
         elif open_at is not None:
             windows.append((open_at, when))
             open_at = None
@@ -647,26 +667,60 @@ def label_windows(events: list[dict]) -> list[tuple[str, str | None]]:
 
 def count_cycles(observations: list[tuple[str, str]],
                  windows: list[tuple[str, str | None]]) -> tuple[int, int]:
-    """`(cycles, from_labels)` — two sources MERGED, never added.
+    """`(cycles, from_labels)` — the two sources MERGED, never added.
 
-    A cycle is one episode of "this pull request conflicted and had to be
-    rebased". Each `needs-rebase` window is one. An observation whose
-    timestamp falls inside a window is that same episode and must not count
-    twice; an observation outside every window is an episode the label cron
-    never saw, counted once per distinct head.
+    A cycle is one EPISODE of "this pull request conflicted and had to be
+    rebased", and the hard part is that the same episode leaves evidence in
+    both sources at different times. The ordinary sequence is:
 
-    Two distinct heads inside ONE window under-count by one — a force-push
-    that stayed conflicting without the label coming off. Deliberate: the
-    number is a floor, and under-counting keeps it one.
+        ci:checks sees CONFLICTING  ->  the cron labels it, up to 30 min later
+
+    so pairing an observation with a window by "is the observation inside the
+    window" DOUBLE-COUNTS the normal case. Measured live on PR #1247: one head,
+    never force-pushed, observed 17:25:02 and labelled 17:48:28 — one conflict,
+    counted twice. #1233 the same, and #1185 went 3 -> 4 that way, enough to
+    fire H18's revisit trigger on a pull request that had three cycles. **An
+    inflated count is the WORSE failure**, because the trigger exists to be
+    believed. Found by `ac-verifier` on the first version of this function; the
+    docstring it replaced asserted the opposite.
+
+    So the file is cut into SEGMENTS at each `unlabeled` event — the only
+    unambiguous "it is no longer conflicting" signal either source produces —
+    and each segment is counted independently:
+
+        episodes in a segment = max(distinct NEW heads observed in it,
+                                    1 if the cron labelled inside it else 0)
+
+    `max`, not `+`: within one segment the label and the observations are the
+    same conflict unless distinct heads prove otherwise, and distinct heads is
+    L17's original definition of a rebase cycle (a rebase makes a new head).
+    Heads are deduped across segments too, so this can never fall below the
+    pre-H50 observation-only answer.
+
+    What it still under-counts, which is the direction a floor may err in: a
+    conflict that both sources missed entirely; a label removed by hand and
+    restored while still conflicting (one `unlabeled`, so one extra segment is
+    possible — see `label_windows`); and several heads inside one segment that
+    were separate episodes rather than one.
     """
-    def covered(when: str) -> bool:
-        if not when:
-            return False
-        return any(start <= when and (end is None or when < end)
-                   for start, end in windows)
+    boundaries = sorted(end for _, end in windows if end)
 
-    uncovered = {head for head, when in observations if not covered(when)}
-    return len(windows) + len(uncovered), len(windows)
+    def segment_of(when: str) -> int:
+        return sum(1 for b in boundaries if b <= when) if when else 0
+
+    heads_by_segment: dict[int, set[str]] = {}
+    seen: set[str] = set()
+    for head, when in observations:
+        if head in seen:
+            continue
+        seen.add(head)
+        heads_by_segment.setdefault(segment_of(when), set()).add(head)
+
+    labelled = {segment_of(start) for start, _ in windows}
+    cycles = 0
+    for seg in set(heads_by_segment) | labelled:
+        cycles += max(len(heads_by_segment.get(seg, ())), 1 if seg in labelled else 0)
+    return cycles, len(windows)
 
 
 def cycle_note(pr: str, cycles: int, log: Path, from_labels: int,
@@ -718,13 +772,19 @@ def conflict_followup(facts: dict, log: Path | None, when: str,
     if log is None:
         return ("(could not locate git's common directory, so this conflict "
                 "cycle was not counted)") if conflicting else ""
-    if conflicting:
-        try:
+    # Every read and write of the log is inside this guard. `read_observations`
+    # used to sit outside it, and now runs on MERGEABLE pull requests too, so an
+    # unreadable log (a directory at that path, a permissions change) raised an
+    # uncaught OSError and crashed a gate this line is only ever advisory to.
+    # Found by `ac-verifier`.
+    try:
+        if conflicting:
             record_conflict(log, pr, facts["headRefOid"], when)
-        except OSError as err:
-            return f"(could not record this conflict cycle: {err})"
+        observations = read_observations(log, pr)
+    except OSError as err:
+        return f"(could not read or record the conflict-cycle log: {err})"
     windows = label_windows(events or [])
-    cycles, from_labels = count_cycles(read_observations(log, pr), windows)
+    cycles, from_labels = count_cycles(observations, windows)
     if not cycles:
         return ""
     degraded = ""
@@ -744,14 +804,34 @@ def label_events(slug: str, number: str | int) -> tuple[list[dict], str]:
     agreed to. The error is reported in the note instead, so a degraded count
     never reads as a complete one.
 
-    One page of 100. Past that the oldest events are missed, which under-counts
-    — the direction that keeps the number a floor.
+    **Paginated, and that is not optional.** This endpoint returns events
+    OLDEST FIRST (confirmed live on #1250), so a single `per_page=100` read
+    returns the oldest hundred and silently drops the NEWEST labels on a
+    long-lived pull request — which is the opposite of a floor, because the
+    newest conflicts are the ones H18's trigger is about. An earlier version of
+    this function claimed the reverse in its own docstring; `ac-verifier`
+    measured the direction.
+
+    Capped at `MAX_EVENT_PAGES` so one pathological pull request cannot spend
+    an unbounded number of REST calls. Hitting the cap under-counts and is
+    reported, rather than being assumed not to happen.
     """
-    try:
-        payload = gh_rest(f"repos/{slug}/issues/{number}/events?per_page=100")
-    except (RuntimeError, OSError, json.JSONDecodeError) as err:
-        return [], str(err).splitlines()[0] if str(err) else repr(err)
-    return (payload, "") if isinstance(payload, list) else ([], "unexpected payload")
+    out: list[dict] = []
+    for page in range(1, MAX_EVENT_PAGES + 1):
+        try:
+            payload = gh_rest(
+                f"repos/{slug}/issues/{number}/events?per_page=100&page={page}"
+            )
+        except (RuntimeError, OSError, json.JSONDecodeError) as err:
+            text = str(err).splitlines()[0] if str(err) else repr(err)
+            return (out, "") if out else ([], text)
+        if not isinstance(payload, list):
+            return (out, "") if out else ([], "unexpected payload")
+        out += payload
+        if len(payload) < 100:
+            return out, ""
+    return out, (f"more than {MAX_EVENT_PAGES * 100} timeline events; the "
+                 "newest were not read, so this count is low")
 
 
 # --------------------------------------------------------------------------
@@ -1454,6 +1534,55 @@ def self_test() -> int:
             failures.append(
                 "  cycles: with no label history the old observation-only answer "
                 f"must be preserved, got {count_cycles(obs_1250, [])!r}")
+
+        # ---- The INFLATION direction, which is the worse one ---------------
+        # `ac-verifier` caught the first version double-counting the ORDINARY
+        # sequence: this script sees the conflict, the cron labels it minutes
+        # later, one episode counted twice. These are the live shapes.
+        #
+        # #1247: one head, never force-pushed, observed 23 minutes before the
+        # label landed, and the label was never removed.
+        one_episode = [("306fd26", "2026-09-15T17:25:02Z")]
+        one_window = label_windows([lab("labeled", "2026-09-15T17:48:28Z")])
+        cycle_checks += 1
+        if count_cycles(one_episode, one_window) != (1, 1):
+            failures.append(
+                "  cycles: an observation followed by the cron's label is ONE "
+                "episode, not two — PR #1247's live shape, and the inflation "
+                f"that fired H18's trigger spuriously, got "
+                f"{count_cycles(one_episode, one_window)!r}")
+        # #1185: three heads then one label, with no `unlabeled` anywhere. The
+        # true figure is 3; the first version said 4 and tripped the trigger.
+        obs_1185 = [("8c0973b", "2026-09-13T02:42:25Z"),
+                    ("96d5238", "2026-09-13T03:58:08Z"),
+                    ("bfdade6", "2026-09-14T16:04:56Z")]
+        cycle_checks += 1
+        if count_cycles(obs_1185, label_windows([lab("labeled", "2026-09-15T17:48:20Z")])) != (3, 1):
+            failures.append(
+                "  cycles: PR #1185's three heads plus one trailing label must "
+                "stay 3, not reach H18's threshold, got "
+                f"{count_cycles(obs_1185, label_windows([lab('labeled', '2026-09-15T17:48:20Z')]))!r}")
+        # The floor guarantee, stated as an assertion rather than a claim: the
+        # merged answer may never fall BELOW the observation-only one.
+        cycle_checks += 1
+        for obs, win in ((obs_1250, win_1250), (obs_1185, one_window),
+                         (one_episode, one_window), ([], win_1250)):
+            if count_cycles(obs, win)[0] < len({h for h, _ in obs}):
+                failures.append(
+                    f"  cycles: merging fell BELOW the observation-only count "
+                    f"for {obs!r} / {win!r}")
+        # An `unlabeled` genuinely does separate episodes: the same head
+        # observed either side of one is two conflicts, not one.
+        cycle_checks += 1
+        split = count_cycles(
+            [("aa", "2026-01-01T00:00:00Z"), ("bb", "2026-01-03T00:00:00Z")],
+            label_windows([lab("labeled", "2026-01-01T01:00:00Z"),
+                           lab("unlabeled", "2026-01-02T00:00:00Z"),
+                           lab("labeled", "2026-01-03T01:00:00Z")]))
+        if split != (2, 2):
+            failures.append(
+                f"  cycles: two episodes either side of an `unlabeled` must "
+                f"count 2, got {split!r}")
 
         # Another label's events must not count, and an `unlabeled` with no
         # window open must not invent one.
