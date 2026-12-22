@@ -79514,8 +79514,9 @@ the trap one level up, and it is left recorded rather than quietly corrected.)
 
 Lines **41623-41626** are a diff3 hunk quoted at column 0 inside a code fence,
 in the N63 entry that documents this very trap. They are byte-identical on
-`origin/main` — permanent documentation, not damage — and they sit about
-**37,600 lines above** where an appended entry actually conflicts.
+`origin/main` — permanent documentation, not damage — and they sit
+**37,661 lines above** where an appended entry actually conflicts (measured
+against `origin/main` at `92fb3909`; the gap grows with every entry).
 
 So the first `<<<<<<<` a hand-resolver finds in this file is the wrong one,
 and it is wrong in the direction that reads as information. Measured directly
@@ -79608,11 +79609,24 @@ prints both figures side by side, which is what stops them drifting apart.
 
 Widely expected to print `append-only merge: … kept both` on the first try. It
 resolves exactly one case — both sides inserted at the same anchor and neither
-changed or deleted anything. **A branch that appends an entry and then edits
-that entry**, which is what happens whenever review catches something, has
-changed existing text, so the base region is not empty and git correctly
-leaves markers. Measured on PR #1283: commit 1 (a pure append) resolved
-through the driver; commit 3 (an edit to the same entry) did not.
+changed or deleted anything. A branch that appends an entry and then **edits**
+that entry, which is what correcting something review caught looks like, can
+break that precondition. Measured on PR #1283: commit 1 (a pure append)
+resolved through the driver; commit 3 (an edit to the same entry) did not.
+
+**The first draft of this entry explained that as "has changed existing text,
+so the base region is not empty", and this branch's own rebase falsified it
+hours later.** The precondition is about the *conflict hunk's* base region, not
+about whether a branch changed anything anywhere. This branch's second commit
+edits the entry its first commit added — exactly the #1283 shape — and rebasing
+it across two `main` movements printed `both sides only appended; kept both`
+for both commits, because a one-sided edit that does not overlap a region
+upstream also changed never reaches the driver's rule at all. What reliably
+refuses is a genuinely **two-sided** change: both sides rewording the same
+line, which is the shape a branch reaches once upstream has touched the region
+it is correcting, and which the real-file measurement below uses. Recorded
+rather than silently reworded, because the mistake is the same species as the
+ticket's: a mechanism asserted from its description instead of measured.
 
 Changing the precondition is explicitly **not** the answer — keeping both
 sides of an *edit* is precisely what `merge=union` does wrong, and N63 already
@@ -79742,10 +79756,11 @@ real file rather than a fixture — a genuine conflict built from `origin/main`
 (both sides appending at the gap-list anchor *and* rewording one shared
 sentence, so the base region is non-empty and the driver correctly refuses):
 
-      raw grep, first hit:        41623   (the decoy, 37,600 lines early)
-      conflicts:locate:           79284, 79290, 79292, 79298   exit 1
-      after resolving by those:   clean                        exit 0
-      decoys after resolving:     41623, 41624, 41625, 41626   still there
+      grep -c '^<<<<<<<'          2, first hit 41623 (37,661 lines early)
+      conflicts:locate            79284, 79286, 79288, 79290   exit 1
+      after resolving by those    clean, and grep now says 1   exit 0
+      decoys after resolving      41623, 41624, 41625, 41626   still there
+      both sides' entries         both present, both rewordings kept
 
 The last line is the criterion the whole ticket turns on: the documentation
 survives the guard.
