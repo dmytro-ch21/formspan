@@ -79638,9 +79638,19 @@ too: it would have reddened `Scripts (Python)` repo-wide, including on the
 very PR that fixed the advisory, which contradicts this workflow's own header
 promise that nothing in it can block a merge.
 
-The fix separates the two questions at the source: **a run's conclusion
-answers "did the scan run and report"; the tracking issue answers "what did it
-find".** Findings exit 0 with a `::warning::` annotation, and only a scan that
+**Three: pressing "Re-run jobs" on a month-old run revived a dead cron.** A
+second review pass found it, and verified it against the live API rather than
+reasoning about it: re-running a workflow run advances `updated_at` and leaves
+`created_at` alone (confirmed on a public repo at `run_attempt: 2`). The clock
+aged successes by `updated_at`, so a re-run of a stale scheduled run reset it —
+for up to about forty days, since GitHub allows re-runs for about thirty. Worse
+than the clock being wrong: **a re-run scans the OLD commit**, so the answer it
+writes to the tracking issue is about code that is no longer `main`. It now
+ages by `created_at` only, and a re-run of a genuinely recent run still counts.
+
+The fix for the second one separates the two questions at the source: **a
+run's conclusion answers "did the scan run and report"; the tracking issue
+answers "what did it find".** Findings exit 0 with a `::warning::` annotation, and only a scan that
 *could not run* exits non-zero. That is also exactly what the design already
 claimed to believe — the issue is the signal, and a red tick nobody is
 subscribed to is the silence this replaces — so the exit code had been
@@ -79653,11 +79663,41 @@ specifically to prove the check could fail. Every one of those mutations asked
 broken *clock*", because the clock was the thing doing the asking. That is
 CLAUDE.md's own warning — *nine guards mutation-tested, and the tenth did not
 exist* — arriving inside the mechanism built to prevent it. The self-test now
-holds five cases for it: a dispatch does not count, a feature-branch run does
-not count, a stale cron is red even when a manual run is fresh, a genuine
-scheduled run still passes, and findings do not make the run red.
+holds seven cases for it: a dispatch does not count, a feature-branch run does
+not count, a re-run of an old run does not count, a stale cron is red even when
+a manual run is fresh, a genuine scheduled run still passes, a re-run of a
+recent run still counts, and findings do not make the run red.
 
-**A third, narrower finding from the same pass**, fixed rather than argued:
+**Measured both directions, on the same six scenarios, pre-fix and post-fix**
+(`freshness_verdict` called directly, so this is the clock and not a proxy for
+it). Pre-fix: all three failure scenarios read **green** — dead cron plus a
+hand dispatch "last succeeded 1.2 days ago", an old run re-run yesterday the
+same, a feature-branch run the same. Post-fix: those three read **red** with
+the true ages (51.2 days, 29.2 days, and "none of them is a `schedule` run on
+main"), while all three healthy scenarios — a cron two days old, a cron firing
+weekly with an advisory outstanding, and a recent run that was re-run — stay
+**green**. That second half matters as much as the first: CLAUDE.md's *verify
+that it can PASS* rule is why a watchdog that is red on everything was not
+shipped, since it would be switched off within a week and take the problem
+with it.
+
+**Four smaller things from the same pass**, each fixed rather than argued:
+`find_issue` would adopt *any* issue somebody labelled `vuln-watch` when none
+carried the sentinel — and since `execute` rewrites the body in full and closes
+it on a clean scan, that is destruction rather than a duplicate, so identity is
+now the sentinel or the exact title and nothing else. `read_state` raised
+`AttributeError` on valid-but-non-object JSON (`[]`, `1`), which would have
+wedged every future run until a human repaired the body. The write guard had
+no test at all, and asked "is the ref something other than the default", which
+answers *no* when the ref is simply unknown — so a local `--report` wrote to
+the real issue from any branch; it is now a positive rule (`writes_allowed`)
+with its own cases. And the self-test now asserts **`backend/go.mod` and
+`engine/go.mod` declare the same Go directive**, because `setup-go` is handed
+backend's `go-version-file` for both modules: if engine's ever drifts above it,
+engine is scanned against a standard library it does not build with, and
+nothing said so.
+
+**A further finding from the same pass**, fixed rather than argued:
 `workflow_dispatch` plus `issues: write` with no branch restriction meant a
 dispatch from an arbitrary branch would run *that branch's*
 `scripts/vuln-watch.py` with a token that can write and close the shared

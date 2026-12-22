@@ -152,9 +152,12 @@ jobs:
       # The self-test above stays gating, which is the whole reason it is
       # first.
       #
-      # No pipe, no grep: the script's exit status IS the step's, so a finding
-      # makes this run red as well as writing the issue. "Could not scan" is
-      # its own state inside the script, never a clean result.
+      # No pipe, no grep: the script's exit status IS the step's. A finding
+      # exits 0 — the tracking issue is the signal and a `::warning::` marks
+      # the run — because the freshness clock in `ci.yml` counts SUCCESSFUL
+      # scheduled runs, so making a found advisory red would make a working
+      # scan read as a stopped schedule. Do not "restore" exit 1 here. Only
+      # a scan that could not RUN exits non-zero.
       - name: Report findings to the tracking issue
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
