@@ -2,6 +2,7 @@
  * Learn more about Light and Dark modes:
  * https://docs.expo.io/guides/color-schemes/
  */
+import type { ComponentProps } from 'react';
 import { Text as DefaultText, View as DefaultView } from 'react-native';
 
 import { useColorScheme } from './useColorScheme';
@@ -13,8 +14,13 @@ type ThemeProps = {
   darkColor?: string;
 };
 
-export type TextProps = ThemeProps & DefaultText['props'];
-export type ViewProps = ThemeProps & DefaultView['props'];
+// N585 (SDK 58 / RN 0.88): `DefaultText['props']` indexed a CLASS component's
+// instance type. RN 0.88's generated types make both of these function
+// components, so there is no `props` member to index — `ComponentProps` is the
+// spelling that reads a function component's props and also still works for a
+// class, so it does not have to change again next time.
+export type TextProps = ThemeProps & ComponentProps<typeof DefaultText>;
+export type ViewProps = ThemeProps & ComponentProps<typeof DefaultView>;
 
 export function useThemeColor(
   props: { light?: string; dark?: string },

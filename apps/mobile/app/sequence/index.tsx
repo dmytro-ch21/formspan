@@ -137,7 +137,7 @@ export default function SequencesScreen() {
             // or we could not ask — and "No chains yet" is a claim about your
             // training that is simply false in the second. The error above is
             // the honest answer, and it is the only one shown.
-            error ? null : (
+            error ? undefined : (
               <Text style={styles.empty} testID="sequences-empty">
                 No chains yet. Tag two or more techniques as drilled when you reflect on a session,
                 and you can save them as one.

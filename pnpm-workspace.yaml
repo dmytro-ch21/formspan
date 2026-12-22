@@ -8,7 +8,23 @@ allowBuilds:
   #   @clerk/shared, browser-tabs-lock — browser-oriented; unused under RN.
   #   bufferutil, utf-8-validate      — optional native speedups for `ws`.
   #   core-js                         — postinstall is just a funding notice.
+  #   @parcel/watcher                 — arrived with jest 30 (N585, SDK 58):
+  #     jest-haste-map@30 depends on it for watch-mode file watching, and
+  #     `verify` and CI both run jest non-watch, so nothing in this repo's
+  #     pipeline needs a watcher at all. Its postinstall is `node-gyp-build`,
+  #     which only COMPILES when no prebuilt binary is present — the platform
+  #     packages (@parcel/watcher-darwin-arm64 and friends) are ordinary
+  #     optional dependencies that install either way, and node-gyp-build
+  #     resolves one of them at require time. Measured, not assumed: with this
+  #     `false` in place the full mobile suite runs green.
+  #
+  # pnpm 11.17 APPENDS a literal placeholder line — `'<pkg>': set this to true
+  # or false` — to this block when an install meets an undeclared build script,
+  # and exits ERR_PNPM_IGNORED_BUILDS. That text is not valid config and is not
+  # a default: replace it with a real boolean rather than leaving it, or the
+  # next install fails the same way while the file looks decided.
   '@clerk/shared': false
+  '@parcel/watcher': false
   browser-tabs-lock: false
   bufferutil: false
   core-js: false

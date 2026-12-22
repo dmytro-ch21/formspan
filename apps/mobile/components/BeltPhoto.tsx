@@ -1,11 +1,6 @@
 import { Image } from 'expo-image';
-import {
-  StyleSheet,
-  View,
-  type ImageSourcePropType,
-  type StyleProp,
-  type ViewStyle,
-} from 'react-native';
+import type { ComponentProps } from 'react';
+import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import Svg, { Polygon } from 'react-native-svg';
 
 import { stripeQuads } from '@/lib/beltBar';
@@ -121,7 +116,20 @@ export function BeltPhoto({
  * `require` rather than a map built from the belt name, because Metro resolves
  * these at build time — a computed path bundles nothing and fails at runtime.
  */
-const BELT_IMAGES: Record<Belt, ImageSourcePropType> = {
+/**
+ * What `<Image source>` accepts, asked of the component itself.
+ *
+ * N585 (SDK 58 / React Native 0.88): this was `ImageSourcePropType`, which is
+ * REACT NATIVE's source union and not expo-image's. The two overlap but are not
+ * the same type — RN's includes an `ImageSource` object shape expo-image's
+ * `source` does not accept — and under RN 0.88's types tsc finally said so.
+ * Every value here is a bundled `require()` of a local asset, which expo-image
+ * takes as a module id; deriving the type from `Image`'s own props keeps that
+ * true without naming either library's internal union.
+ */
+type BeltImage = NonNullable<ComponentProps<typeof Image>['source']>;
+
+const BELT_IMAGES: Record<Belt, BeltImage> = {
   white: require('@/assets/images/belts/white.webp'),
   blue: require('@/assets/images/belts/blue.webp'),
   purple: require('@/assets/images/belts/purple.webp'),

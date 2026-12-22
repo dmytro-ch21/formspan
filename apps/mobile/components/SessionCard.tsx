@@ -8,6 +8,7 @@ import { Icon } from '@/components/ui/Icon';
 import { sportIcon } from '@/components/ui/sport';
 import { vola } from '@/constants/Colors';
 import { useAccent } from '@/lib/AccentProvider';
+import type { ViewInstance } from '@/lib/hostRefs';
 import { MOUNTAINS, mountainFor } from '@/lib/mountains';
 import { headlineFor, type CardData } from '@/lib/sessionCard';
 
@@ -47,7 +48,7 @@ import { headlineFor, type CardData } from '@/lib/sessionCard';
  * The accent is reserved for what was earned — a PR, a streak — because if
  * every figure glowed, none of them would mean anything.
  */
-export const SessionCard = forwardRef<RNView, { data: CardData; width: number }>(
+export const SessionCard = forwardRef<ViewInstance, { data: CardData; width: number }>(
   function SessionCard({ data, width }, ref) {
     const accent = useAccent();
     const peak = mountainFor(data.id);

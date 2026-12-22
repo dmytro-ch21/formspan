@@ -1,9 +1,12 @@
 import { useCallback, useState } from 'react';
 import {
   TextInput,
-  type NativeSyntheticEvent,
   type TextInputProps,
-  type TextInputSelectionChangeEventData,
+  // N585 (SDK 58 / RN 0.88): `TextInputSelectionChangeEventData` is no longer
+  // exported — the generated types export the whole event instead, and
+  // `TextInputSelectionChangeEvent` is defined as exactly the
+  // `NativeSyntheticEvent<…EventData>` this file used to spell out by hand.
+  type TextInputSelectionChangeEvent,
 } from 'react-native';
 
 /**
@@ -86,7 +89,7 @@ Omit<TextInputProps, 'selection'>) {
   const [selection, setSelection] = useState<Range | undefined>(() => selectAllRange(value ?? ''));
 
   const handleSelectionChange = useCallback(
-    (e: NativeSyntheticEvent<TextInputSelectionChangeEventData>) => {
+    (e: TextInputSelectionChangeEvent) => {
       const reported = e.nativeEvent.selection;
       setSelection((asked) => (asked && isAskedFor(asked, reported) ? asked : undefined));
       onSelectionChange?.(e);

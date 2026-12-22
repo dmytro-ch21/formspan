@@ -343,8 +343,16 @@ type NavState = {
  * navigator has five. The container ref is the navigator's own account.
  */
 function liveRootState(): NavState {
-  const { store } = jest.requireActual('expo-router/build/global-state/router-store');
-  const state = store.navigationRef?.getRootState?.() as NavState | undefined;
+  // N585 (SDK 58): expo-router 58 deleted `global-state/router-store` and the
+  // `store.navigationRef` it carried; the container ref is now its own module.
+  // The read below is the same read — the navigator's own account — through
+  // the path that still exists. This is a deliberately internal import (there
+  // is no public API for "the live tree, not the linking-derived one"), so it
+  // is the thing to check first if a future SDK bump reddens this file.
+  const { navigationRef } = jest.requireActual(
+    'expo-router/build/global-state/navigationRef'
+  );
+  const state = navigationRef?.getRootState?.() as NavState | undefined;
   if (!state) throw new Error('no live navigation state: the container never mounted');
   return state;
 }
@@ -372,8 +380,12 @@ function focusedTabNavigator(): NavState {
 }
 
 async function open(initialUrl: string, root: RootLayout = plainRoot) {
-  const result = renderRouter(app(root), { initialUrl });
-  await result;
+  // N585 (SDK 58): `renderRouter` is ASYNC in expo-router 58. It used to return
+  // the result object, so `const result = renderRouter(...)` then `await result`
+  // both rendered and flushed. Now it returns a Promise, and that same shape
+  // left `result` AS the promise — every `result.getPathname()` threw "is not a
+  // function" while the render itself had worked. Await the call, not the value.
+  const result = await renderRouter(app(root), { initialUrl });
   await settle();
   return {
     pathname: () => result.getPathname(),
@@ -381,7 +393,23 @@ async function open(initialUrl: string, root: RootLayout = plainRoot) {
       const tabs = focusedTabNavigator();
       return tabs.routes[tabs.index ?? 0]?.name;
     },
-    tabRouteNames: () => focusedTabNavigator().routes.map((r) => r.name),
+    /**
+     * The tabs IN THE ORDER THE BAR SHOWS THEM.
+     *
+     * `routeNames`, not `routes`, and N585 (SDK 58) is why. expo-router 58
+     * seeds `state.routes` with the route the initial URL matched FIRST, so on
+     * `open('/')` the raw array reads `index, food, progress, workouts, you`
+     * while the bar still reads Food, Progress, Today, Plan, You. The bar is
+     * not built from that array: `NativeBottomTabsNavigator`'s
+     * `useVisibleTabsWithRedirect` calls
+     * `orderRoutesByRouteNames(routes, routeNames)` and renders the result, a
+     * function expo-router 58 added for exactly this divergence. `routeNames`
+     * is the declaration order the layout wrote and therefore the order an
+     * athlete sees. Measured on SDK 58, not inferred: `routeNames` came back
+     * `["food","progress","index","workouts","you"]` with `routes` reordered
+     * under it and `state.index` still pointing at Today.
+     */
+    tabRouteNames: () => [...(focusedTabNavigator().routeNames ?? [])],
     /** The tab router's back history, as tab names. */
     tabHistory: () => {
       const tabs = focusedTabNavigator();
@@ -431,7 +459,8 @@ describe.each(['ios', 'android'] as const)('on %s', (os) => {
   describe('the precondition every test below relies on', () => {
     // If Today were first again, every test in this file would pass by position
     // and prove nothing. So the router's own first route is asserted, not just
-    // the array.
+    // the array. `tabRouteNames` reads `routeNames` — see its comment for why
+    // `state.routes` stopped answering this question under SDK 58.
     it('puts Food, not Today, first in the router the app actually builds', async () => {
       expect(TABS[0].name).toBe('food');
       const app = await open('/');

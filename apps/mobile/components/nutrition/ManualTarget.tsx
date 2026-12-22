@@ -36,7 +36,7 @@
  * true statement about the container and a false one about the outcome.
  */
 
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useRef, useState, type ComponentRef } from 'react';
 import { AccessibilityInfo, StyleSheet, TextInput, View } from 'react-native';
 
 import { useEnsureVisible } from '@/components/KeyboardAwareScroll';
@@ -227,7 +227,11 @@ function Field({
   onChange: (t: string) => void;
 }) {
   const ensureVisible = useEnsureVisible();
-  const ref = useRef<TextInput>(null);
+  // N585 (SDK 58 / React Native 0.88): RN 0.88's generated types make TextInput a
+  // function component, so `useRef<TextInput>` referred to the COMPONENT, not the
+  // instance it renders. `ComponentRef<typeof TextInput>` is the instance type
+  // (`_TextInputInstance`), and reads the same for a class or a function component.
+  const ref = useRef<ComponentRef<typeof TextInput>>(null);
 
   return (
     <View style={styles.field}>

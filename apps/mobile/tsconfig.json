@@ -24,6 +24,52 @@
     "paths": {
       "@/*": [
         "./*"
+      ],
+      // N585 (Expo SDK 58). `react-native-view-shot@6.1.1` — the version SDK 58
+      // pins — declares `"exports": { ".": { "react-native": "./src/index.tsx" } }`,
+      // and `expo/tsconfig.base` sets `customConditions: ["react-native"]`, so
+      // tsc resolved the package's RAW SOURCE and type-checked it. Under React
+      // Native 0.88's generated types that source does not compile: its own
+      // `ViewShotRef = React.ComponentRef<typeof View> & { capture... }`
+      // collapses to `never`, giving
+      //   src/index.tsx(383,41): Property 'capture' does not exist on type 'never'.
+      // A type-only defect inside a pinned dependency — the shipped JavaScript
+      // is fine, and `skipLibCheck` cannot reach it, because a `.tsx` is not a
+      // declaration file.
+      //
+      // This entry and `types/react-native-view-shot.d.ts` are ONE mechanism in
+      // two halves, and neither works alone:
+      //   - this entry sends every consumer to the package's COMPILED entry,
+      //     `lib/index.js`, which is real working code;
+      //   - that file supplies the TYPES, as an ambient `declare module`.
+      // tsc then never loads the broken source: it resolves `lib/index.js`,
+      // finds no declarations beside it (a `paths` target names an exact file,
+      // so tsc does no adjacent `.d.ts` lookup), and uses the ambient
+      // declaration instead. An ambient declaration ALONE does not work — tsc
+      // prefers a module that resolves to a typed file, which `src/index.tsx`
+      // is. Both were measured in that order.
+      //
+      // **The target MUST stay a runtime file, and that is not a style
+      // preference.** `jest-expo` turns `compilerOptions.paths` into jest
+      // `moduleNameMapper` (`jest-expo/src/preset/withTypescriptMapping.js`), so
+      // whatever is named here is what the TEST SUITE loads. Pointed at
+      // `lib/index.d.ts`, jest transformed a declaration file into an EMPTY
+      // module and `captureRef` became `undefined` — with the full suite still
+      // green at 394/394, because every test that touches this module mocks it.
+      // `lib/__tests__/viewShotResolution.test.ts` is the guard for that, and it
+      // is why this line is verified rather than assumed.
+      //
+      // Metro's indifference was measured the same way: an `expo export` with
+      // this entry pointed at a FILE THAT DOES NOT EXIST produced a
+      // BYTE-IDENTICAL bundle (same content hash) still containing the real
+      // implementation. Metro resolves this package itself and never reads
+      // `paths`, so only tsc and jest are affected.
+      //
+      // Remove all of this when the SDK's pinned version compiles again. 6.2.0
+      // onward exists, but moving off the pin would redden `check:expo-compat`,
+      // which is the louder guard of the two.
+      "react-native-view-shot": [
+        "./node_modules/react-native-view-shot/lib/index.js"
       ]
     }
   },

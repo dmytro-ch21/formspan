@@ -96,7 +96,7 @@ export default function ClassPlansScreen() {
             // Gated on `error` for the same reason `sequence/index.tsx` gates
             // its own empty state: "you have none" and "we could not ask"
             // are different claims, and only one of them is true here.
-            error ? null : (
+            error ? undefined : (
               <Text style={styles.empty} testID="classplans-empty">
                 No class plans yet. Build one on VOLA on the web, then come back here to run it.
               </Text>
