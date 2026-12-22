@@ -79090,20 +79090,58 @@ going red, which is the good case. The quiet case is the one H42 already
 named: a test that keeps passing for a reason that is no longer the reason it
 asserts.
 
-**Mutation-checked three ways, each restored from an out-of-git backup and
-re-run green** (`git checkout` restores to HEAD, which predated the fix and
-would have silently eaten it — N91's lesson, applied to one's own undo):
+**The fix went further than freezing, because the ticket asked for a property
+freezing alone does not give.** Its criterion was *move the frozen clock
+forward a year and the suite still passes* — and a frozen clock with absolute
+fixtures fails that: move it and the fixtures fall out of the window again.
+Freezing makes a file date-PINNED; deriving every fixture from the frozen
+instant makes it date-PROOF, and only the second can be checked in one edit by
+the next reader. So the six timestamps are now `beforeNow(minutes)` offsets
+from a single `FROZEN_NOW`.
 
-| Mutation | Result |
+**Which exposed a third thing, subtler than the first two: the date of
+birth.** HRmax is seeded from `220 − age`, so a hardcoded DOB against a
+movable clock means the fixture athlete has a birthday whenever the clock
+moves. Moving it a year turned three `expect(… 190 …)` into 189. `FIXTURE_DOB`
+is now derived as one day before the anniversary 30 years back, so the athlete
+is 30 at whatever instant `FROZEN_NOW` names — including a 29 February one,
+where it lands on the 28th.
+
+That is the general shape worth carrying: **a date-proofing pass is not done
+when the obvious timestamps are relative.** The ones that bite are the inputs
+that are not obviously dates at all — an age, an anniversary, a retention
+window, a licence expiry — because nothing about them looks like a fixture.
+
+**Verified by moving the clock rather than by arguing**, each restored from an
+out-of-git backup and re-run (`git checkout` restores to HEAD, which predated
+the fix and would have silently eaten it — N91's lesson applied to one's own
+undo):
+
+| Clock moved to | Result |
 |---|---|
-| `FROZEN_NOW` moved a year forward | exactly the original 10 failures |
-| the hourly-tier fixture un-anchored back to `Date.now()` | exactly 1 — the cooldown test |
-| the clock freeze removed, anchors kept | 16 — more than the original, since fixtures then sit in September against a December clock |
+| 2027-09-05 | 46 pass |
+| 2036-02-29 (a leap day) | 46 pass |
+| 2041-12-31 23:59 | 46 pass |
 
-The first is the one that matters: it reproduces the original signature
-exactly, which is what proves the real clock no longer reaches these
-assertions. The third failing *harder* than the untouched file is expected
-rather than alarming, and is itself evidence the two halves are now coupled.
+and the controls, which must fail or the above proves nothing:
+
+| Control | Result |
+|---|---|
+| the freeze removed | 16 fail |
+| one fixture re-hardcoded to a genuinely different date | 8 fail |
+| the DOB re-hardcoded, clock +1y | 3 fail — the HRmax three |
+
+**Two of those controls were wrong the first time, and both failures are the
+ones this repo already has a section about.** The first re-hardcoded a fixture
+to *the value it already computed at the default clock* — a no-op mutation
+that changed nothing and passed, which read as "the derivation is not
+load-bearing" when it only meant the mutation never happened. The second was
+mangled by shell quoting: nested single quotes inside a `python3 -c` broke the
+script, python never ran, and the unmutated file's green was reported under
+the control's heading. A mutation harness needs its own positive control —
+assert the file actually changed — and `CLAUDE.md`'s "Verify that a check can
+fail" lists both shapes; meeting them again here is the argument for the
+assertion now built into the harness rather than remembered.
 
 Carries the canary `planSync.test.ts` established, for the same reason: this
 file fakes `setTimeout`, nothing in it or in `healthConnectSync.ts` uses a

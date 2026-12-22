@@ -37,6 +37,57 @@ import {
   type StepsOutcome,
 } from '../steps';
 
+const FROZEN_NOW = new Date('2026-09-05T12:00:00.000Z');
+
+/**
+ * Every fixture timestamp below is derived from `FROZEN_NOW` rather than
+ * written out, so the file is date-PROOF and not merely date-pinned. That
+ * difference is the whole point of H47: a hardcoded fixture that happens to
+ * sit inside today's window is one calendar page away from not doing, which
+ * is how this file, `planSync` and `nutritionTrendScreen` all broke. Move
+ * `FROZEN_NOW` to any instant — a year out, ten years out — and every
+ * assertion here still holds. That is the property worth having, and the one
+ * the next reader can check in a single edit.
+ *
+ * At the default `FROZEN_NOW` these resolve to the timestamps the file used
+ * to hardcode, so the fixtures' relationships are unchanged: the sample falls
+ * inside its session, the after-end reading falls outside it, and both days
+ * sit well inside `CANDIDATE_LOOKBACK_DAYS` (30).
+ */
+const beforeNow = (minutes: number) =>
+  new Date(FROZEN_NOW.getTime() - minutes * 60_000).toISOString();
+
+const DAY = 1440;
+const DAY1_START = beforeNow(4 * DAY + 300);
+const DAY1_SAMPLE = beforeNow(4 * DAY + 285); // inside DAY1_START..DAY1_END
+const DAY1_END = beforeNow(4 * DAY + 240);
+const DAY1_AFTER_END = beforeNow(4 * DAY + 180); // deliberately outside the session
+const DAY2_START = beforeNow(3 * DAY + 300);
+const DAY2_END = beforeNow(3 * DAY + 240);
+
+/**
+ * The fixture athlete's birthday, derived too — and this one is the subtle
+ * member of the set. HRmax is seeded from `220 − age` (`lib/biometric.ts`),
+ * so a hardcoded date of birth against a movable clock means the athlete has
+ * a birthday every time `FROZEN_NOW` moves and every HRmax assertion shifts
+ * by one. Found exactly that way: moving the clock a year turned three
+ * `expect(... 190 ...)` into 189.
+ *
+ * One day before the anniversary, so the birthday has just passed and the age
+ * is exactly 30 whatever instant `FROZEN_NOW` names — including a 29 February
+ * one, where this lands on the 28th.
+ */
+const DOB_AGE_YEARS = 30;
+const FIXTURE_DOB = new Date(
+  Date.UTC(
+    FROZEN_NOW.getUTCFullYear() - DOB_AGE_YEARS,
+    FROZEN_NOW.getUTCMonth(),
+    FROZEN_NOW.getUTCDate() - 1,
+  ),
+)
+  .toISOString()
+  .slice(0, 10);
+
 let mockFixture: FixtureDb;
 jest.mock('../db', () => {
   const real = jest.requireActual('../db');
@@ -178,7 +229,7 @@ jest.mock('../biometric', () => {
   };
 });
 
-let mockDateOfBirth: string | null = '1996-01-15';
+let mockDateOfBirth: string | null = FIXTURE_DOB;
 let mockProfileThrows = false;
 jest.mock('../profile', () => ({
   getProfile: () =>
@@ -192,8 +243,8 @@ const getToken = async () => 'fake-token';
 
 function heartRateReading(overrides: Partial<HeartRateReading> = {}): HeartRateReading {
   return {
-    id: 'hc:hr:rec-1:2026-09-01T07:15:00.000Z',
-    time: '2026-09-01T07:15:00.000Z',
+    id: `hc:hr:rec-1:${DAY1_SAMPLE}`,
+    time: DAY1_SAMPLE,
     beatsPerMinute: 140,
     dataOrigin: 'com.garmin.android.apps.connectmobile',
     ...overrides,
@@ -247,8 +298,6 @@ async function seedFinishedRemoteSession(
  * identical because the awaited work is the same real-SQLite fixture and it
  * resolves through microtasks.
  */
-const FROZEN_NOW = new Date('2026-09-05T12:00:00.000Z');
-
 beforeEach(() => {
   jest.useFakeTimers({ doNotFake: ['nextTick', 'queueMicrotask'] });
   jest.setSystemTime(FROZEN_NOW);
@@ -271,7 +320,7 @@ beforeEach(async () => {
   mockComputedMetrics = {};
   mockComputeThrows = null;
   mockPutSamplesThrows = false;
-  mockDateOfBirth = '1996-01-15';
+  mockDateOfBirth = FIXTURE_DOB;
   mockProfileThrows = false;
   mockExerciseRejectsWith = null;
   mockHeartRateRejectsWith = null;
@@ -466,7 +515,7 @@ describe('the settings toggle', () => {
 
 describe('syncHealthConnectBiometrics', () => {
   it('does nothing while the toggle is off', async () => {
-    await seedFinishedRemoteSession('s1', '2026-09-01T07:00:00.000Z', '2026-09-01T08:00:00.000Z');
+    await seedFinishedRemoteSession('s1', DAY1_START, DAY1_END);
     mockHeartRateReadings = [heartRateReading()];
 
     const result = await syncHealthConnectBiometrics(USER, getToken);
@@ -479,7 +528,7 @@ describe('syncHealthConnectBiometrics', () => {
   it('does nothing when this binary has no Health Connect module', async () => {
     await writeHealthConnectImportEnabled(USER, true);
     mockSupported = false;
-    await seedFinishedRemoteSession('s1', '2026-09-01T07:00:00.000Z', '2026-09-01T08:00:00.000Z');
+    await seedFinishedRemoteSession('s1', DAY1_START, DAY1_END);
 
     const result = await syncHealthConnectBiometrics(USER, getToken);
     expect(result.attempted).toBe(0);
@@ -488,7 +537,7 @@ describe('syncHealthConnectBiometrics', () => {
 
   it('uploads heart-rate samples and computes session metrics for a finished, synced session', async () => {
     await writeHealthConnectImportEnabled(USER, true);
-    await seedFinishedRemoteSession('s1', '2026-09-01T07:00:00.000Z', '2026-09-01T08:00:00.000Z');
+    await seedFinishedRemoteSession('s1', DAY1_START, DAY1_END);
     mockHeartRateReadings = [heartRateReading()];
     mockComputedMetrics = { hr_source: 'window', sample_count: 1 };
 
@@ -499,13 +548,13 @@ describe('syncHealthConnectBiometrics', () => {
     const [, samples] = mockPutSamples.mock.calls[0];
     expect(samples).toEqual([
       expect.objectContaining({
-        id: 'hc:hr:rec-1:2026-09-01T07:15:00.000Z',
+        id: `hc:hr:rec-1:${DAY1_SAMPLE}`,
         metric_type: 'heart_rate',
         source: 'garmin',
         source_platform: 'health_connect',
         value: 140,
         unit: 'bpm',
-        measured_at: '2026-09-01T07:15:00.000Z',
+        measured_at: DAY1_SAMPLE,
       }),
     ]);
 
@@ -521,7 +570,7 @@ describe('syncHealthConnectBiometrics', () => {
 
   it("records hr_source: 'none' when Health Connect has zero samples for the window — never fabricated", async () => {
     await writeHealthConnectImportEnabled(USER, true);
-    await seedFinishedRemoteSession('s1', '2026-09-01T07:00:00.000Z', '2026-09-01T08:00:00.000Z');
+    await seedFinishedRemoteSession('s1', DAY1_START, DAY1_END);
     mockHeartRateReadings = [];
     mockComputedMetrics = { hr_source: 'none', sample_count: 0 };
 
@@ -543,7 +592,7 @@ describe('syncHealthConnectBiometrics', () => {
 
   it('does not re-enrich a session already holding real (window) evidence', async () => {
     await writeHealthConnectImportEnabled(USER, true);
-    await seedFinishedRemoteSession('s1', '2026-09-01T07:00:00.000Z', '2026-09-01T08:00:00.000Z');
+    await seedFinishedRemoteSession('s1', DAY1_START, DAY1_END);
     mockHeartRateReadings = [heartRateReading()];
     mockComputedMetrics = { hr_source: 'window', sample_count: 1 };
 
@@ -560,7 +609,7 @@ describe('syncHealthConnectBiometrics', () => {
 
   it('uploads samples but skips ComputeMetrics — and leaves the ledger retryable — when no HRmax is available', async () => {
     await writeHealthConnectImportEnabled(USER, true);
-    await seedFinishedRemoteSession('s1', '2026-09-01T07:00:00.000Z', '2026-09-01T08:00:00.000Z');
+    await seedFinishedRemoteSession('s1', DAY1_START, DAY1_END);
     mockHeartRateReadings = [heartRateReading()];
     mockDateOfBirth = null; // no HRmax derivable
 
@@ -582,7 +631,7 @@ describe('syncHealthConnectBiometrics', () => {
 
   it('a profile fetch failure degrades to "no HRmax this pass" rather than throwing the whole sync', async () => {
     await writeHealthConnectImportEnabled(USER, true);
-    await seedFinishedRemoteSession('s1', '2026-09-01T07:00:00.000Z', '2026-09-01T08:00:00.000Z');
+    await seedFinishedRemoteSession('s1', DAY1_START, DAY1_END);
     mockHeartRateReadings = [heartRateReading()];
     mockProfileThrows = true;
 
@@ -594,8 +643,8 @@ describe('syncHealthConnectBiometrics', () => {
 
   it('one session failing to sync does not lose an already-succeeded session in the same pass, and leaves no ledger row for the failure', async () => {
     await writeHealthConnectImportEnabled(USER, true);
-    await seedFinishedRemoteSession('good', '2026-09-01T07:00:00.000Z', '2026-09-01T08:00:00.000Z');
-    await seedFinishedRemoteSession('fails', '2026-09-02T07:00:00.000Z', '2026-09-02T08:00:00.000Z');
+    await seedFinishedRemoteSession('good', DAY1_START, DAY1_END);
+    await seedFinishedRemoteSession('fails', DAY2_START, DAY2_END);
     mockHeartRateReadings = [heartRateReading()];
     mockComputedMetrics = { hr_source: 'window', sample_count: 1 };
     mockComputeThrows = 'fails';
@@ -621,14 +670,14 @@ describe('syncHealthConnectBiometrics', () => {
     // DESC`), so 'newer' is what the loop reaches on its FIRST iteration —
     // named for processing order, not chronology, to keep the assertions
     // below honest about what actually ran.
-    await seedFinishedRemoteSession('older', '2026-09-01T07:00:00.000Z', '2026-09-01T08:00:00.000Z');
-    await seedFinishedRemoteSession('newer', '2026-09-02T07:00:00.000Z', '2026-09-02T08:00:00.000Z');
+    await seedFinishedRemoteSession('older', DAY1_START, DAY1_END);
+    await seedFinishedRemoteSession('newer', DAY2_START, DAY2_END);
     mockHeartRateReadings = [heartRateReading()];
     mockComputedMetrics = { hr_source: 'window', sample_count: 1 };
     mockVo2MaxReadings = [
       {
         id: 'hc:vo2:rec-9',
-        time: '2026-09-01T09:00:00.000Z',
+        time: DAY1_AFTER_END,
         vo2MillilitersPerMinuteKilogram: 45.2,
         dataOrigin: 'com.garmin.android.apps.connectmobile',
       },
@@ -655,7 +704,7 @@ describe('syncHealthConnectBiometrics', () => {
 
   it('runs the whole pass normally when no `stillCurrent` is supplied (the shape every other test in this file calls it with)', async () => {
     await writeHealthConnectImportEnabled(USER, true);
-    await seedFinishedRemoteSession('s1', '2026-09-01T07:00:00.000Z', '2026-09-01T08:00:00.000Z');
+    await seedFinishedRemoteSession('s1', DAY1_START, DAY1_END);
     mockHeartRateReadings = [heartRateReading()];
     mockComputedMetrics = { hr_source: 'window', sample_count: 1 };
 
@@ -670,7 +719,7 @@ describe('syncHealthConnectBiometrics', () => {
     mockVo2MaxReadings = [
       {
         id: 'hc:vo2:rec-9',
-        time: '2026-09-01T09:00:00.000Z',
+        time: DAY1_AFTER_END,
         vo2MillilitersPerMinuteKilogram: 45.2,
         dataOrigin: 'com.garmin.android.apps.connectmobile',
       },
@@ -694,7 +743,7 @@ describe('syncHealthConnectBiometrics', () => {
   it('scopes candidates and the ledger per user', async () => {
     await writeHealthConnectImportEnabled(USER, true);
     await writeHealthConnectImportEnabled('other_user', true);
-    await seedFinishedRemoteSession('s1', '2026-09-01T07:00:00.000Z', '2026-09-01T08:00:00.000Z');
+    await seedFinishedRemoteSession('s1', DAY1_START, DAY1_END);
     mockHeartRateReadings = [heartRateReading()];
 
     await syncHealthConnectBiometrics('other_user', getToken);
@@ -717,7 +766,7 @@ describe('syncHealthConnectBiometrics', () => {
 describe('syncHealthConnectBiometrics — a refused grant is reported, not swallowed (W15/#944)', () => {
   it('reports ExerciseSession as not permitted, and still enriches heart rate in the same pass', async () => {
     await writeHealthConnectImportEnabled(USER, true);
-    await seedFinishedRemoteSession('s1', '2026-09-01T07:00:00.000Z', '2026-09-01T08:00:00.000Z');
+    await seedFinishedRemoteSession('s1', DAY1_START, DAY1_END);
     mockHeartRateReadings = [heartRateReading()];
     mockComputedMetrics = { hr_source: 'window', sample_count: 1 };
     mockExerciseRejectsWith = new HealthConnectPermissionError('ExerciseSession');
@@ -747,7 +796,7 @@ describe('syncHealthConnectBiometrics — a refused grant is reported, not swall
 
   it('reports nothing when every read is permitted', async () => {
     await writeHealthConnectImportEnabled(USER, true);
-    await seedFinishedRemoteSession('s1', '2026-09-01T07:00:00.000Z', '2026-09-01T08:00:00.000Z');
+    await seedFinishedRemoteSession('s1', DAY1_START, DAY1_END);
 
     const result = await syncHealthConnectBiometrics(USER, getToken);
 
@@ -761,8 +810,8 @@ describe('syncHealthConnectBiometrics — a refused grant is reported, not swall
     // — and leaves all of them un-attempted, so a later grant picks up
     // every one.
     await writeHealthConnectImportEnabled(USER, true);
-    await seedFinishedRemoteSession('s1', '2026-09-01T07:00:00.000Z', '2026-09-01T08:00:00.000Z');
-    await seedFinishedRemoteSession('s2', '2026-09-02T07:00:00.000Z', '2026-09-02T08:00:00.000Z');
+    await seedFinishedRemoteSession('s1', DAY1_START, DAY1_END);
+    await seedFinishedRemoteSession('s2', DAY2_START, DAY2_END);
     mockHeartRateRejectsWith = new HealthConnectPermissionError('HeartRate');
 
     const result = await syncHealthConnectBiometrics(USER, getToken);
@@ -779,7 +828,7 @@ describe('syncHealthConnectBiometrics — a refused grant is reported, not swall
 
   it('lists each refused record type once, in the order encountered', async () => {
     await writeHealthConnectImportEnabled(USER, true);
-    await seedFinishedRemoteSession('s1', '2026-09-01T07:00:00.000Z', '2026-09-01T08:00:00.000Z');
+    await seedFinishedRemoteSession('s1', DAY1_START, DAY1_END);
     mockExerciseRejectsWith = new HealthConnectPermissionError('ExerciseSession');
     mockHeartRateRejectsWith = new HealthConnectPermissionError('HeartRate');
 
@@ -1031,7 +1080,7 @@ describe('the pass records its answer for Settings (N527/#949)', () => {
 
   it('a pass the identity check cut short records nothing — it never asked about VO2max', async () => {
     await writeHealthConnectImportEnabled(USER, true);
-    await seedFinishedRemoteSession('s1', '2026-09-01T07:00:00.000Z', '2026-09-01T08:00:00.000Z');
+    await seedFinishedRemoteSession('s1', DAY1_START, DAY1_END);
     await recordHealthConnectPassRefusals(USER, ['Vo2Max']);
 
     await syncHealthConnectBiometrics(USER, getToken, { stillCurrent: () => false });
