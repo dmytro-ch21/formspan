@@ -79494,6 +79494,219 @@ in both cases the thing that caught it was a gate reading the *produced*
 artefact rather than the source. **A tool you run by hand does not belong in the
 dependency graph** — `npx` with a pinned version gives reproducibility without
 surface area.
+## 2026-12-22 — N585 (#1279): Expo SDK 58, and a green suite that was testing an empty module
+
+`apps/mobile` moves to Expo SDK 58. The dependency bump is the small half; React
+Native 0.88's type migration is the large one, and two of its consequences are
+worth more than the upgrade itself.
+
+**What moved.** `expo` 57.0.34 to 58.1.4, React Native 0.86.3 to 0.88.2, React
+19.2.3 to 19.3.0, the 24 `expo-*` packages, and the devDependency set `expo
+install --fix` does not touch and which had to be bumped by hand: jest 29 to
+30.5.2, `jest-expo` 57 to 58.0.17, `eslint-config-expo` 57 to 58.0.4,
+`@react-native/jest-preset` 0.86 to 0.88, `@types/jest` 29 to 30, `@types/react`
+19.2 to 19.3, `expo-build-properties` 57 to 58.0.12. Also the native-side
+companions: `react-native-reanimated` 4.7.1, `react-native-screens` 4.31,
+`react-native-safe-area-context` 5.11, `react-native-worklets` 0.13.3,
+`react-native-maps` 1.29.11, `react-native-svg` 15.16, `react-native-view-shot`
+6.1.1, `react-native-web` 0.21.4.
+
+**Why this was the next thing.** Every iPhone Duo API Expo documents is SDK 58
+only — `expo-hinge`, `react-native-reserved-regions`, `ArrangementView`,
+`NativeTabs preferredPlacement`, `<SplitView>`, `useVerticalBarEdgeIOS()`. N586
+(#1280) cannot start until this lands. Nothing in this change implements any of
+them; it buys the ability to.
+
+### The type migration, in five mechanical classes
+
+RN 0.88 promotes its Flow-derived `types_generated/` over the hand-written
+`types_DEPRECATED/`, and the headline consequence is that `View`, `Text`,
+`ScrollView` and `TextInput` are now FUNCTION components. 73 type errors across
+29 files, every one of them in one of five shapes:
+
+- **`useRef<View>` names the component, not the instance.** The
+  version-agnostic spelling is `ComponentRef<typeof View>`, which measurably
+  resolves to `ReactNativeElement` here (and `ScrollViewInstance`,
+  `_TextInputInstance` for the other two — probed, not inferred).
+  `lib/hostRefs.ts` carries the one alias that appears in more than one file;
+  `ScrollView` and `TextInput` occur in one file each and are spelled inline, on
+  purpose, so a reader meets the real type rather than a second indirection.
+- **`AppState.currentState` is now `null | undefined | string`.** Seven
+  orchestrators assigned it straight into an `AppStateStatus`. `lib/appState.ts`
+  replaces all seven with one validated narrowing. It COMPARES against the known
+  set rather than trusting the string, and anything unrecognised becomes
+  `'unknown'` — which is deliberately not a "was away" state, so resume
+  behaviour on startup is unchanged.
+- **`ColorSchemeName` dropped `'unspecified'`**; `null` is now the
+  no-preference value, so `useColorScheme` became `coreScheme ?? 'light'`. This
+  also cleared two `TS2538`s in `Themed.tsx` that looked unrelated.
+- **`List*Component` no longer accepts `null`** (`Element | ComponentType<any> |
+  undefined`). Ten deliberate "render nothing" `null`s became `undefined`.
+- **`TextInputSelectionChangeEventData` is no longer exported**;
+  `TextInputSelectionChangeEvent` is, and is the same type — verified, it is
+  declared as `NativeSyntheticEvent<TextInputSelectionChangeEventData>`.
+
+None of these is a behaviour change. All of them are the kind of change that
+looks like a behaviour change in a diff, which is why each carries its reason
+in the file rather than only here.
+
+### The finding: a 394-of-394 green suite that was testing an empty module
+
+`react-native-view-shot@6.1.1` — the version SDK 58 pins — does not compile
+under RN 0.88. Its own `src/index.tsx` defines `ViewShotRef =
+React.ComponentRef<typeof View> & { capture... }`, which collapses to `never`,
+and `skipLibCheck` cannot reach it because a `.tsx` is not a declaration file.
+tsc sees the raw source at all because the package declares `"exports": { ".":
+{ "react-native": "./src/index.tsx" } }` and `expo/tsconfig.base` sets
+`customConditions: ["react-native"]`.
+
+The obvious fix is a `tsconfig.json` `paths` entry aimed at the package's
+`lib/index.d.ts`. It takes tsc to zero errors. **It also silently breaks jest,
+and the suite does not notice.**
+
+`jest-expo` converts `compilerOptions.paths` into jest `moduleNameMapper`
+(`jest-expo/src/preset/withTypescriptMapping.js`). So the `paths` entry is not
+a type-only redirect — it is what the TEST SUITE loads. Pointed at a declaration
+file, jest transformed it into an EMPTY module and `captureRef` became
+`undefined`. The full suite stayed green at **394 of 394** through all of it,
+because every test that touches that module mocks it. Nothing exercised the
+real resolution, so nothing could have failed.
+
+This is the apparatus trap from "Verify that a check can fail" in its purest
+form: not a check that was wrong, a check that was not measuring the thing. It
+was found by writing the control first — two assertions that the real
+`captureRef` and `releaseCapture` are functions — and watching them return
+`undefined` while the suite read green.
+
+The shipped arrangement is two halves, and neither works alone:
+
+- `paths` aims at `lib/index.js`, the package's compiled entry, so jest loads
+  real code;
+- `types/react-native-view-shot.d.ts` supplies the types as an ambient
+  `declare module`, because a `paths` target naming an exact file makes tsc do
+  no adjacent `.d.ts` lookup.
+
+An ambient declaration ALONE does not work either — tsc prefers a specifier
+that resolves to a typed file, and `--explainFiles` confirmed `src/index.tsx`
+was still being pulled in from three importers. Measured in that order.
+
+`lib/__tests__/viewShotResolution.test.ts` is the permanent guard. The types
+were confirmed to be genuinely enforced rather than a silent `any` by passing
+`format: 'NOT_A_FORMAT'` and watching tsc reject it against the real union.
+
+**Metro was never affected, and that was measured rather than argued.** An
+`expo export` with the `paths` entry aimed at a file that does not exist
+produced a BYTE-IDENTICAL bundle — same content hash, still containing
+`RNViewShot` and `releaseCapture`. Metro resolves the package itself and never
+reads `paths`; a grep of all of `node_modules` for `tsconfigPaths` returns
+nothing. So only tsc and jest are in scope.
+
+### The tab bar did not change; the test was reading the wrong array
+
+`__tests__/app/tabDefault.test.tsx`'s precondition failed: it expected
+`['food','progress','index','workouts','you']` and got `index` first. Probed
+rather than assumed, by dumping both arrays — `routeNames` is unchanged
+declaration order, `state.routes` now leads with the URL's own route.
+
+expo-router 58 added `orderRoutesByRouteNames(routes, routeNames)` for exactly
+this divergence, and `NativeBottomTabsNavigator`'s `useVisibleTabsWithRedirect`
+calls it. So the visible bar still reads Food, Progress, Today, Plan, You, and
+Today is still focused. The test now reads `routeNames`, the array the bar is
+actually built from. Mutation-verified both ways: moving Today back to first in
+`lib/tabs.ts` still reddens it (an assertion failure, not a compile error), and
+the restore was confirmed by re-running rather than by grepping the file.
+
+Two other expo-router 58 breaks, less interesting: `global-state/router-store`
+was deleted in favour of `global-state/navigationRef`, and `renderRouter` is
+now async — so `const result = renderRouter(...)` left a Promise, and
+`result.getPathname` was not a function. 62 failures, both one-liners.
+
+### N581's scene-support flag is removed, and SDK 58 earns it
+
+N581 (#1259) turned on the UIKit scene life cycle by hand through
+`expo-build-properties`' `ios.enableSceneSupport`, because the iOS 27 SDK
+refuses to launch a UIKit app that has not adopted it. **Under SDK 58 that flag
+is not merely redundant, it is INERT**: `expo-build-properties@58`'s
+`iosSceneSupport.js` sets `NATIVE_SUPPORT_SDK_MAJOR = 58` and, for any expo
+major at or above it, logs "no longer required and can be removed" and returns
+the config untouched. Leaving it would have printed that warning on every
+prebuild while doing nothing.
+
+Because what it guards is a launch crash, the replacement was verified rather
+than reasoned about. A prebuild from the post-removal config writes
+`UIApplicationSceneManifest` into Info.plist and generates `SceneDelegate.swift`
+(`class SceneDelegate: ExpoAppSceneDelegate`), with
+`AppDelegate: ExpoAppDelegate, ExpoReactNativeFactoryProvider` and
+`reactNativeFactory` assigned — the same two things N581's flag used to patch in
+by hand, now coming from the template. Note the delegate class differs: the flag
+installed Expo's `EXExpoAppSceneDelegate`, the template generates the app's own
+`SceneDelegate`. Only a device launch proves the whole chain, and that is
+outstanding.
+
+### The EAS image is pinned, and the ticket's premise about it was wrong
+
+#1279 says "the TestFlight wiring in N582 pins the current one". It does not —
+`eas.json` carried no `image` field at all, which means the `auto` alias, which
+Expo documents as selecting on "project configuration, Expo SDK version, and
+React Native version". So nothing was stale; it was implicit.
+
+`image: "sdk-58"` is now pinned on `development`, `preview` and `production`.
+`beta` inherits it through `extends: "preview"` — measured, not assumed: `eas
+config --profile beta` resolves to `"image": "sdk-58"`. `sdk-58` resolves to
+`macos-tahoe-26.6-xcode-27.1`. `latest` was rejected as the value because it
+tracks whatever is newest forever, and Expo's own page is currently
+self-inconsistent about it (it points at 27.1 while a 27.2 image exists with no
+alias) — an unpredictable pin is worse than an explicit one.
+
+**One honest gap, and it is an apparatus gap.** `eas config` exiting 0 does NOT
+prove `sdk-58` is a valid image name: an injected `sdk-9999-not-a-real-image`
+also exits 0. So that command validates the file parses and that `extends`
+propagates, and nothing about the alias. Expo's page lists `sdk-58` in its image
+headings but its documented alias bullets stop at `sdk-57`. The residual risk is
+small and loud rather than silent — a bad image fails at "Spin up build
+environment", early, and is a one-string fix — but it is unverified until a real
+EAS build runs, which is what the TestFlight evidence criterion already covers.
+
+### `expo install --check` is red, and leaving it red is the recorded policy
+
+At upgrade time it read "Dependencies are up to date". It is red now because
+Expo published a 9-package patch batch at 19:58–20:03Z today, about three and a
+half hours before this was written.
+
+`check:expo-compat` is GREEN and is doing its job rather than ignoring the
+drift: it names all nine, their publish times, and the moment each becomes
+installable. pnpm 11.17's 24-hour `minimumReleaseAge` forbids installing them
+until 2026-12-23T20:03:18Z.
+
+Running `expo install --fix` here would write a `minimumReleaseAgeExclude:`
+block into `pnpm-workspace.yaml` and silently defeat a guard the board owner
+decided on 2026-09-10 to keep (`scripts/check-release-age-exemptions.py` exists
+to make exactly that reversal impossible to do by accident). Per that policy, a
+same-day Expo release needs no exemption and the bump simply lands the next day.
+Confirmed: no exclude block exists and `check:release-age-exemptions` is clean.
+
+### Also
+
+`@parcel/watcher` arrived as a new transitive via `jest-haste-map@30` and
+failed the install with `ERR_PNPM_IGNORED_BUILDS` until declared in
+`pnpm-workspace.yaml`. Set to `false`: it is watch-mode only, `verify` and CI
+both run jest non-watch, and its postinstall is `node-gyp-build`, which compiles
+only when no prebuilt binary exists while the platform packages install
+regardless. Measured, not assumed — the full suite runs green with it off. That
+block also now records a trap worth knowing: **pnpm 11.17 APPENDS a literal
+placeholder line** (`'<pkg>': set this to true or false`) to the file when it
+meets an undeclared build script, which is not valid config and must be replaced
+with a real boolean rather than left sitting there looking decided.
+
+### Outstanding
+
+Both device criteria on #1279 are genuinely outstanding and neither can be
+upgraded by reading code: a build from this branch installing, launching and
+signing in on a real phone with history intact, and a TestFlight build
+processing after the image and iOS target both moved. The `expo export`
+succeeding under SDK 58 and the prebuild generating a correct scene manifest are
+evidence that it should work; they are not evidence that it does.
+
 ## Open items / known gaps as of this entry
 
 - **N167: stuck sync rows report nothing off the device.** No count, age or
