@@ -148,9 +148,10 @@ Hand-resolution then walks into a second trap. `history.md` quotes conflict
 markers as prose, so `grep -c '^<<<<<<<'` answers **1** on a CLEAN file and
 **2** once there is one real conflict — with the DECOY first, ~37,000 lines
 away inside the N63 entry. `--locate-conflicts` is the answer to "where is it, and am I done":
-it reports only markers OUTSIDE code fences, names the prose ones it ignored,
-and cross-checks its own framing against `git show :2:` when the path is
-unmerged. See the comment above `marker_lines`.
+while the path is unmerged it decides by PROVENANCE — a marker line absent
+from `git show :1:`/`:2:`/`:3:` was written by git, not by a person — and
+falls back to the fence scan when there are no stages. See the comment above
+`marker_lines` for why those two are not equals.
 """
 
 from __future__ import annotations
@@ -836,8 +837,8 @@ def self_test() -> int:
     # marker git generated is in none of them.
     stage_set = {l for l in decoy_only.splitlines() if l.startswith(MARKER_PREFIXES)}
     mis, mis_lines = conflict_report("fixture.md", conflicted, stage_set)
-    check("locate: fence and provenance agree when framing is sound",
-          mis == 1 and any("in the union" in l for l in mis_lines),
+    check("locate: provenance decides when the path is unmerged",
+          mis == 1 and any("decided by provenance" in l for l in mis_lines),
           str(mis_lines))
     hidden = decoy_only.replace(OPEN_ITEMS, "```\n" + real_hunk + OPEN_ITEMS)
     hidden_structural, hidden_prose = marker_lines(hidden)
@@ -845,9 +846,10 @@ def self_test() -> int:
           hidden_structural == [] and len(hidden_prose) == 7,
           f"{hidden_structural} / {hidden_prose}")
     hid_code, hid_lines = conflict_report("fixture.md", hidden, stage_set)
-    check("locate: the union RECOVERS the markers the fence scan lost",
+    check("locate: provenance RECOVERS the markers the fence scan lost",
           hid_code == 1 and "UNRESOLVED" in hid_lines[0]
-          and any("read as prose" in l for l in hid_lines), str(hid_lines))
+          and any("the fence scan read as prose" in l for l in hid_lines),
+          str(hid_lines))
     check("locate: the unterminated fence is reported in the same breath",
           any("UNTERMINATED" in l for l in hid_lines), str(hid_lines))
     check("locate: a recovered marker is no longer also listed as prose",
@@ -855,6 +857,35 @@ def self_test() -> int:
           and all(str(n) not in (hid_lines[1] if len(hid_lines) > 1 else "")
                   for n in provenance_markers(hidden, stage_set)),
           str(hid_lines))
+
+    # The OVER-report direction, which the union got wrong and `ac-verifier`
+    # reproduced on a copy of the real file: a conflict that alters a fence
+    # opener ABOVE the decoys flips parity for the rest of the file, so the
+    # fence scan reads all four decoys as structure. Unioning that in tells a
+    # resolver to delete the documentation. Provenance must override it.
+    exposed = decoy_only.replace("```\n<<<<<<< ours", "```sh\n<<<<<<< ours", 1)
+    exposed = "# History\n\n```\nstray opener above everything\n" + exposed.split("# History\n\n", 1)[1]
+    exp_fence = marker_lines(exposed)[0]
+    check("locate: a parity shift really does expose the decoys to the fence scan",
+          len(exp_fence) >= 4, f"fence sees {exp_fence}")
+    exp_stage = {l for l in exposed.splitlines() if l.startswith(MARKER_PREFIXES)}
+    exp_code, exp_lines = conflict_report("fixture.md", exposed, exp_stage)
+    # The exit code is still 1 here, and correctly so — the fixture leaves an
+    # unterminated fence, which is a real defect in its own right. What is
+    # asserted is the VERDICT: the decoys are not in the structural list, so
+    # nobody is told to delete them.
+    check("locate: provenance refuses to call the decoys structural",
+          "clean" in exp_lines[0]
+          and not any("UNRESOLVED" in l for l in exp_lines), str(exp_lines))
+    check("locate: the exposed decoys are reported as a real finding, not silence",
+          exp_code == 1 and any("UNTERMINATED" in l for l in exp_lines),
+          str(exp_lines))
+    check("locate: and it flags them AMBIGUOUS rather than silently dropping them",
+          any("AMBIGUOUS" in l for l in exp_lines), str(exp_lines))
+    check("locate: with no stages it falls back to the fence scan, and says so",
+          any("decided by code fence alone" in l
+              for l in conflict_report("fixture.md", exposed, None)[1]),
+          str(conflict_report("fixture.md", exposed, None)[1]))
 
     # The FALSE-ALARM direction, which the first version of this cross-check
     # got wrong twice (both found by `ac-verifier`, the second by re-running
@@ -1437,30 +1468,32 @@ def check_shape() -> int:
 # has the same two properties: only one occurrence is structure, and every
 # repair that describes the trap adds another decoy.
 #
-# Two discriminators, and they are deliberately independent:
+# Two discriminators, and they are NOT equals:
 #
-#   1. FENCE-AWARENESS. A marker inside a ``` block is prose. Same rule
-#      `check_shape` already uses, so a decoy costs nothing.
-#   2. PROVENANCE. When the path is unmerged, stages 1/2/3 are the base, ours
-#      and theirs that git merged. A marker line git GENERATED appears in none
-#      of them; a quoted one appears in at least one, because somebody wrote
-#      it. So the set of marker-prefixed line TEXTS across the three stages
-#      partitions the working file's markers without knowing what a fence is.
+#   1. PROVENANCE, used whenever the path is unmerged, and SOUND. Stages 1/2/3
+#      are the base, ours and theirs git merged. A marker line git GENERATED
+#      appears in none of them; a quoted one appears in at least one, because
+#      somebody wrote it there. Its only error is to miss a generated line
+#      whose text collides with a quoted one — a bare `=======` — which
+#      `_expand_hunks` closes.
+#   2. FENCE-AWARENESS, the fallback when there are no stages, and the rule
+#      `check_shape` has used since N63. NOT sound: a conflict hunk that
+#      shifts fence parity can hide a real marker, and — worse — a conflict
+#      that alters a fence opener ABOVE line 41623 flips parity for the rest
+#      of the file and makes all four decoys read as STRUCTURE. A resolver
+#      following that deletes the documentation this ticket exists to protect.
 #
-# (2) exists because (1) can be fooled: a conflict hunk whose sides contain an
-# unbalanced number of fence openers shifts fence parity for the rest of the
-# file, which can classify a real marker as prose. That is the one direction
-# that fails SILENTLY. `unterminated_fence` catches the odd-parity case; the
-# provenance cross-check catches the even one, and the two disagreeing is
-# itself the finding.
-#
-# **(2) was first written as an arithmetic check against stage 2 alone — "the
-# count of fenced markers must match" — and it raised a FALSE ALARM on exactly
-# the branch shape this ticket has**: an entry that quotes markers inside a
-# fence adds fenced markers that stage 2 (upstream) does not have, so a
-# correctly-resolved file printed `clean` and then `CROSS-CHECK DISAGREES` and
-# exited 1. Found by `ac-verifier`. Comparing line texts across all three
-# stages has no such failure: a marker the branch wrote is in stage 3.
+# **This took three attempts and `ac-verifier` broke each one.** First: compare
+# the COUNT of fenced markers against stage 2 alone — which a branch quoting
+# markers in its own entry (the shape this ticket has) breaks, so a correctly
+# resolved file printed `clean`, then `CROSS-CHECK DISAGREES`, then exited 1.
+# Second: compare line texts across all three stages for EQUALITY — which the
+# `=======` collision breaks, discrediting a correct answer. Third: UNION the
+# two, on the argument that both under-report — which is false for the fence
+# half, reproduced on a copy of the real file: a parity shift above the decoys
+# makes the union report them. Only the asymmetric rule survives, and it
+# survives because provenance's soundness is a property of what git can write
+# rather than a claim about content.
 
 MARKER_PREFIXES = ("<" * 7, "|" * 7, "=" * 7, ">" * 7)
 
@@ -1522,43 +1555,77 @@ def provenance_markers(text: str, stage_markers: set[str]) -> list[int]:
             if l.startswith(MARKER_PREFIXES) and l not in stage_markers]
 
 
+def _expand_hunks(text: str, seeds: list[int]) -> list[int]:
+    """`seeds` plus any marker line INSIDE a hunk the seeds already bracket.
+
+    Closes provenance's one blind spot without consulting a fence. A marker
+    git generated whose text happens to equal one somebody quoted — a bare
+    `=======` is the real case — is invisible to `provenance_markers`, but it
+    lies between an opener and a closer that are not, and a line between
+    `<<<<<<<` and `>>>>>>>` of a real hunk is part of that hunk by
+    construction. So this adds exactly the collisions and nothing else.
+    """
+    lines = text.splitlines()
+    seen = set(seeds)
+    opens = [n for n in seeds if lines[n - 1].startswith("<" * 7)]
+    closes = [n for n in seeds if lines[n - 1].startswith(">" * 7)]
+    out = set(seeds)
+    for o in opens:
+        after = [c for c in closes if c > o]
+        if not after:
+            continue
+        for n in range(o + 1, min(after)):
+            if lines[n - 1].startswith(MARKER_PREFIXES) and n not in seen:
+                out.add(n)
+    return sorted(out)
+
+
 def conflict_report(rel: str, text: str,
                     stage_markers: set[str] | None) -> tuple[int, list[str]]:
     """(exit code, lines) for one file. Pure, so `--self-test` drives it.
 
-    **The two discriminators are combined by UNION, not by equality**, and
-    that is the whole correctness argument. Each is a LOWER bound on the real
-    answer, with a blind spot the other does not share:
+    **While the path is unmerged, PROVENANCE decides and the fence scan only
+    annotates. They are NOT unioned** — that was the third wrong answer here
+    and `ac-verifier` broke it in one pass.
 
-    - *Fence-awareness* can call a real marker prose, when a conflict hunk
-      shifts fence parity for the rest of the file. It cannot do the reverse:
-      a quoted marker outside a fence would be a `check_shape` failure on its
-      own.
-    - *Provenance* can call a real marker prose too, but only by COLLISION —
-      when git's generated line is byte-identical to one somebody quoted. A
-      bare `=======` is exactly that, and it happens for real: a branch whose
-      entry quotes a two-sided hunk contributes one. It likewise cannot err
-      the other way, because a quoted marker is in whichever stage its author
-      wrote it into.
+    The asymmetry is the point:
 
-    Both therefore under-report and neither over-reports, so their union is
-    sound and is strictly better than either. An earlier version compared them
-    for EQUALITY and reported any difference as `CROSS-CHECK DISAGREES` — which
-    fired on the `=======` collision above, i.e. on the ordinary shape of a
-    branch documenting a conflict, telling the reader not to trust a correct
-    answer. `ac-verifier` caught the stage-2-only form of the same mistake.
-    Union has no such case: a disagreement now ADDS a line rather than
-    discrediting the list.
+    - *Provenance* is SOUND. A marker line whose text is absent from stages
+      1/2/3 cannot have been written by anybody, so git made it. Its only
+      error is to MISS a generated line whose text collides with a quoted one
+      — a bare `=======` — and `_expand_hunks` closes exactly that, because a
+      collided separator lies between an opener and a closer that did not
+      collide.
+    - *Fence-awareness* is NOT sound in either direction. It can hide a real
+      marker when a hunk shifts fence parity, and — the case that matters here
+      — it can EXPOSE the decoys: a conflict that alters a fence opener above
+      line 41623 flips parity for the rest of the file and makes all four
+      decoys read as structure. A resolver following that would delete the
+      documentation this whole ticket exists to protect. Reproduced on a copy
+      of the real file.
+
+    So, unmerged: `structural = _expand_hunks(provenance)`, and a fence-only
+    hit is reported as AMBIGUOUS without changing the exit code — it is either
+    a parity-shifted real marker or something quoted, and the stages are what
+    settles it. With no stages (a committed file, or after `git add`) there is
+    nothing to be sound about, so it falls back to the fence scan and says so;
+    that is the same rule `check_shape` has used since N63.
     """
     by_fence, prose = marker_lines(text)
     opened_at = unterminated_fence(text)
     out: list[str] = []
     code = 0
 
-    by_provenance = (provenance_markers(text, stage_markers)
-                     if stage_markers is not None else [])
-    structural = sorted(set(by_fence) | set(by_provenance))
-    fence_missed = sorted(set(by_provenance) - set(by_fence))
+    if stage_markers is not None:
+        by_provenance = _expand_hunks(text, provenance_markers(text, stage_markers))
+        structural = by_provenance
+        ambiguous = sorted(set(by_fence) - set(structural))
+        fence_missed = sorted(set(structural) - set(by_fence))
+    else:
+        by_provenance = []
+        structural = by_fence
+        ambiguous = []
+        fence_missed = []
 
     if structural:
         code = 1
@@ -1591,16 +1658,30 @@ def conflict_report(rel: str, text: str,
     if stage_markers is not None:
         if fence_missed:
             out.append(
-                f"  the index found {len(fence_missed)} marker(s) the fence scan "
-                f"read as prose — absent from `git show :1:`/`:2:`/`:3:`, so git "
-                f"wrote them: {', '.join(map(str, fence_missed))}. Included above."
+                f"  {len(fence_missed)} of those the fence scan read as prose — "
+                f"they are in NO merge stage, so they were in no side git "
+                f"merged: {', '.join(map(str, fence_missed))}. Usually that "
+                f"means git wrote them; a marker you TYPED during this "
+                f"resolution looks the same, so read before deleting."
+            )
+        if ambiguous:
+            out.append(
+                f"  AMBIGUOUS, not counted above: {', '.join(map(str, ambiguous))}"
+                " — outside a code fence but PRESENT in the merge stages, so "
+                "somebody wrote them. Either quoted prose a fence-parity shift "
+                "exposed, or text typed during this resolution. Read them before "
+                "removing anything."
             )
         out.append(
-            "  cross-checked against the index"
-            + (f": {len(by_fence)} by code fence, {len(by_provenance)} by "
-               f"provenance, {len(structural)} in the union."
+            "  decided by provenance against the index"
+            + (f": {len(structural)} structural, {len(by_fence)} by code fence."
                if structural else
                "; the path is still unmerged, so `git add` marks it resolved.")
+        )
+    else:
+        out.append(
+            "  decided by code fence alone — the path is not unmerged, so there "
+            "are no stages to check provenance against."
         )
     return code, out
 

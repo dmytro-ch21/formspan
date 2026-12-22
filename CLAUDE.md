@@ -959,11 +959,21 @@ moment a branch edits an older one:
 pnpm run conflicts:locate          # or: python3 scripts/append-only-merge.py --locate-conflicts
 ```
 
-It reports only markers **outside** code fences, names the prose ones it
-ignored, prints what the raw grep would have said so the two never silently
-disagree, and cross-checks its own fence framing against `git show :2:<path>`
-while the path is unmerged. Exit 0 means resolved; exit 1 means markers remain.
-**Run it instead of a count, and run it again after resolving.**
+**While the path is unmerged it decides by PROVENANCE**: a marker line whose
+text is absent from `git show :1:`/`:2:`/`:3:` cannot have been written by
+anybody, so git made it. That is sound in a way a fence scan is not — a
+conflict that alters a fence opener above line 41623 flips parity for the rest
+of the file and makes all four decoys read as *structure*, which is a resolver
+being told to delete the documentation. (Reproduced on a copy of the real file
+2026-12-22, and it is why an earlier version that UNIONed the two was wrong.)
+A fence-only hit is reported as `AMBIGUOUS` instead of counted. With no stages
+— a committed file, or after `git add` — it falls back to the fence scan and
+says so.
+
+It also names the prose markers it ignored and prints what the raw grep would
+have said, so the two never silently disagree. Exit 0 means resolved; exit 1
+means markers remain. **Run it instead of a count, and run it again after
+resolving.**
 
 Two things a grep gets wrong that it does not:
 
@@ -1056,16 +1066,27 @@ leaves on the pull request's own timeline — one extra REST call, no credential
 and GitHub keeps those events forever. Re-measured after the change: #1283 and
 #1290 both go **0 → 1**, #1250 goes **3 → 4** (its 2026-09-30 conflict was
 invisible before), and a pull request that never conflicted stays **0**. The
-two sources are *merged*, not added — an observation inside a label window is
-the same episode — because inflating the number would fire the trigger
-spuriously, which is the worse failure.
+two sources are *merged*, not added — **and the first attempt at that merge
+INFLATED**, pairing an observation with a window by containment, which
+double-counts the ordinary sequence (this script sees the conflict, the cron
+labels it minutes later, so the observation lands just *before* the window).
+Measured: #1247 and #1233 went 1 → 2 and #1185 went 3 → 4, firing this very
+trigger on a pull request with three cycles. The timeline is now cut into
+segments at each `unlabeled` event and each segment counted as
+`max(distinct new heads, 1 if labelled inside it)`.
 
-**What it still cannot see**, and this is why every printed form says `FLOOR`
-or `at least`: a conflict created and rebased away inside one 30-minute cron
-window with nobody polling leaves no record on the server either. Also: two
-distinct heads inside a single unbroken label window count once, and only the
-most recent 100 timeline events are read. Every residual bias points the same
-way — **down**.
+**What it cannot see, and the one way it can read HIGH.** Cannot see: a
+conflict created and rebased away inside one 30-minute cron window with nobody
+polling, which leaves no record on the server either; and several heads inside
+one unbroken label window that were separate episodes. Can read high: a label
+removed by hand and restored by the workflow while the pull request is still
+conflicting emits a real `unlabeled`, so one episode splits in two. And read
+the number as **episodes, not rebases** — two pushes during one unbroken
+conflict count two, by L17's distinct-heads definition, which is why the
+trigger note disclaims that reading rather than saying "at least". Past
+`MAX_EVENT_PAGES` × 100 timeline events the NEWEST labels are the ones
+dropped, because the endpoint is oldest-first; the note says so when the cap
+or a page failure is hit.
 
 **What did improve**: `pnpm run ci:checks` now names this cause in its
 zero-run message, so the next session reads the explanation instead of

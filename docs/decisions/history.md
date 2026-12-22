@@ -79494,6 +79494,7 @@ in both cases the thing that caught it was a gate reading the *produced*
 artefact rather than the source. **A tool you run by hand does not belong in the
 dependency graph** — `npx` with a pinned version gives reproducibility without
 surface area.
+
 ## 2026-12-22 — H50 (#1287): the decoy conflict marker in `history.md`, and a conflict-cycle counter that only counted what it was looking at
 
 Two defects in the machinery around H18 (#983) and L17 (#1091), both found by
@@ -79551,32 +79552,51 @@ raw grep would have said so the two can never silently disagree, and exits 1
 while any structural marker remains — so it answers both "where is it" and
 "am I done", and `git add` is safe to chain behind it.
 
-**Two discriminators, combined by UNION, and that combination is the whole
-correctness argument.** Each is a LOWER bound on the real answer with a blind
-spot the other does not share:
+**Two discriminators, and they are NOT equals — this took FOUR attempts and
+`ac-verifier` broke the first three.** The rule that survived is asymmetric:
+while the path is unmerged, PROVENANCE decides and the fence scan only
+annotates.
 
-- *Fence-awareness* (the rule `check_shape` has used since N63, which is why
-  a decoy costs it nothing) can call a real marker prose, when a conflict hunk
-  shifts fence parity for the rest of the file. An odd shift ends in an
-  unterminated fence and is already reported; an even one is silent.
-- *Provenance* — when the path is unmerged, a marker line git GENERATED
-  appears in none of stages 1/2/3, while a quoted one appears in at least
-  one, because somebody wrote it there. It can only err by COLLISION, when
-  git's line is byte-identical to a quoted one. A bare `=======` is exactly
-  that, and it is not hypothetical: a branch whose entry quotes a two-sided
-  hunk contributes one.
+- *Provenance* is SOUND. When the path is unmerged, a marker line whose text
+  is absent from stages 1/2/3 cannot have been written by anybody, so git made
+  it. Its only error is to MISS a generated line whose text collides with a
+  quoted one — a bare `=======`, which a branch quoting a two-sided hunk really
+  does contribute — and `_expand_hunks` closes exactly that, because a collided
+  separator lies between an opener and a closer that did not collide.
+- *Fence-awareness* (the rule `check_shape` has used since N63) is NOT sound in
+  either direction. It can hide a real marker when a hunk shifts fence parity,
+  and it can EXPOSE the decoys.
 
-Neither can over-report, so the union is sound and strictly better than
-either. **Both of those properties were arrived at by being wrong twice, and
-`ac-verifier` caught both.** The first version compared the count of fenced
-markers against stage 2 alone — which a branch quoting markers in its own
-entry (the shape *this* entry has) breaks, so a correctly-resolved file
-printed `clean`, then `CROSS-CHECK DISAGREES`, and exited 1. The second
-compared line texts across all three stages for EQUALITY, which the
-`=======` collision breaks, discrediting a correct answer. Union has no such
-case: a disagreement now ADDS a line (`the index found N marker(s) the fence
-scan read as prose`) rather than invalidating the list. Reproduced in a real
-throwaway repo with real merge stages, both before and after resolving.
+The four attempts, each falsified by measurement rather than by argument:
+
+1. Compare the COUNT of fenced markers against stage 2 alone. A branch quoting
+   markers in its own entry — the shape *this* entry has — breaks it: a
+   correctly-resolved file printed `clean`, then `CROSS-CHECK DISAGREES`, and
+   exited 1.
+2. Compare line texts across all three stages for EQUALITY. The `=======`
+   collision breaks it, discrediting a correct answer.
+3. UNION the two, on the argument that each is a lower bound and neither can
+   over-report. **The fence half of that is false, and this is the finding
+   that matters most in this entry**, because the failure lands precisely on
+   the thing the ticket exists to protect. Reproduced on a copy of the real
+   file: `ours` reworded a line near the top and left an unmatched fence opener
+   behind it, `theirs` reworded the same line. Parity flips for everything
+   below, so the fence scan reported `201, 41628, 41629, 41630, 41631` — the
+   last four being the decoys. A resolver following the union's list would have
+   deleted the documentation.
+4. The asymmetric rule. Same fixture: `UNRESOLVED — 3 structural marker
+   line(s): 201, 204, 206`, with the decoys listed as `AMBIGUOUS, not counted
+   above … PRESENT in the merge stages, so somebody wrote them … Read them
+   before removing anything.`
+
+The reason (3) is a better mistake than it looks, and worth recording: the
+argument was *valid*, and its premise ("a quoted marker outside a fence would
+be a `check_shape` failure on its own") was true of the file at rest and false
+of the file mid-conflict, because a conflict can move a marker relative to a
+fence without anybody editing either. A soundness argument about content
+cannot survive an operation that rewrites the content's framing. Provenance
+survives it because it is a claim about **what git can write**, not about what
+the text looks like.
 
 Three things a grep gets wrong that this does not, all reproduced live:
 
@@ -79695,17 +79715,24 @@ produces — and counts each segment as
 conflict unless distinct heads prove otherwise, and distinct heads is L17's
 original definition of a rebase cycle. Heads are deduped across segments, so
 the merged answer can never fall below the pre-H50 observation-only one —
-asserted in the self-test rather than argued. Re-measured across all fifteen
-pull requests in the log: #1283 and #1290 go 0 -> 1, #1250 goes 3 -> 4, #1252
-goes 2 -> 3, and every other row is unchanged, #1247/#1233/#1185 included.
+asserted in the self-test rather than argued. Re-measured across the fifteen
+pull requests the log held at the time (it holds 18 now, and the figures were
+re-checked against the later set): #1283 and #1290 go 0 -> 1, #1250 goes
+3 -> 4, #1252 goes 2 -> 3, and every other row is unchanged, #1247/#1233/#1185
+included.
 
 **It is still a FLOOR, and every printed form now says so.** The sub-threshold
 note says `a FLOOR, not a count`, the trigger note says `at least`, and a
 failed label fetch is declared in the note instead of silently degrading the
 number. What it still cannot see: a conflict created and rebased away inside
 one 30-minute cron window with nobody polling, which leaves no record on the
-server either; and several heads inside a single unbroken label window that
-were separate episodes. **One way it can still read HIGH**, recorded rather
+server either; and several heads inside one unbroken label window that were
+separate episodes — note the converse is NOT true and an earlier draft said it
+was: two heads inside one window count *twice*, not once, because the segment
+takes `max(distinct heads, 1)`. Read the number as **episodes, not rebases**;
+two pushes during one unbroken conflict count two, which is why the trigger
+note disclaims that reading rather than saying "at least".
+**One way it can still read HIGH**, recorded rather
 than claimed away: a label removed by hand and restored by the workflow while
 the pull request is still conflicting emits a real `unlabeled`, so it looks
 like a resolution and splits one episode into two. Telling that apart from the
@@ -79737,8 +79764,9 @@ re-running**, never by grepping the file.
    the decoys at 41623-41626 as committed conflict markers. This is the
    fence-blind version, and it fails by crying wolf on documentation — which
    is how a checker gets silenced.
-2. The provenance cross-check is disabled -> the hidden-marker case goes red.
-3. `conflict_report` stops reporting `UNRESOLVED` -> two locator cases go red.
+2. `provenance_markers` returns nothing -> the hidden-marker case goes red,
+   and so does the `=======`-collision case.
+3. `conflict_report` stops reporting `UNRESOLVED` -> three locator cases red.
 4. The label inference is dropped -> the #1283 vector reports 0 and #1250
    reports 2 (the pre-H50 undercount, reproduced).
 5. The segment model is replaced by addition -> #1247 reports 2 and #1185
@@ -79746,6 +79774,10 @@ re-running**, never by grepping the file.
 6. The note stops saying `FLOOR` -> the wording assertion goes red.
 7. `NEEDS_REBASE_LABEL` drifts from `conflict-label.py` -> the `ast` parity
    check names both values.
+8. `except (OSError, ValueError)` narrowed back to `except OSError` -> the
+   self-test CRASHES with an uncaught `UnicodeDecodeError`, which is the
+   defect itself rather than a clean failure, and is the observation worth
+   having: an advisory line taking the whole gate down with it.
 
 And the other direction, which CLAUDE.md's *And verify that it can PASS*
 requires, because a guard that fails on the current file is one somebody
@@ -79766,6 +79798,33 @@ The last line is the criterion the whole ticket turns on: the documentation
 survives the guard.
 
 ### What is left
+
+**The review pass found more than it closed, and that is recorded rather than
+tidied away.** `ac-verifier` ran twice. The first pass found the inflation, the
+cross-check crying wolf, and a false count claim. The second found the
+over-report in attempt (3) above — on a branch whose whole subject is
+"a checker that reports the wrong markers" — plus four *false statements in the
+prose of this very file and CLAUDE.md*: a stale "most recent 100 timeline
+events" left over from before pagination landed, a claim that every residual
+bias points down (contradicted by this entry's own HIGH paragraph), a claim
+that two heads in one window count once when the code takes `max(..., 1)` and
+counts two, and two references to a stage-2-only cross-check three commits
+after it became all three stages. Every one of them was written in the same
+commits that fixed the thing they described. **The documentation drifted from
+the code inside a single ticket**, which is the strongest argument available
+for the rule this entry's §1 is about: prose is not checked, and a sentence
+asserting a measurement is not a measurement.
+
+Two residual over-reports are known and documented rather than closed:
+
+- A marker you TYPE during a resolution — a fenced example, say — is in no
+  merge stage, so provenance calls it structural. The report says so in those
+  words ("a marker you TYPED during this resolution looks the same, so read
+  before deleting") rather than pretending otherwise.
+- A `needs-rebase` label removed by hand and restored by the workflow while
+  the pull request is still conflicting splits one episode in two. Telling
+  that apart needs the actor, and `conflict-label.py` writes as the same bot
+  it would have to be distinguished from.
 
 The **weekly-average** half of H18's revisit trigger is still honour-system —
 a local log cannot see other sessions' pull requests, and the label timeline
