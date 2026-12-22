@@ -160,6 +160,31 @@ FROM_HEAD_RE = re.compile(r"^\s*FROM(\s|$)", re.IGNORECASE)
 # A branch tag: `3.24`, or `3.24.1` which belongs to branch 3.24.
 TAG_RE = re.compile(r"^(\d+)\.(\d+)(?:\.\d+)?$")
 
+# A line continues when it ends with a backslash that is NOT itself escaped,
+# optionally followed by spaces or tabs. MEASURED against real Docker rather
+# than read off BuildKit's source (see `_logical_lines`), because an earlier
+# version of this file counted trailing backslashes for PARITY and cited
+# `parser.go` from memory for it -- and parity is wrong from three backslashes
+# up, in the direction that reports green about the wrong image.
+CONTINUATION_RE = re.compile(r"(?:^|[^\\])\\[ \t]*$")
+
+# Characters Python's `str.splitlines()` treats as line terminators and Docker
+# does not. Measured, all five, against real Docker: a comment containing any
+# of them hides the REST OF THAT PHYSICAL LINE from a `splitlines()` parser's
+# idea of the comment, while Docker reads the whole thing as one comment. So
+# `FROM debian` / `# x<U+2028>FROM alpine:3.24` scanned GREEN while Docker
+# shipped Debian. The file is refused if one appears.
+UNICODE_LINE_BREAKS = {
+    "\u2028": "U+2028 LINE SEPARATOR",
+    "\u2029": "U+2029 PARAGRAPH SEPARATOR",
+    "\u0085": "U+0085 NEXT LINE",
+    "\f": "U+000C FORM FEED",
+    "\v": "U+000B VERTICAL TAB",
+    "\x1c": "U+001C FILE SEPARATOR",
+    "\x1d": "U+001D GROUP SEPARATOR",
+    "\x1e": "U+001E RECORD SEPARATOR",
+}
+
 
 class Stage(NamedTuple):
     lineno: int
@@ -184,38 +209,52 @@ def _normalise_image(ref: str) -> tuple[str, str]:
 
 
 def _logical_lines(text: str) -> list[tuple[int, str]]:
-    """Join Dockerfile line continuations the way BuildKit does.
+    """Join Dockerfile line continuations the way Docker actually does.
 
-    Checked against BuildKit's `frontend/dockerfile/parser/parser.go` rather
-    than guessed, because every one of this function's original mistakes was a
-    SILENT PASS, and review found all of them:
+    **Measured against real `docker build`, not read off BuildKit's source.**
+    The probe makes the answer unambiguous: a second `FROM` naming an image
+    that does not exist must fail the build if Docker SEES it as an
+    instruction, and cannot fail if Docker swallowed it into the line above.
+    Run 2026-12-22 against Docker 29.5.2, `RUN echo a<N backslashes>` followed
+    by `FROM vola-h51-does-not-exist:nope`:
+
+        1 backslash   build SUCCEEDED      -> continuation, FROM swallowed
+        2 backslashes pull access denied   -> NOT a continuation
+        3 backslashes pull access denied   -> NOT a continuation
+        4 backslashes pull access denied   -> NOT a continuation
+
+    So the rule is a trailing backslash that is not ITSELF escaped -- not a
+    parity count. An earlier version of this function counted parity and
+    claimed BuildKit's `parser.go` as its authority from memory; parity agrees
+    with Docker at one and two backslashes and diverges from three up, which is
+    why reading the source from memory and testing only the easy cases missed
+    it. With parity, `FROM alpine:3.24` / `RUN echo a\\\\\\` / `FROM
+    debian:bookworm` scanned GREEN while Docker shipped Debian.
+
+    Lines are split on `\n` ONLY. `str.splitlines()` also breaks on U+2028,
+    U+2029, U+0085, form feed and vertical tab, none of which Docker treats as
+    a line ending (measured, all five) -- that differential is refused outright
+    by `unsupported_syntax` rather than interpreted.
+
+    Two further properties, each of which was a silent pass before review:
 
       * a comment line is stripped BEFORE continuations are considered, so
-        `# note \\` does not swallow the `FROM` under it. The original joined
-        it, and `FROM alpine:3.24` / `# note \\` / `FROM debian:bookworm`
-        therefore reported "Alpine 3.24 supported" while Docker shipped Debian.
-        A commented-out multi-line `RUN` above a `FROM` produces that shape by
-        accident.
+        `# note \\` does not swallow the `FROM` under it;
       * comments and blank lines INSIDE an open continuation are skipped and
-        the continuation keeps going, so a `FROM` on the far side of one is
-        still part of the earlier instruction, not a new stage.
-      * a line ending in an ESCAPED backslash (`\\\\`) is not a continuation.
-        An odd number of trailing backslashes continues; an even number does
-        not.
+        the continuation keeps going.
     """
     out: list[tuple[int, str]] = []
     buf = ""
     start = 0
-    for lineno, raw in enumerate(text.splitlines(), start=1):
-        stripped = raw.rstrip()
+    for lineno, raw in enumerate(text.split("\n"), start=1):
+        stripped = raw.rstrip("\r").rstrip()
         # Comments and blank lines are invisible to the instruction stream,
         # whether or not a continuation is open.
         if not stripped or stripped.lstrip().startswith("#"):
             continue
         if not buf:
             start = lineno
-        trailing = len(stripped) - len(stripped.rstrip("\\"))
-        if trailing % 2 == 1:
+        if CONTINUATION_RE.search(stripped):
             buf += stripped[:-1] + " "
             continue
         out.append((start, (buf + stripped).strip()))
@@ -241,7 +280,15 @@ def unsupported_syntax(text: str) -> str:
     Neither appears in this repo's Dockerfile, and if one ever does this check
     should be taught it deliberately rather than quietly mis-parse.
     """
-    for lineno, raw in enumerate(text.splitlines(), start=1):
+    for ch, name in UNICODE_LINE_BREAKS.items():
+        if ch in text:
+            at = text.count("\n", 0, text.index(ch)) + 1
+            return (
+                f"it contains {name} (line {at}), which Python reads as a line break and "
+                f"Docker does not, so this parser and the builder would disagree about "
+                f"where that line ends"
+            )
+    for lineno, raw in enumerate(text.split("\n"), start=1):
         line = raw.strip()
         if re.match(r"^#\s*escape\s*=", line, re.IGNORECASE):
             return f"line {lineno} sets a `# escape=` directive, which changes the continuation character"
@@ -625,7 +672,48 @@ def self_test() -> int:
         # A registry host with a port is not Docker Hub's alpine.
         _case("registry host with a port is refused",
               "FROM localhost:5000/alpine:3.20\n", True, "not an Alpine"),
+
+        # --- round three: parser DIFFERENTIALS against real Docker, found by
+        # a security review and then measured rather than argued. Each shape
+        # below made this parser read a different `FROM` than Docker builds,
+        # which is this check reporting green about an image that is not the
+        # runtime base.
+        #
+        # Parity said three backslashes continue; Docker says they do not, so
+        # the `FROM` under it is a real stage and ships.
+        _case("three backslashes do not hide the FROM under them",
+              "FROM alpine:3.24\nRUN echo a\\\\\\\nFROM debian:bookworm\n", True, "not an Alpine"),
+        _case("five backslashes do not hide it either",
+              "FROM alpine:3.24\nRUN echo a\\\\\\\\\\\nFROM debian:bookworm\n", True, "not an Alpine"),
+        # ONE backslash genuinely does continue, so the `FROM` under it is not
+        # a stage and the Alpine above it is what ships. Agreeing with Docker
+        # here means PASSING -- the case that stops the fix from over-firing.
+        _case("one backslash really does continue",
+              "FROM alpine:3.24\nRUN echo a \\\n  --flag\n", False),
+        _case("one backslash swallows the FROM under it, as Docker does",
+              "FROM alpine:3.24\nRUN echo a \\\nFROM debian:bookworm\n", False),
     ]
+
+    # Separators Python breaks lines on and Docker does not. Each is refused,
+    # because interpreting them means disagreeing with the builder: measured,
+    # `FROM debian` / `# x<SEP>FROM alpine:3.24` scanned GREEN while Docker
+    # shipped Debian.
+    for sep, label in (("\u2028", "U+2028"), ("\u2029", "U+2029"), ("\u0085", "U+0085"),
+                       ("\f", "form feed"), ("\v", "vertical tab")):
+        text = f"FROM debian:bookworm\n# x{sep}FROM alpine:3.24\n"
+        probs, _ = evaluate(parse_stages(text), TABLE, TODAY, unsupported=unsupported_syntax(text))
+        if not probs:
+            failures.append(f"FAIL {label}: a comment hiding a FROM passed green")
+        elif "Docker does not" not in " ".join(probs):
+            failures.append(f"FAIL {label}: expected a refusal naming the differential, got {probs}")
+
+    # And the file this check actually guards must still be readable. A parser
+    # that refuses our own Dockerfile is worse than the differential it fixes.
+    real = (ROOT / "backend/Dockerfile")
+    if real.exists():
+        why = unsupported_syntax(real.read_text(encoding="utf-8"))
+        if why:
+            failures.append(f"FAIL real Dockerfile: this check now refuses it -- {why}")
 
     # The EOL message distinguishes past from imminent. Both are red, so only
     # the WORDING separates them -- CLAUDE.md: a guard whose outcome is
@@ -641,7 +729,7 @@ def self_test() -> int:
     if p_today and "END OF LIFE" in " ".join(p_today):
         failures.append("FAIL eol today: the last supported day must not read as already EOL")
 
-    n_cases = len(failures) + 5  # the _case vectors, both window sides, three wording checks
+    n_cases = len(failures) + 11  # _case vectors, both window sides, three wording checks, five separators, the real file
 
     # The window, both sides, with the same `today`.
     p_in, _ = evaluate(parse_stages("FROM alpine:3.99\n"), near, TODAY)
