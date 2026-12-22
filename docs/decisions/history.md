@@ -79181,6 +79181,108 @@ guarantees the mobile job has only this one failure behind it, for exactly
 the fail-fast reason above. The honest claim is that this file is green and
 the job gets further than it did, not that the job is green.
 
+## 2026-12-22 — H49 (#1286): the Trivy red, and two zeros that did not mean the same thing
+
+`Backend (Go)`'s Trivy step failed on CVE-2026-107891 (HIGH), reported
+against both `musl` and `musl-utils` 1.2.5-r3, from the runtime stage's
+`FROM alpine:3.20`. Fixed by moving to `alpine:3.24` **and** adding `apk
+upgrade --no-cache`. #1286 proposed the upgrade alone and argued against a
+version bump; the override, and the three wrong reasons given for it in this
+entry's first draft, are the part worth keeping.
+
+(That is **one CVE in two packages**, not "two CVEs" — the first draft of
+this entry, the commit message and the Dockerfile comment all said two.)
+
+**The ticket measured carefully and compared the wrong pair.** It scanned
+*bare* 3.21/3.22/3.23 against bare 3.20 — 3, 13, 13 findings against 2 — and
+concluded "every newer tag is worse". Each number is real and reproduces. But
+the comparison was between images *without* the upgrade line and one *with*
+it, and the fix adds that line either way. With it applied, 3.20 and 3.24
+both scan at **zero** HIGH/CRITICAL (trivy 0.70.0); bare 3.22 scans at 13 in
+the same run, as a control that the scanner finds anything at all.
+
+**"So it is a tie" was the first draft's conclusion, and it is wrong in the
+direction that matters.** The two zeros are not the same measurement:
+
+| image | musl | busybox |
+|---|---|---|
+| `alpine:3.20` + upgrade | 1.2.5-r4 | **1.36.1-r31** |
+| `alpine:3.24` + upgrade | current | **1.37.0-r35** |
+
+3.20's secdb stops listing busybox fixes. So part of its zero is "no fixes
+are published for this branch any more" rather than "the packages are
+current" — the silent green this entry warns about was **already beginning**,
+and upgrading in place would have preserved it while looking like a fix.
+Found by `backend-reviewer`, not by me.
+
+**The mechanism of that silent green, stated correctly on the second
+attempt.** The first draft said an unfixed CVE would appear as `Status:
+not-fixed` and be dropped by the Trivy step's `ignore-unfixed: true`. That is
+wrong, and checkable: Alpine's secdb records **fixes only**, so a
+vulnerability never fixed on a branch does not appear in the feed at all,
+with or without the flag — bare 3.20 gives the same two findings both ways.
+An EOL branch does not fail loudly and get filtered; it goes **quiet**. The
+scan keeps printing zero while the packages age. The conclusion survived; the
+reason given for it did not, which is the more dangerous kind of error to
+leave in a document, because the conclusion being right makes nobody re-read
+the argument.
+
+**"Nothing further is ever published" was also false.** 3.20's own musl fix,
+1.2.5-r4, was built 2026-10-21 — over six months past its 2026-04-01 EOL;
+libssl3 3.3.7-r0 landed 2026-04-09. The guarantee ends, individual fixes
+still land. That is *worse* than a clean stop, not better: some arrive, some
+(busybox) do not, and nothing tells you which.
+
+**Why 3.24 and not 3.23.** The first draft picked 3.23 and justified it with
+"the supported base is the only defensible pick", which does not choose
+between 3.23, 3.24 and 3.25 — all three are supported. Runway does: 3.23 ends
+2027-11-01, about ten months out, which is the same position this repo was
+just in. 3.24 ends 2028-06-01 and has had six months to settle; 3.25 is three
+weeks old. Dates from `alpinelinux.org/releases.json`.
+
+**The build stage pins exactly and this one upgrades, and the comments now
+say why**, since they read as contradictory cold: the build stage pins
+`golang:1.26.12-alpine` so the deployed binary's stdlib is the one
+govulncheck scanned (H45/#1274); the runtime stage carries ca-certificates
+and the base and nothing else, running static `CGO_ENABLED=0` binaries, so
+the only thing an upgrade can pull is the published patch set.
+
+**"Floating" overstates that, though**, and the overstatement is the same bug
+class as the pin it is contrasted with. Docker caches the `RUN` layer against
+the parent image and the command string, so `apk upgrade` does not re-run
+until the `alpine:3.24` tag moves or the cache is dropped. A cold CI build can
+scan newer packages than a warm build ships — scan-describes-a-different-image
+again, from the other end. Not solved here; recorded so the next person does
+not read the comment as a guarantee.
+
+**Shown able to fail, before and after in one run**, both variants generated
+*from the real Dockerfile* by substitution rather than hand-copied, asserting
+the two actually differ: `alpine:3.20` with no upgrade → 2 findings, named;
+the branch's runtime stage → 0.
+
+**Two limitations, stated rather than buried.** The scanned images carry
+binaries built on the host, because `docker build` OOMs compiling
+`anthropic-sdk-go` in this machine's 2 GiB Colima VM (`signal: killed`) —
+same Go 1.26.12 and flags, and the finding is in the OS-package layer, but it
+is not a reproduction of CI's image. And the scans were aarch64; CI is amd64.
+
+**One behavioural change**: the `app` user moves from uid 100/gid 101 to
+101/102. Nothing in `railway/` references a uid and the container mounts no
+host volume, so this is noted rather than handled.
+
+**A loud guard exists and is not adopted here.** Trivy's `--exit-on-eol 1`
+turns an EOL base into a non-zero exit, which is exactly the failure this
+entry describes made loud. It was measured working against upgraded 3.20. It
+is left for **H51 (#1288)** because trivy 0.70.0 also reports 3.24 and 3.25 as
+"not on the EOL list" — a guard that cannot see the version we are adopting
+needs its own verification that it can fail, and smuggling it in here would
+ship an unverified gate alongside a verified fix.
+
+**Found only because H45 got `Backend (Go)` past govulncheck for the first
+time in 83 days** — the same shape as H47 (#1281) on the mobile side. Neither
+was a new bug; both were an old one becoming visible once the failure in
+front of it moved.
+
 ## Open items / known gaps as of this entry
 
 - **N167: stuck sync rows report nothing off the device.** No count, age or
