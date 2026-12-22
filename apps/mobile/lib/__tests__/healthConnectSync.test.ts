@@ -278,20 +278,20 @@ async function seedFinishedRemoteSession(
 }
 
 /**
- * H47 — every fixture below sits on 2026-09-01/02, and `collectCandidates`
- * only looks back `CANDIDATE_LOOKBACK_DAYS` (30) from `now`
- * (`lib/healthConnectSync.ts:105`). So the calendar alone decided the result:
- * from roughly 2026-10-01 the fixtures fell outside the window, every
- * candidate query returned nothing, and 10 of these 46 tests began failing
- * with `attempted: 0` and "Number of calls: 0".
+ * H47 — this file's fixtures USED TO sit on an absolute 2026-09-01/02 while
+ * `collectCandidates` only looks back `CANDIDATE_LOOKBACK_DAYS` (30) from
+ * `now` (`lib/healthConnectSync.ts:105`). So the calendar alone decided the
+ * result: from roughly 2026-10-01 they fell outside the window, every
+ * candidate query returned nothing, and 10 of these 46 tests failed with
+ * `attempted: 0` and "Number of calls: 0".
  *
- * That signature normally means CPU contention in this repo. Here it did not,
- * and the distinguishing check is cheap: it reproduces under `--runInBand` in
- * isolation. Worth knowing as a counterexample before trusting the heuristic.
+ * They are now derived from `FROZEN_NOW` — see the constants above — so the
+ * clock and the fixtures move together and the file is date-proof rather
+ * than re-pinned to a date that would age out in its turn.
  *
- * Freezing the clock is what makes these fixtures mean what they say. The date
- * is a few days after the newest fixture so all of them sit inside the
- * lookback, and is otherwise arbitrary.
+ * That `attempted: 0` signature normally means CPU contention in this repo.
+ * Here it did not, and the distinguishing check is cheap: it reproduces under
+ * `--runInBand` in isolation, where contention cannot be the explanation.
  *
  * Neither this file nor `healthConnectSync.ts` uses a timer, so faking them
  * costs nothing here — the `doNotFake` list is `planSync.test.ts`'s, kept

@@ -79051,8 +79051,11 @@ than the first.
 **Why nobody saw it.** `verify` is one `&&` chain and `test:mobile` sits
 after `check:expo-compat` and `check:govulncheck-api`, both of which had been
 red since 2026-09-30. The chain never reached the mobile suite, so a broken
-test file sat behind two earlier failures for eleven weeks. CI's Mobile job
-orders them the same way. That is the cost of a fail-fast chain nobody has
+test file sat behind two earlier failures for eleven weeks. CI does NOT order them the same
+way, and an earlier draft of this entry said it did: the Mobile job runs
+`check:expo-compat` before `Test` and has no govulncheck step at all — that
+is the Backend job. In CI this suite sat behind ONE earlier red, not two.
+The local `verify` chain is where both sat in front of it. That is the cost of a fail-fast chain nobody has
 seen the end of: the first red hides however many follow it, and the count is
 unknown until each is cleared in turn. H45 said the same thing about the
 backend side and was right to; this is the mobile half of it.
@@ -79071,16 +79074,19 @@ isolation, where contention cannot be the explanation.
 
 **The second bug, which only became visible once the clock was frozen.**
 Freezing took the file from 10 failures to 1 — and that one had been *passing*
-before. Three fixtures were computed as `Date.now() - N hours` inside
+before. Two fixtures were computed as `Date.now() - N hours` inside
 `describe` bodies, and **a describe body is evaluated at collection time,
 before any `beforeEach` has frozen anything**, so those dates came from the
 real clock while the code under test saw the frozen one. A session seeded five
 hours before the real now sat about 108 days in the *future* relative to the
 frozen now; the retry tier is chosen by the session's age, so a negative age
 landed it in the wrong tier, the pass stopped refusing the second attempt, and
-the test that exists to observe that refusal failed. All three are now derived
+the test that exists to observe that refusal failed. Both are now derived
 from a named `FROZEN_NOW` constant that the clock is also set from, so there
-is one instant in the file rather than two.
+is one instant in the file rather than two. (A third describe-level
+`Date.now()` sits inside an arrow function, so it evaluates when CALLED —
+under the frozen clock — and was correctly left alone. Counting it was an
+error in an earlier draft of this entry, caught by `ac-verifier`.)
 
 This is the part worth carrying forward: **freezing a clock does not make a
 file's fixtures consistent, it makes them consistently *checkable*** — and a
@@ -79147,6 +79153,26 @@ Carries the canary `planSync.test.ts` established, for the same reason: this
 file fakes `setTimeout`, nothing in it or in `healthConnectSync.ts` uses a
 timer today, so a test added later that awaits a real one would hang to the
 15s timeout with no explanation.
+
+**Can anything detect a fourth? No — nothing in this repo catches this class,
+and this branch does not change that.** Saying so plainly is the point, since
+the gap is otherwise invisible: `verify` and CI both go green on a file whose
+assertions have quietly stopped discriminating. H42's entry reached the same
+conclusion ("the class, which no gate in this repo catches"), and the one
+attempt at a detector — a suite-wide audit running every test file with the
+clock pushed forward, reporting what changes — **failed as an apparatus**
+rather than returning a result: its `+0` control arm failed 9 files, so the
+harness was perturbing the suite instead of measuring it, and the output was
+discarded unread (tracked in #1262).
+
+That failure is worth more than the missing feature, because it says what a
+working detector must do first: establish that a no-op run is green before
+any perturbed run is believed. Until something does, a fourth aged-out clock
+will be found the way the first three were — a human noticing red, or an
+unrelated fix clearing the failure in front of it. `verify`'s fail-fast order
+is unchanged here too; the "run every link and report all failures" mode
+#1281 raises is a suggestion in that ticket, not one of its criteria, and
+nothing in this branch implements it.
 
 **What this does not fix.** `Mobile (Expo)` was one of two reds on `main`;
 the other is H49 (#1286), Trivy on two HIGH musl CVEs in the `Backend (Go)`
