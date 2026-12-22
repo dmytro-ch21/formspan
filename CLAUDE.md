@@ -909,16 +909,28 @@ with markers, exactly as before. It never looks for a heading: the anchor is
 git's own, which is why the `## Open items` convention survives it structurally
 rather than by recognition.
 
-**"One case" is literal, and it is NOT most of them. Do not expect
-`append-only merge: … kept both` on the first try (H50, #1287).** A branch that
-appends an entry and then *edits that entry* — to correct something review
-caught, which is routine — has changed existing text, so the base region is not
-empty and git correctly leaves markers. Measured on PR #1283: commit 1 (a pure
+**"One case" is literal. Do not assume `append-only merge: … kept both` on the
+first try (H50, #1287).** The precondition is that the *conflict hunk's* base
+region is empty, and a branch that appends an entry and then **edits** that
+entry can break it — which is routine, because that is what correcting
+something review caught looks like. Measured on PR #1283: commit 1 (a pure
 append) resolved through the driver; commit 3 (an edit to the same entry) did
-not, and was resolved by hand. **The hand-resolution path is normal, not a
-malfunction**, and keeping both sides of an *edit* is exactly what `merge=union`
-does wrong — see the rejection below. So read the next subsection before you
-resolve one.
+not, and was resolved by hand.
+
+**It does not break it every time, and the difference is worth knowing before
+you plan around either answer.** A one-sided edit that does not overlap a
+region upstream also changed is merged cleanly and never reaches the driver's
+rule at all — measured 2026-12-22 on this very branch, whose second commit
+edits the entry its first commit added, and which rebased across two `main`
+movements with the driver reporting `both sides only appended; kept both` for
+both commits. What reliably refuses is a **genuinely two-sided** change: both
+sides rewording the same line, which is the shape a branch reaches once
+upstream has touched the region it is correcting. Verified against the real
+79k-line file the same day.
+
+So: the hand-resolution path is **normal when it happens, not a malfunction**,
+and keeping both sides of an *edit* is exactly what `merge=union` does wrong —
+see the rejection below. Read the next subsection before you resolve one.
 
 #### Hand-resolving one: `history.md` has DECOY conflict markers (H50, #1287)
 
