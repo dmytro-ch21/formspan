@@ -54,9 +54,59 @@ RUN CGO_ENABLED=0 go build \
       -ldflags "-X github.com/dmytro-ch21/vola/backend/internal/platform/migrateguard.BuildChannel=deploy" \
       -o /app/bin/ ./cmd/...
 
-FROM alpine:3.20
+# H49 (#1286): 3.24, not 3.20 — the version and the `apk upgrade` below are
+# one decision, not two.
+#
+# Alpine 3.20 reached END OF LIFE on 2026-04-01, 3.21 on 2026-11-01, 3.23 runs
+# only to 2027-11-01; 3.24 runs to 2028-06-01 (alpinelinux.org/releases.json).
+#
+# #1286 concluded the opposite — "every newer tag is worse: 3 or 13 findings" —
+# on a sound measurement of the wrong pair: it compared BARE newer images
+# against a bare 3.20, while the fix adds the upgrade line regardless. With the
+# upgrade applied, 3.20 and 3.24 both scan at ZERO HIGH/CRITICAL.
+#
+# But those two zeros DO NOT MEAN THE SAME THING, and that is the real reason
+# to move. Upgraded 3.20 still carries busybox 1.36.1-r31; upgraded 3.24 gets
+# 1.37.0-r35. 3.20's secdb simply stops listing busybox fixes — so its zero is
+# partly "no fixes are published for this branch any more", not "the packages
+# are current". The silent green below was already beginning.
+#
+# How that failure actually works, stated carefully because the obvious
+# explanation is wrong: it is NOT that unfixed CVEs show up as `not-fixed` and
+# get dropped by `ignore-unfixed`. Alpine's secdb records FIXES only, so a
+# vulnerability never fixed on a branch does not appear in the feed at all,
+# with or without that flag. An EOL branch therefore goes quiet rather than
+# loud — the scan keeps printing zero while the packages age. That is a silent
+# green, and it is strictly worse than the loud red this change clears.
+#
+# Note also that an EOL branch is not immediately abandoned: 3.20's own musl
+# fix (1.2.5-r4) was built 2026-10-21, over six months past its EOL. The
+# guarantee ends; individual fixes still land. Which is exactly what makes it
+# untrustworthy — some do, some (busybox here) do not, and nothing says which.
+#
+# One behavioural difference worth knowing: the `app` user's uid/gid moves from
+# 100/101 to 101/102 across this bump. Nothing in `railway/` references a uid
+# and the container writes no host-mounted volume, so this is noted rather than
+# handled.
+FROM alpine:3.24
 
-RUN apk add --no-cache ca-certificates && \
+# This stage upgrades while the build stage above pins the toolchain EXACTLY,
+# and the two look contradictory until you name what each protects:
+#   - Build stage: the deployed binary's stdlib must be the one CI scanned with
+#     govulncheck, so an unpinned toolchain would make the scan describe a
+#     different binary than the one shipped (H45/#1274).
+#   - This stage: carries ca-certificates and the base and nothing else, runs
+#     CGO_ENABLED=0 static binaries, so the only thing the upgrade can pull is
+#     the published security-patch set. Pinning it would mean choosing to ship
+#     known-fixed CVEs.
+# "Floating" overstates it, though: Docker caches this RUN layer against the
+# parent image and the command string, so it does not re-run until the
+# `alpine:3.24` tag moves or the cache is dropped. A cold CI build can
+# therefore scan newer packages than a warm build ships — the same
+# scan-describes-a-different-image problem the build-stage pin exists to avoid,
+# and not one this change solves.
+RUN apk upgrade --no-cache && \
+    apk add --no-cache ca-certificates && \
     addgroup -S app && adduser -S app -G app
 
 COPY --from=build /app/bin/ /app/bin/

@@ -161,12 +161,22 @@ jobs:
       # build; MEDIUM/LOW/UNKNOWN are omitted from `severity` entirely, so
       # they are not even reported here, let alone gating. `ignore-unfixed`
       # is the second half of "exploitable, not merely present" — a
-      # CRITICAL CVE in `alpine:3.20`'s base packages with no available fix
+      # CRITICAL CVE in the runtime base's packages with no available fix
       # yet is not something this PR (or any PR) can act on, and gating on it
       # would be a release blocker nobody can clear, which is exactly the
       # "every informational CVE is a release blocker" failure the ticket
       # asks this NOT to be. A fixed CRITICAL/HIGH still fails, because
       # "fixed" is exactly the case a dependency bump resolves.
+      #
+      # H49 (#1286): do NOT read `ignore-unfixed` as the thing that would
+      # hide an end-of-life base's CVEs — it is not, and the obvious reading
+      # is wrong. Alpine's secdb records FIXES only, so a vulnerability never
+      # fixed on a branch is absent from the feed entirely, flag or no flag;
+      # removing it would surface nothing. An EOL branch goes QUIET, not
+      # loud, and this step keeps printing zero while its packages age. The
+      # guard against that is keeping the base supported (see
+      # `backend/Dockerfile`), not tuning this filter. Trivy's
+      # `--exit-on-eol` would make it loud and is not wired up yet.
       - name: Container vulnerability scan (Trivy)
         uses: aquasecurity/trivy-action@v0.36.0
         with:
