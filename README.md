@@ -148,6 +148,8 @@ It chains every check with `&&` deliberately — run as separate lines, a failin
 
 Repository-level supply-chain automation lives in `.github/dependabot.yml` (weekly grouped dependency updates) and three more workflows: `dependency-review.yml` and `gitleaks.yml` are required PR checks (a high/critical advisory or a matched secret fails the build); `codeql.yml` runs on pushes to `main` and weekly rather than on every PR, since static analysis at that depth is not something every PR should pay the latency for. See docs/decisions/history.md's N166 entry for the gating thresholds and the reasoning behind each.
 
+A fourth, `vuln-watch.yml`, exists because **`govulncheck` passing is a statement about the Go standard library on the day it ran, and it does not stay true.** It re-asks the same pinned scan weekly against the default branch and reports findings to one `vuln-watch`-labelled tracking issue rather than to the Actions tab — opened when something is found, closed by a later clean scan, silent when healthy. `main` was green for 83 quiet days with 16 reachable stdlib vulnerabilities latent behind it; see history.md's H48 entry. Because a schedule cannot prove itself alive, `Scripts (Python)` also runs `python3 scripts/vuln-watch.py --freshness` on every PR, which fails if that scan has stopped firing — counting `schedule` runs on `main` only, so a hand dispatch proves the machinery but deliberately does not clear it.
+
 One check in there is about pull requests rather than code. `check:pr-work` runs
 the self-test for the `PR has work` workflow, which **refuses a PR that is marked
 ready for review while its three-dot diff is empty** — a state that is otherwise

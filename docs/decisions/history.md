@@ -79494,6 +79494,309 @@ in both cases the thing that caught it was a gate reading the *produced*
 artefact rather than the source. **A tool you run by hand does not belong in the
 dependency graph** — `npx` with a pinned version gives reproducibility without
 surface area.
+## 2026-12-22 — H48 (#1282): the checks that decay on somebody else's clock, and where a schedule's answer has to land
+
+**The four reds that made `main` unmergeable for 83 days were not four bugs.**
+H44 (Expo SDK-57 drift), H45 (Go stdlib advisories), H47 (an aged-out test
+clock) and H49 (a musl CVE on an EOL Alpine branch) were all **time-decay**:
+nobody's code changed, the world's answer to a question this repo asks did.
+All four are fixed. H48 is about the fact that **nothing would have told
+anyone** — and would not tell anyone next time either.
+
+`govulncheck` runs on `push` and `pull_request` only. Measured when #1282 was
+filed: `main`'s last CI run was 2026-09-30 (`1b5e87aa`), and `Backend (Go)` on
+it was green **with both govulncheck steps included**, verified step by step
+rather than inferred from the job's conclusion. Eighty-three days later, a
+clean checkout of that same commit had **16 reachable stdlib vulnerabilities in
+`backend/` and 15 in `engine/`**. The failure was latent the entire time, on no
+dashboard, and the next push to `main` would have inherited it — which would
+have been whichever PR unblocked the Expo drift, and it would have read as that
+PR's fault.
+
+This is CLAUDE.md's **absence is not evidence** rule pointed at *time* rather
+than at check counts. A green `Backend (Go)` is a statement about the Go
+standard library **as understood on the day it ran**, and it does not stay true.
+Any repo pinning an exact Go patch acquires a scheduled failure whose date it
+cannot see.
+
+### What landed
+
+`.github/workflows/vuln-watch.yml` — weekly (Thursday 05:23 UTC) plus
+`workflow_dispatch`, scanning `backend/` and `engine/` with the same pinned
+`govulncheck@v1.7.0` the PR path and `pnpm run verify` already use — and
+`scripts/vuln-watch.py`, which decides what the result means and writes it
+somewhere a human reads.
+
+**The schedule was measured before it was trusted, not assumed.** GitHub
+disables scheduled workflows after 60 days of repository inactivity, which
+would have made a cron the same silence in a new costume. It did not happen
+here: this repo's weekly CodeQL cron fired **15 consecutive weeks** straight
+through the same quiet stretch (2026-09-09 → 2026-12-16, no gap over 8 days),
+and `content-snapshot.yml` fired daily throughout. So a `schedule:` trigger is
+a working mechanism in this repo today — and, note, CodeQL ran fifteen times,
+green, while nobody read a thing, which is the other half of the problem.
+
+**So the answer lands on an issue, not in the Actions tab.** The report step
+maintains ONE `vuln-watch`-labelled tracking issue, the same "CI writes
+something a human reads later" shape as `conflict-label.yml` and
+`evidence-latch.yml`:
+
+- **findings** → opened or reopened, body rewritten with the dated finding set,
+  and a comment posted **only when the finding set changes**, so a weekly
+  re-scan of a known problem does not grow a comment a week. The run itself
+  still concludes `success`, carrying a `::warning::` annotation — see "the
+  watchdog could not see its own decay" below for why that is load-bearing
+  rather than lax;
+- **clean with the issue open** → a dated comment, and it closes;
+- **clean with no issue** → nothing. The healthy path costs nobody an issue, a
+  comment or a notification.
+
+State lives in an HTML comment in the issue body, so there is no external store
+and a human who adds a sentence does not break the dedupe.
+
+### Telling "did not fire" from "passed"
+
+The third acceptance criterion is the interesting one, and it has an honest
+answer rather than a clever one: **within GitHub Actions nothing can prove its
+own schedule alive.** If the cron does not fire, no step of it runs to say so.
+So the detector is put somewhere that definitely runs — `ci.yml`'s
+`Scripts (Python)` job, on every pull request and every push to `main`:
+
+    python3 scripts/vuln-watch.py --freshness
+
+It fails when the newest **successful** run of the workflow is over ten days
+old (weekly cron plus three days of slack), and the message names its own
+cause. That is deliberately the opposite of the ambush this ticket is about: a
+stale advisory database surfacing as some unrelated PR's mystery failure.
+
+Three properties of that check are load-bearing, and each came from asking how
+it could be vacuous:
+
+1. **`schedule` runs on the default branch that concluded `success`, and
+   nothing else.** All three qualifiers were wrong in the first draft; the
+   section below is the account. A workflow firing weekly and failing every
+   time is not fresh either, which is also why a scan that *cannot run* writes
+   nothing to the issue — the red run plus a staleness clock is already the
+   right signal, and filing a ticket per transient network blip trains
+   everyone to ignore the label.
+2. **"Never run" is tolerated briefly, and only once.** Tolerating it
+   unconditionally is the hole this whole script is about (a cron with a typo
+   never runs, so "no runs ever" stays green forever). But **refusing it
+   outright would have reddened `main` on merge** — the push-to-`main` run
+   lands minutes after the merge and the first weekly cron is up to seven days
+   later. The resolution is a window of the *same* ten days, measured from when
+   the workflow file last changed on the default branch, granted only when the
+   workflow has never run at all. This is the "verify that it can PASS" rule:
+   the first draft's gate would have broken the branch it was added to protect,
+   and a gate like that gets reverted, taking the problem with it.
+3. **The pin is checked against `package.json`.** A bump to
+   `check:govulncheck-api` that missed this workflow would leave the scheduled
+   scan asking an older tool against an older advisory database, and nothing
+   else in the repo would notice.
+
+**It adds no check run to any pull request.** `vuln-watch.yml` never triggers
+on `pull_request`, so `check-ci-checks.py`'s derived expected set and
+`EXPECTED_CHECK_RUNS` are unchanged — the same property `codeql.yml` and
+`conflict-label.yml` rely on. Measured rather than assumed: the derivation
+still finds 8 names and the constant is still 8. The self-test asserts the
+absent trigger, so an edit adding one fails there rather than silently moving
+the bar.
+
+### The watchdog could not see its own decay, and review is what caught it
+
+**Worth recording rather than quietly fixing: a ticket about checks that decay
+silently shipped a first implementation whose own decay detector was
+fail-open — in THREE independent ways, every one found by review (`ac-verifier`,
+an automated security pass, and `backend-reviewer`) after the local check suite
+and six mutation tests were green.**
+
+**One: a hand dispatch read as a living cron.** The freshness query asked for
+*every* run of the workflow, unfiltered. So a single `workflow_dispatch` —
+from any branch — satisfied "it ran recently", and the watchdog reported the
+schedule alive while the schedule was dead. Reproduced directly on the
+pre-fix code with the exact shape of the bug (cron last fired 51 days ago,
+somebody dispatched it by hand yesterday): **exit 0, "last succeeded 1.2 days
+ago"**. The same input against the fixed code exits 1 and says the cron has
+not fired in 51.2 days. The fix filters on `event == "schedule"` and
+`head_branch == main`, in the REST query *and* again inside
+`freshness_verdict`, so neither is load-bearing alone. Consequence worth
+knowing: **a hand dispatch no longer clears this check**, deliberately — it
+proves the machinery, not the cron — so the recovery advice is now
+`gh workflow enable vuln-watch.yml`, not `gh workflow run`.
+
+**Two, and subtler: a working scan that found something read as a stopped
+schedule.** The report step exited 1 on findings, on the reasonable-sounding
+ground that a finding should make the run red. But the freshness clock counts
+**successful** runs — so a cron firing perfectly every week and correctly
+finding an advisory would conclude `failure` every time, and `--freshness`
+would then report "the schedule has stopped" **on every pull request and on
+`main`**, about a scan that had just worked. Measured directly: a cron that
+fired weekly for three weeks while an advisory was outstanding reads as
+**26.2 days stale** under exit-1-on-findings, and **5.2 days** — correctly
+fresh — under the fix. `ac-verifier` called this blocking for a second reason
+too: it would have reddened `Scripts (Python)` repo-wide, including on the
+very PR that fixed the advisory, which contradicts this workflow's own header
+promise that nothing in it can block a merge.
+
+**Three: pressing "Re-run jobs" on a month-old run revived a dead cron.** A
+second review pass found it, and verified it against the live API rather than
+reasoning about it: re-running a workflow run advances `updated_at` and leaves
+`created_at` alone (confirmed on a public repo at `run_attempt: 2`). The clock
+aged successes by `updated_at`, so a re-run of a stale scheduled run reset it —
+for up to about forty days, since GitHub allows re-runs for about thirty. Worse
+than the clock being wrong: **a re-run scans the OLD commit**, so the answer it
+writes to the tracking issue is about code that is no longer `main`. It now
+ages by `created_at` only, and a re-run of a genuinely recent run still counts.
+
+The fix for the second one separates the two questions at the source: **a
+run's conclusion answers "did the scan run and report"; the tracking issue
+answers "what did it find".** Findings exit 0 with a `::warning::` annotation, and only a scan that
+*could not run* exits non-zero. That is also exactly what the design already
+claimed to believe — the issue is the signal, and a red tick nobody is
+subscribed to is the silence this replaces — so the exit code had been
+contradicting the design document sitting above it.
+
+**What makes this worth a section rather than a line in a diff:** all three
+passed a green `verify`, six mutation tests and a self-test the author wrote
+specifically to prove the check could fail. Every one of those mutations asked
+"does this check catch a broken *scan*". None asked "does this check catch a
+broken *clock*", because the clock was the thing doing the asking. That is
+CLAUDE.md's own warning — *nine guards mutation-tested, and the tenth did not
+exist* — arriving inside the mechanism built to prevent it. The self-test now
+holds seven cases for it: a dispatch does not count, a feature-branch run does
+not count, a re-run of an old run does not count, a stale cron is red even when
+a manual run is fresh, a genuine scheduled run still passes, a re-run of a
+recent run still counts, and findings do not make the run red.
+
+**Measured both directions, on the same six scenarios, pre-fix and post-fix**
+(`freshness_verdict` called directly, so this is the clock and not a proxy for
+it). Pre-fix: all three failure scenarios read **green** — dead cron plus a
+hand dispatch "last succeeded 1.2 days ago", an old run re-run yesterday the
+same, a feature-branch run the same. Post-fix: those three read **red** with
+the true ages (51.2 days, 29.2 days, and "none of them is a `schedule` run on
+main"), while all three healthy scenarios — a cron two days old, a cron firing
+weekly with an advisory outstanding, and a recent run that was re-run — stay
+**green**. That second half matters as much as the first: CLAUDE.md's *verify
+that it can PASS* rule is why a watchdog that is red on everything was not
+shipped, since it would be switched off within a week and take the problem
+with it.
+
+**Four smaller things from the same pass**, each fixed rather than argued:
+`find_issue` would adopt *any* issue somebody labelled `vuln-watch` when none
+carried the sentinel — and since `execute` rewrites the body in full and closes
+it on a clean scan, that is destruction rather than a duplicate, so identity is
+now the sentinel or the exact title and nothing else. `read_state` raised
+`AttributeError` on valid-but-non-object JSON (`[]`, `1`), which would have
+wedged every future run until a human repaired the body. The write guard had
+no test at all, and asked "is the ref something other than the default", which
+answers *no* when the ref is simply unknown — so a local `--report` wrote to
+the real issue from any branch; it is now a positive rule (`writes_allowed`)
+with its own cases. And the self-test now asserts **`backend/go.mod` and
+`engine/go.mod` declare the same Go directive**, because `setup-go` is handed
+backend's `go-version-file` for both modules: if engine's ever drifts above it,
+engine is scanned against a standard library it does not build with, and
+nothing said so.
+
+**A further finding from the same pass**, fixed rather than argued:
+`workflow_dispatch` plus `issues: write` with no branch restriction meant a
+dispatch from an arbitrary branch would run *that branch's*
+`scripts/vuln-watch.py` with a token that can write and close the shared
+tracking issue. Dispatching needs repository write access, so this was never a
+stranger's attack surface — the realistic shape is a collaborator or an agent
+doing something that looks harmless. Closed twice over: the job is gated with
+`if: github.ref == 'refs/heads/main'`, and `run_report` independently forces
+`--dry-run` when `GITHUB_REF_NAME` is not the default branch, so removing the
+YAML gate alone does not re-open it.
+
+### Two measurements worth keeping
+
+**`go run govulncheck` exits 1, not 3.** govulncheck's own status is 3 on
+findings, but every invocation in this repo wraps it in
+`go run golang.org/x/vuln/cmd/govulncheck@v1.7.0`, and `go run` prints
+`exit status 3` and itself exits **1**. #1282's own body says "exit 3 both",
+which is true of the tool and false of the command. Anything keyed on 3 would
+classify a real finding as a tool error, so the script keys on the transcript
+and cross-checks its parsed id count against govulncheck's own
+"affected by N vulnerabilities" sentence — because an undercount here reads as
+good news, and a regex with no positive control reports zero silently.
+
+**The second toolchain pin was worse than drift.** `engine/internal/worker/`
+`sandbox.go`'s `DefaultSandboxImage = "golang:1.26-bookworm"` carried a comment
+claiming it held "the same Go toolchain version this module itself builds with
+(see go.mod)". A floating minor tag equals the directive only when freshly
+pulled — but the trap is sharper than staleness: the official `golang` images
+set `GOTOOLCHAIN=local`, so an older image does not quietly download the pinned
+toolchain, it **refuses outright**. Measured against the copy cached on this
+host: `golang:1.26-bookworm` is `go1.26.7`, and in a module declaring
+`go 1.26.12` it fails with
+`go: go.mod requires go >= 1.26.12 (running go 1.26.7; GOTOOLCHAIN=local)`.
+Both modules here declare 1.26.12, so that image can build neither. It is not
+an egress problem — `proxy.golang.org` is on `DefaultAllowedHosts` and a
+download would be permitted; the image declines to attempt one. The comment now
+says that, and says the honest thing: this is a reasonable default whose
+toolchain is **not** pinned to ours and is verified nowhere. Blast radius today
+is small (nothing outside that package's tests calls `RunSandboxed`), and Go
+1.26 stops receiving patches when 1.28 ships, after which neither the floating
+tag nor a patch bump helps.
+
+### Mutation-verified, both directions
+
+Baseline green in the same session first: both modules clean, exit 0. Then
+`backend/go.mod`'s directive set back to `go 1.26.1` with `GOTOOLCHAIN=local`
+(the aged-directive mutation the ticket asks for, and the reason the workflow
+uses `setup-go`'s `go-version-file: backend/go.mod` — that is what ties the
+scanned toolchain to what the repo declares): **31 reachable stdlib
+vulnerabilities**, govulncheck exit status 3, `go run` exit 1. Restored, and
+green again by **re-running** rather than by grepping the file.
+
+Nine further mutations, each confirmed to fail the self-test *as a check
+failure*: a `pull_request` trigger added (the EXPECTED_CHECK_RUNS invariant),
+the govulncheck pin drifted from `package.json`, `contents: write` granted,
+the default-branch job gate removed, the parser's anchor regex broken (caught
+by the positive control — this is the one that would otherwise report zero
+findings forever), `freshness_verdict` made always-pass, a clean scan made not
+to close an open issue, the `event`/`head_branch` filter reverted (reproducing
+the fail-open clock above, exit 0 on a 51-day-dead cron), and findings made to
+exit 1 again.
+
+**One of those mutations did not apply, and the guard around it is why this
+paragraph exists.** The attempt to re-introduce exit-1-on-findings anchored on
+a comment string that had since been reworded; the `assert` before the write
+raised, the mutation never landed, and the self-test then passed — which, read
+carelessly, is indistinguishable from "the mutation was caught". It was caught
+only because the mutation harness asserts its own anchor before writing, per
+CLAUDE.md's *a perl mutation whose escaping never matched* bullet. Re-anchored
+on the line number and re-run, it failed three self-test cases as expected.
+
+### What this leaves open
+
+- **The other two time-decaying checks are still push/PR-only** —
+  `check:expo-compat` and the Trivy container scan. Filed as **H54 (#1293)**
+  rather than folded in here, so the first instance of this mechanism was small
+  enough to mutation-verify end to end. `--report` takes
+  `name=transcript:exit` pairs precisely so adding one is a step and a
+  `--result`. Note H51 (#1288) should land first: it makes an EOL base fail
+  loudly, which is the signal a scheduled Trivy run would otherwise still miss.
+- **`verify`'s `&&` chain still hides everything after the first red.** H47 and
+  H49 were invisible behind H44 and H45 for eleven weeks for exactly that
+  reason. The chain is deliberate (a newline is not a dependency) and nothing
+  here changes it; a scheduled scan reduces how long a single decayed check can
+  hide, it does not make the second one visible.
+- **The live run is post-merge by construction.** `workflow_dispatch` only
+  resolves for a workflow already on the default branch, so the end-to-end
+  demonstration — a real dispatched run writing a real tracking issue — cannot
+  happen before this merges. Everything upstream of the REST writes was
+  exercised against real data: the self-test, the freshness query against the
+  live API (REST only — the fleet shares one GraphQL budget), and
+  `--report --dry-run` over both real transcripts — the clean baseline (writes
+  nothing, exit 0), the 31-finding aged one (plans the correct issue body,
+  exit 0, `::warning::` emitted), an unparseable transcript (exit 1), and a
+  run with `GITHUB_REF_NAME` set to a feature branch (refuses to write at all).
+- **The weekly cadence is a guess at the advisory clock, not a measurement.**
+  Four batches landed in 83 days, so roughly monthly; weekly is comfortably
+  inside that and cheap. Nothing re-examines it.
+
+
 ## Open items / known gaps as of this entry
 
 - **N167: stuck sync rows report nothing off the device.** No count, age or
