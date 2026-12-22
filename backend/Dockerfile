@@ -90,12 +90,15 @@ RUN CGO_ENABLED=0 go build \
 # handled.
 #
 # H51 (#1288): this tag is now CHECKED, not merely commented. `pnpm run
-# check:base-image-eol` (in `verify` and in CI's `Scripts (Python)` job) reads
-# this line and fails once the branch is past its EOL date, or within 60 days
-# of it, against a vendored snapshot of alpinelinux.org/releases.json. It also
-# fails if the branch is unknown to that snapshot, and if this file stops
-# naming an `alpine` base at all — an unknown base read as supported is the
-# precise reason Trivy's own `--exit-on-eol` could not be used here.
+# check:base-image-eol` (in `verify` and in CI's `Scripts (Python)` job) resolves
+# the LAST `FROM` in this file — following `AS` aliases — and fails once that
+# branch is past its EOL date, or within 60 days of it, against a vendored
+# snapshot of alpinelinux.org/releases.json. It also fails if the branch is
+# unknown to that snapshot, and if the shipping stage stops being an Alpine base
+# it can age at all: an unknown base read as supported is the precise reason
+# Trivy's own `--exit-on-eol` could not be used here, so it is refused here too.
+# Moving the runtime stage, or adding one after it, is therefore something the
+# check will notice rather than silently stop covering.
 FROM alpine:3.24
 
 # This stage upgrades while the build stage above pins the toolchain EXACTLY,

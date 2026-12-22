@@ -79534,10 +79534,13 @@ A second, smaller reason, since the ticket asked how the action passes the flag
 through: **`trivy-action@v0.36.0` declares no `exit-on-eol` input at all.** Its
 `action.yaml` maps a fixed allowlist of inputs to `TRIVY_*` environment variables
 and its `entrypoint.sh` runs a bare `trivy image <ref>` with no extra flags, so
-the only route in is a `TRIVY_EXIT_ON_EOL` variable that has to survive
-propagation into a composite action's steps — unverifiable from a laptop, and a
-flag the action silently drops is an inert guard wearing a green tick. That alone
-would not have decided it; the version table did.
+reaching the flag means either a `TRIVY_EXIT_ON_EOL` variable surviving
+propagation into a composite action's steps, or a `trivy.yaml` through the
+action's `trivy-config` input. **An earlier draft called the env var "the only
+route in", which was wrong** — review measured the config-file route turning
+`alpine:3.20` into exit 1 locally, so both routes reach trivy. Neither was ever
+the deciding factor, and this is why that correction changes nothing: whichever
+route is used, 3.24 is still missing from the version table at the other end.
 
 **What landed instead**: `scripts/check-base-image-eol.py`
 (`pnpm run check:base-image-eol`, in `verify` and in CI's `Scripts (Python)`
@@ -79545,24 +79548,63 @@ job). It reads the `FROM alpine:` line out of `backend/Dockerfile` and compares
 the branch against a vendored snapshot of `alpinelinux.org/releases.json` —
 the source H49 used for every EOL date in that Dockerfile's comment, and one
 that *does* know about 3.24 (`"rel_branch": "v3.24"`, `"eol_date":
-"2028-06-01"`; contract verified live, HTTP 200, 43,381 bytes). A pleasing
-cross-check: the snapshot agrees with Trivy's map on every overlapping branch
-including the non-nominal dates (3.16 → 2024-05-23, 3.17 → 2024-11-22, 3.18 →
-2025-05-09), so the two sources differ only in that one knows about our base.
+"2028-06-01"`; contract verified live, HTTP 200, 43,381 bytes). A partial
+cross-check, stated as measured rather than as it first read here: of the 31
+overlapping branches the snapshot agrees with Trivy's map on 29, including the
+non-nominal dates (3.16 → 2024-05-23, 3.17 → 2024-11-22, 3.18 → 2025-05-09),
+and differs on two — 3.21 (Trivy 2026-12-05, Alpine 2026-11-01) and 3.22 (Trivy
+2027-04-30, Alpine 2027-05-01). **An earlier draft of this entry claimed
+agreement on *every* overlapping branch; that was false, and review caught it.**
+Recorded because it is the same class of mistake as the one the ticket is
+about: a verification sentence that reads like a measurement and was not one.
+The conclusion is unaffected either way — the branches that decide it are 3.24
+and 3.25, which Alpine knows about and Trivy does not.
 
-It fails when the branch is past EOL, when it is within 60 days of it, when it
-is **unknown to the table**, when the tag floats (`alpine`, `alpine:latest`),
-and when `backend/Dockerfile` stops naming an `alpine` base at all. The last two
-matter more than they look: a base swapped to Debian would otherwise make this
-check pass vacuously forever, and treating an unknown branch as supported is
-*precisely the Trivy behaviour being replaced* — so unknown is loud here, and
-surfaces as a red check naming `--refresh` rather than as silence.
+It fails when the shipping branch is past EOL, when it is within 60 days of it,
+when it is **unknown to the table**, when the tag floats (`alpine`,
+`alpine:latest`), and when the final stage is not an Alpine base this check can
+age at all. Treating an unknown branch as supported is *precisely the Trivy
+behaviour being replaced*, so unknown is loud here and surfaces as a red check
+naming `--refresh` rather than as silence.
+
+**The first draft of this guard was defeated in one line, and the fix is the
+more interesting half of this entry.** It asked only "is there a `FROM alpine:`
+line, and is its branch supported". `backend-reviewer` broke that immediately:
+
+        FROM alpine:3.24 AS certs
+        FROM debian:bookworm-slim
+
+— exit 0, *"Alpine 3.24 supported"*, while covering nothing that ships. An
+Alpine certs stage copied into distroless or scratch is a common pattern, so
+that was a realistic path rather than a contrived one, and it made the check's
+own promise ("a base swapped to Debian cannot pass vacuously") false in exactly
+the way the ticket is about: **a check that has quietly stopped covering
+anything looks identical to a check that passes.** Three more shapes did the
+same thing — a mirrored `public.ecr.aws/docker/library/alpine:3.20` final
+stage, an `ARG B=alpine:3.20` plus `FROM ${B}`, and a `golang:1.20-alpine3.18`
+final stage — all green against a `3.24` helper.
+
+So the check now resolves **the stage that actually ships**: the last `FROM`,
+followed back through `AS` aliases to an external image, which must resolve to a
+recognised `alpine:<branch>`. Anything unresolvable — a variable, an alias
+cycle, an unparseable or continued `FROM` — is REFUSED rather than skipped,
+because a base the check cannot read is a base it is not covering. Every other
+Alpine stage is still aged (a certs stage copies files into the image, so an EOL
+helper is a real finding), but a helper never satisfies the final-stage
+requirement. Two smaller instances of the same shape went with it: an emptied
+`DOCKERFILES` tuple used to exit 0 silently, and `--from-file` passed without
+`--refresh` was accepted and ignored — which fooled the check-suite agent for
+one round, reading exactly like a passing run. Both are errors now.
 
 Three deliberate choices, each with a reason that is not obvious:
 
 - **Vendored, not fetched at check time.** This runs inside `verify`, which has
   to work on a plane, and a network call that fails open is another quiet green.
-  Staleness is handled by refusing unknown branches rather than by hoping.
+  Staleness is handled by refusing unknown branches rather than by hoping — but
+  only in ONE direction, and the limit belongs here rather than in a footnote: a
+  branch the table has never heard of fails loudly, while a branch whose EOL date
+  Alpine moves EARLIER stays green until somebody runs `--refresh`. (Checked
+  2026-12-22: the snapshot matches the live `releases.json` exactly.)
 - **The 60-day window FAILS rather than warns.** A warning inside a 54-link
   `verify` chain is not read, and quiet is the exact failure mode this check
   exists to end. Sixty days is a real deadline against a fix that is one line of
@@ -79576,16 +79618,28 @@ Three deliberate choices, each with a reason that is not obvious:
   is broken, which is exactly when the Trivy step does not run at all. No new CI
   job, so `EXPECTED_CHECK_RUNS` is untouched at 8.
 
-**Mutation-verified, both directions, in one session.** Baseline green, then
-through the real `pnpm run` entry point: `alpine:3.20` → exit 1, *"reached END OF
-LIFE on 2026-04-01 (265 days ago)"*; `debian:bookworm-slim` → exit 1, *"no `FROM
-alpine:...` line found … would now pass vacuously forever"*; `alpine:3.26` → exit
-1, *"NOT IN scripts/alpine-eol.json … Unknown is refused here"*. Each a check
-failure with the script's own message, never a traceback. Restored by
-`git checkout` and confirmed green by **re-running**, not by grepping the file.
-The `--self-test` was itself mutation-checked: replacing `elif days <=
-window_days` with `elif False` turns it red naming the window case, so its
-coverage of the approaching-EOL branch is not vacuous.
+**Mutation-verified, both directions, in one session** — twice, since the
+second guard needed re-proving after the first was rewritten. Baseline green
+first, then through the real `pnpm run` entry point against the real
+`backend/Dockerfile`: `alpine:3.20` → exit 1, *"the shipping base Alpine 3.20
+reached END OF LIFE on 2026-04-01 (265 days ago)"*; the certs-helper-plus-Debian
+shape → exit 1, *"the final stage ships `debian:bookworm-slim`, which is not an
+Alpine base this check knows how to age"*; the mirrored-registry and
+`golang:*-alpine` final stages → the same refusal; `ARG`-built final stage →
+exit 1, *"cannot tell what the final stage ships — its image is built from a
+variable"*; an EOL helper under a supported final → exit 1, *"helper stage:
+Alpine 3.20 reached END OF LIFE"*; `alpine:3.26` → exit 1, *"NOT IN
+scripts/alpine-eol.json"*. And the direction that must NOT fail: a final stage
+aliased to the supported helper (`FROM alpine:3.24 AS certs` / `FROM certs`) →
+exit 0. Each failure carried the script's own message, never a traceback.
+Restored by `git checkout` and confirmed green by **re-running**, not by
+grepping the file — which is this repo's own rule after a grep answered
+correctly about a moment that had already passed.
+
+The `--self-test` was itself mutation-checked rather than trusted: replacing
+`elif days <= window_days` with `elif False` turns it red naming the window
+case, so its coverage of the approaching-EOL branch is not vacuous. It now
+carries 25 cases, 5 of them in the passing direction.
 
 One local-environment note worth recording because it cost a traceback: this
 host's python.org framework build ships no CA bundle, so `--refresh` cannot

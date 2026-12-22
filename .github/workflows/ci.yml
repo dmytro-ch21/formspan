@@ -349,10 +349,10 @@ jobs:
       # H51 (#1288). `backend/Dockerfile`'s runtime base sat on `alpine:3.20`
       # for eight months past that branch's EOL and nothing noticed, because an
       # EOL Alpine branch goes QUIET: its secdb stops publishing fixes, so the
-      # Trivy step below keeps printing zero while the packages age (H49/#1286
-      # measured it — upgraded 3.20 still shipped busybox 1.36.1-r31 against
-      # 3.24's 1.37.0-r35). A vulnerability count cannot catch that; only a
-      # question about the TAG can.
+      # Trivy step in the `backend` job keeps printing zero while the packages
+      # age (H49/#1286 measured it — upgraded 3.20 still shipped busybox
+      # 1.36.1-r31 against 3.24's 1.37.0-r35). A vulnerability count cannot
+      # catch that; only a question about the TAG can.
       #
       # Deliberately in THIS job and not beside the Trivy step: whether a base
       # is still supported is a fact about the Dockerfile's text, so it is
