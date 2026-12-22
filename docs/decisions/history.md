@@ -79657,14 +79657,72 @@ already settled:
 | `FROM alpine:3.24` / `RUN echo a\\\` / `FROM debian:bookworm` | exit **0**, *"Alpine 3.24 supported"* | exit **1**, *"the final stage ships `debian:bookworm`"* |
 | `FROM debian:bookworm` / `# x`U+2028`FROM alpine:3.24` | exit **0**, *"Alpine 3.24 supported"* | exit **1**, *"contains U+2028 LINE SEPARATOR … Docker does not"* |
 
-The fix prefers **refusing** odd input to interpreting it, which is the general
-ruling this check has now arrived at three times: lines are split on `\n` only,
-continuation uses the measured rule, and a file containing any of those eight
-separator characters is refused outright rather than parsed with confidence.
-A guard that says *"I cannot read this"* is honest; one that guesses is the
-bug. The real `backend/Dockerfile` is asserted readable by the self-test, since
-a parser that refuses our own file would be worse than the differential it
-fixes.
+**A fourth round then found two more, and at that point the COUNT became the
+finding rather than any individual bug.** `Path.read_text()` opens in
+universal-newline mode, so a lone `\r` was rewritten to `\n` before the check
+ever saw the file; and a bare `rstrip()` strips every Unicode whitespace
+character, so `\` followed by a no-break space read as a continuation here and
+not to the builder.
+
+**The EOL guard's Dockerfile parser diverged from Docker six ways across three
+review rounds, which is why it now refuses rather than interprets.** That is
+the sentence worth carrying, more than the guard itself. Six divergences is not
+six bugs — it is **one design choice generating bugs at a steady rate**:
+reimplementing another program's lexer, with no round at which you can know you
+have found the last one. Three rounds each ended "fixed, and here is another
+one."
+
+So the design is inverted. `unsupported_syntax()` is now the PRIMARY mechanism
+rather than a fallback: it defines the narrow dialect on which Python and Docker
+**provably agree** — LF endings, no carriage returns, no control characters but
+newline and tab, nothing Python breaks a line on that Docker does not, trailing
+whitespace only spaces and tabs, continuations only a single trailing
+backslash, no heredocs, no `# escape=` — and **refuses anything outside it,
+naming what it could not parse.** The parser then only ever runs on input where
+the two agree, so a fifth round has nothing to find. An unreadable Dockerfile
+used to yield a confident wrong answer about which base ships; it now yields
+*"I cannot read this file"*, which is a true statement somebody can act on.
+
+**Not "ASCII only", which was the natural proposal and was checked rather than
+adopted: it would refuse this repo's own `backend/Dockerfile`, which contains
+EM DASH (U+2014) in its comments.** A guard that refuses our own file is worse
+than every divergence it fixes, so the dialect is narrower and sharper than
+ASCII rather than simply stricter.
+
+Ground truth for round four, measured the same way (Docker 29.5.2):
+
+- **lone `\r`**: Docker does **not** treat it as a line break — it reported
+  `dockerfile parse error on line 1: FROM requires either one or three
+  arguments`, i.e. it read the whole thing as ONE malformed line.
+- **CRLF**: measured to **agree** with Python, and is refused anyway. Stated
+  plainly because it is the one rule here that is stricter than the
+  measurement requires: telling `\r\n` from a lone `\r` is exactly the
+  per-character reasoning this gate exists to stop having, and our Dockerfile
+  contains no `\r` of either kind.
+- **`\` + U+00A0 and `\` + U+3000**: Docker does **not** continue — it saw the
+  `FROM` on the next line in both probes.
+
+Both of round four's divergences were false GREENS, shown by reverting each
+rule in isolation and running the real gate:
+
+| Dockerfile | old | new |
+|---|---|---|
+| `FROM debian:bookworm`CR`FROM alpine:3.24` (Docker: parse error, nothing ships) | exit **0**, *"Alpine 3.24 supported"* | exit **1**, *"contains a lone carriage return"* |
+| `FROM alpine:3.24` / `RUN echo a\`U+00A0 / `FROM debian:bookworm` (Docker: ships Debian) | exit **0**, *"Alpine 3.24 supported"* | exit **1**, *"ends with the whitespace character U+00A0"* |
+
+The self-test grew to **58 cases** and now exercises the REFUSAL path, not only
+the parse path — CRLF, lone CR, `\`+U+00A0, `\`+U+3000, `\`+U+001F, a bare form
+feed, and two-or-more trailing backslashes. It also **loads the real
+`backend/Dockerfile` through the same no-translation reader `main()` uses** and
+asserts it is still readable: a self-test using a different loader could not see
+the universal-newline class of bug by construction, and a parser that refuses
+our own file fails the suite. That assertion is what makes the refusal safe to
+ship — the dialect costs us nothing today (verified by running it: the real file
+passes at 3.24, 527 days) and fires only if somebody later writes something
+exotic.
+
+A guard that says *"I cannot read this"* is honest; one that guesses is the bug
+the guard exists to prevent.
 
 A heredoc (`RUN <<EOF`) also let a `FROM` inside its body read as a stage. The
 first three are fixed by stripping comments and blank lines before continuations
@@ -79726,7 +79784,7 @@ lowercasing; the unparseable-`FROM` record; `days < 0` → `days <= 0` (caught
 only by the WORDING test, since both are red — CLAUDE.md's rule that a guard
 whose outcome is redundant still needs a test on its message); the helper-stage
 variable refusal; backslash parity; and the final- and helper-stage
-`image != "alpine"` identity checks. The suite now carries 52 cases, 8 of them
+`image != "alpine"` identity checks. The suite now carries 58 cases, 8 of them
 in the passing direction.
 
 One of those mutations found a real defect in this check rather than confirming

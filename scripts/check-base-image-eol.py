@@ -158,7 +158,7 @@ FROM_RE = re.compile(
 FROM_HEAD_RE = re.compile(r"^\s*FROM(\s|$)", re.IGNORECASE)
 
 # A branch tag: `3.24`, or `3.24.1` which belongs to branch 3.24.
-TAG_RE = re.compile(r"^(\d+)\.(\d+)(?:\.\d+)?$")
+TAG_RE = re.compile(r"^(\d+)\.(\d+)(?:\.\d+)?$", re.ASCII)
 
 # A line continues when it ends with a backslash that is NOT itself escaped,
 # optionally followed by spaces or tabs. MEASURED against real Docker rather
@@ -168,22 +168,35 @@ TAG_RE = re.compile(r"^(\d+)\.(\d+)(?:\.\d+)?$")
 # up, in the direction that reports green about the wrong image.
 CONTINUATION_RE = re.compile(r"(?:^|[^\\])\\[ \t]*$")
 
-# Characters Python's `str.splitlines()` treats as line terminators and Docker
-# does not. Measured, all five, against real Docker: a comment containing any
-# of them hides the REST OF THAT PHYSICAL LINE from a `splitlines()` parser's
-# idea of the comment, while Docker reads the whole thing as one comment. So
-# `FROM debian` / `# x<U+2028>FROM alpine:3.24` scanned GREEN while Docker
-# shipped Debian. The file is refused if one appears.
-UNICODE_LINE_BREAKS = {
-    "\u2028": "U+2028 LINE SEPARATOR",
-    "\u2029": "U+2029 PARAGRAPH SEPARATOR",
-    "\u0085": "U+0085 NEXT LINE",
-    "\f": "U+000C FORM FEED",
-    "\v": "U+000B VERTICAL TAB",
-    "\x1c": "U+001C FILE SEPARATOR",
-    "\x1d": "U+001D GROUP SEPARATOR",
-    "\x1e": "U+001E RECORD SEPARATOR",
-}
+# The DIALECT this check will read, and everything else is refused. See
+# `unsupported_syntax` for why this is the primary mechanism rather than a
+# fallback.
+#
+# NOT "ASCII only", which was the obvious proposal and would refuse this repo's
+# own `backend/Dockerfile`: it contains EM DASH (U+2014) in its comments, and a
+# guard that refuses our own file is worse than every divergence it fixes. The
+# rule is narrower and sharper than ASCII -- characters on which Python and
+# Docker PROVABLY AGREE about where a line ends and where an instruction
+# continues. An em dash inside a comment is not such a character; a no-break
+# space after a trailing backslash is.
+ALLOWED_CONTROL = {"\n", "\t"}
+
+
+def read_dockerfile(path: Path) -> str:
+    """Read a Dockerfile with NO newline translation.
+
+    `Path.read_text()` opens in universal-newline mode, so a lone `\r` or a
+    `\r\n` is rewritten to `\n` before this check ever sees it -- silently
+    making the file look like something Docker would read differently. Reading
+    bytes and decoding keeps the file exactly as the builder gets it, which is
+    the only way the CR rules in `unsupported_syntax` can fire at all.
+
+    **The self-test loads the real Dockerfile through THIS function too.** A
+    self-test that used a different loader could not see this class of bug by
+    construction -- the apparatus would be measuring something other than what
+    ships.
+    """
+    return path.read_bytes().decode("utf-8")
 
 
 class Stage(NamedTuple):
@@ -247,7 +260,11 @@ def _logical_lines(text: str) -> list[tuple[int, str]]:
     buf = ""
     start = 0
     for lineno, raw in enumerate(text.split("\n"), start=1):
-        stripped = raw.rstrip("\r").rstrip()
+        # ONLY spaces and tabs. A bare `rstrip()` removes every Unicode
+        # whitespace character, so `\` followed by a no-break space or U+3000
+        # read as a continuation here and did not to Docker. (Both are refused
+        # outright now, but the parser must not depend on that.)
+        stripped = raw.rstrip(" \t")
         # Comments and blank lines are invisible to the instruction stream,
         # whether or not a continuation is open.
         if not stripped or stripped.lstrip().startswith("#"):
@@ -265,34 +282,88 @@ def _logical_lines(text: str) -> list[tuple[int, str]]:
 
 
 def unsupported_syntax(text: str) -> str:
-    """Why this file cannot be read at all, or "" if it can.
+    """Why this file cannot be read with certainty, or "" if it can.
 
-    Refusing beats half-reading. Both forms below make the instruction stream
-    mean something other than it looks like, and a parser that ignores them
-    reports confidently about the wrong stage:
+    **This is the primary mechanism, not a fallback, and the reason is the
+    iteration count rather than any single bug.** Three review rounds found SIX
+    ways this check's parser diverged from Docker's lexer: comment-backslash
+    swallowing, comments and blank lines inside continuations, aliases
+    resolving forwards, trailing-backslash parity, `str.splitlines()` breaking
+    on separators Docker ignores, and universal-newline translation. That is
+    not six bugs; it is one design choice -- reimplementing another program's
+    lexer -- generating bugs at a steady rate, with no round at which you can
+    know you have found the last one.
 
-      * a heredoc (`RUN <<EOF`) puts arbitrary text where instructions would
-        be, so a `FROM debian` inside one reads as a stage that does not
-        exist -- review demonstrated exactly that passing green;
-      * a `# escape=` directive changes the continuation character, which
-        makes every backslash judgement above wrong.
+    So the parser no longer tries to be Docker. It reads a narrow dialect on
+    which Python and Docker provably agree, and ANYTHING ELSE IS REFUSED,
+    loudly, naming what could not be parsed. That inverts the failure mode in
+    the direction this repo wants: an unreadable Dockerfile used to yield a
+    confident wrong answer about which base ships; it now yields "I cannot read
+    this file", which is a true statement somebody can act on. `backend/
+    Dockerfile` is ours, so the restriction costs nothing today and the refusal
+    only fires if somebody later writes something exotic.
 
-    Neither appears in this repo's Dockerfile, and if one ever does this check
-    should be taught it deliberately rather than quietly mis-parse.
+    The dialect: `\n` line endings, no carriage returns, no control characters
+    but newline and tab, no character Python breaks a line on that Docker does
+    not, continuations only as a SINGLE trailing backslash followed by nothing
+    but spaces or tabs, no heredocs, no `# escape=` directive.
     """
-    for ch, name in UNICODE_LINE_BREAKS.items():
-        if ch in text:
-            at = text.count("\n", 0, text.index(ch)) + 1
+    if "\r" in text:
+        at = text.count("\n", 0, text.index("\r")) + 1
+        kind = "CRLF" if "\r\n" in text else "a lone carriage return"
+        return (
+            f"it contains {kind} (line {at}). `Path.read_text()` would have rewritten it "
+            f"before this check saw it, and Docker does not treat it the same way -- use "
+            f"LF line endings"
+        )
+
+    for lineno, line in enumerate(text.split("\n"), start=1):
+        # Generic, and deliberately not a list of characters: ask Python
+        # whether IT would break this line further than `\n` already has.
+        # U+2028, U+2029, U+0085, form feed and vertical tab were each measured
+        # against real Docker and none of them ends a line for the builder;
+        # this catches those and whatever a future Python adds.
+        if len(line.splitlines()) > 1:
+            bad = next(c for c in line if c.splitlines() and len(f"x{c}y".splitlines()) > 1)
             return (
-                f"it contains {name} (line {at}), which Python reads as a line break and "
-                f"Docker does not, so this parser and the builder would disagree about "
-                f"where that line ends"
+                f"line {lineno} contains U+{ord(bad):04X}, which Python reads as a line "
+                f"break and Docker does not, so this parser and the builder would "
+                f"disagree about where that line ends"
             )
-    for lineno, raw in enumerate(text.split("\n"), start=1):
-        line = raw.strip()
-        if re.match(r"^#\s*escape\s*=", line, re.IGNORECASE):
+        for ch in line:
+            if (ord(ch) < 32 or ord(ch) == 127) and ch not in ALLOWED_CONTROL:
+                return (
+                    f"line {lineno} contains the control character U+{ord(ch):04X}, whose "
+                    f"handling this check cannot guarantee matches the builder's"
+                )
+        # Trailing whitespace that is not a space or a tab. Docker's
+        # continuation rule allows exactly `[ \t]*` after the backslash, and
+        # Python's bare `rstrip()` removes every Unicode whitespace character --
+        # which is how `\` + U+00A0 (no-break space) and `\` + U+3000 read as
+        # continuations here and did not to the builder. The parser no longer
+        # uses a bare `rstrip()`, so it now agrees with Docker on these; this
+        # rule refuses them ANYWAY, because "which whitespace characters does
+        # each program strip" is the per-character reasoning that produced six
+        # divergences across three review rounds, and the point of this gate is
+        # to stop having that argument.
+        tail = line[len(line.rstrip()):]
+        if tail and tail.strip(" \t"):
+            bad = next(c for c in tail if c not in " \t")
+            return (
+                f"line {lineno} ends with the whitespace character U+{ord(bad):04X}, which "
+                f"Python strips and Docker's continuation rule (`[ \\t]*` only) does not"
+            )
+        core = line.rstrip(" \t")
+        if core.endswith("\\\\"):
+            return (
+                f"line {lineno} ends in two or more backslashes. Measured against real "
+                f"Docker, one trailing backslash continues the line and two, three or four "
+                f"do not -- rather than encode that, this check refuses the ambiguous form"
+            )
+        stripped = line.strip()
+        if re.match(r"^#\s*escape\s*=", stripped, re.IGNORECASE):
             return f"line {lineno} sets a `# escape=` directive, which changes the continuation character"
-        if not line.startswith("#") and "<<" in line:
+        if not stripped.startswith("#") and "<<" in stripped:
             return f"line {lineno} opens a heredoc, whose body would be read as instructions"
     return ""
 
@@ -645,8 +716,8 @@ def self_test() -> int:
               "FROM debian\nRUN true \\\n# c\nFROM alpine:3.24\n", True, "not an Alpine"),
         _case("blank line inside a continuation does not end it",
               "FROM debian\nRUN true \\\n\nFROM alpine:3.24\n", True, "not an Alpine"),
-        _case("escaped backslash does not hide the FROM under it",
-              "FROM alpine:3.24\nRUN echo a\\\\\nFROM debian:bookworm\n", True, "not an Alpine"),
+        _case("two backslashes are refused, not interpreted",
+              "FROM alpine:3.24\nRUN echo a\\\\\nFROM debian:bookworm\n", True, "two or more backslashes"),
         _case("EOL helper split by a comment is still seen",
               "FROM alpine:3.20 \\\n# c\n AS certs\nFROM alpine:3.24\n", True, "helper stage"),
         # An alias resolves only BACKWARDS, as Docker does.
@@ -681,10 +752,10 @@ def self_test() -> int:
         #
         # Parity said three backslashes continue; Docker says they do not, so
         # the `FROM` under it is a real stage and ships.
-        _case("three backslashes do not hide the FROM under them",
-              "FROM alpine:3.24\nRUN echo a\\\\\\\nFROM debian:bookworm\n", True, "not an Alpine"),
-        _case("five backslashes do not hide it either",
-              "FROM alpine:3.24\nRUN echo a\\\\\\\\\\\nFROM debian:bookworm\n", True, "not an Alpine"),
+        _case("three backslashes are refused, not interpreted",
+              "FROM alpine:3.24\nRUN echo a\\\\\\\nFROM debian:bookworm\n", True, "two or more backslashes"),
+        _case("five backslashes are refused too",
+              "FROM alpine:3.24\nRUN echo a\\\\\\\\\\\nFROM debian:bookworm\n", True, "two or more backslashes"),
         # ONE backslash genuinely does continue, so the `FROM` under it is not
         # a stage and the Alpine above it is what ships. Agreeing with Docker
         # here means PASSING -- the case that stops the fix from over-firing.
@@ -693,6 +764,30 @@ def self_test() -> int:
         _case("one backslash swallows the FROM under it, as Docker does",
               "FROM alpine:3.24\nRUN echo a \\\nFROM debian:bookworm\n", False),
     ]
+
+    # --- round four: the refusal path itself. Each of these made the PARSER
+    # and the BUILDER disagree, and each is now refused rather than
+    # reinterpreted. The suite must exercise the refusal, not only the parse.
+    for label, text, want in (
+        ("CRLF", "FROM debian:bookworm\r\nFROM alpine:3.24\r\n", "CRLF"),
+        ("lone CR", "FROM debian:bookworm\rFROM alpine:3.24\n", "lone carriage return"),
+        ("backslash + NBSP", "FROM alpine:3.24\nRUN echo a\\\u00a0\nFROM debian:bookworm\n", "whitespace character U+00A0"),
+        ("backslash + U+001F", "FROM alpine:3.24\nRUN echo a\\\x1f\nFROM debian:bookworm\n", "control character"),
+        ("backslash + U+3000", "FROM alpine:3.24\nRUN echo a\\\u3000\nFROM debian:bookworm\n", "whitespace character U+3000"),
+        ("bare U+000C", "FROM debian:bookworm\n# x\fFROM alpine:3.24\n", "line break"),
+    ):
+        probs, _ = evaluate(parse_stages(text), TABLE, TODAY, unsupported=unsupported_syntax(text))
+        joined = " | ".join(probs)
+        if not probs:
+            failures.append(f"FAIL {label}: passed green instead of being refused")
+        elif want not in joined:
+            failures.append(f"FAIL {label}: expected a refusal naming {want!r}, got {joined[:120]!r}")
+
+    # `\` + NBSP is not a control character, so prove the NBSP case lands on
+    # a real rule rather than on a lucky one.
+    nbsp = "FROM alpine:3.24\nRUN echo a\\\u00a0\nFROM debian:bookworm\n"
+    if not unsupported_syntax(nbsp):
+        failures.append("FAIL NBSP: the dialect gate accepted a backslash followed by U+00A0")
 
     # Separators Python breaks lines on and Docker does not. Each is refused,
     # because interpreting them means disagreeing with the builder: measured,
@@ -711,7 +806,7 @@ def self_test() -> int:
     # that refuses our own Dockerfile is worse than the differential it fixes.
     real = (ROOT / "backend/Dockerfile")
     if real.exists():
-        why = unsupported_syntax(real.read_text(encoding="utf-8"))
+        why = unsupported_syntax(read_dockerfile(real))
         if why:
             failures.append(f"FAIL real Dockerfile: this check now refuses it -- {why}")
 
@@ -729,7 +824,7 @@ def self_test() -> int:
     if p_today and "END OF LIFE" in " ".join(p_today):
         failures.append("FAIL eol today: the last supported day must not read as already EOL")
 
-    n_cases = len(failures) + 11  # _case vectors, both window sides, three wording checks, five separators, the real file
+    n_cases = len(failures) + 17  # _case vectors, window sides, wording checks, separators, dialect refusals, the real file
 
     # The window, both sides, with the same `today`.
     p_in, _ = evaluate(parse_stages("FROM alpine:3.99\n"), near, TODAY)
@@ -800,7 +895,7 @@ def main() -> int:
         if not path.exists():
             problems.append(f"{rel}: not found -- this check names it in DOCKERFILES.")
             continue
-        text = path.read_text(encoding="utf-8")
+        text = read_dockerfile(path)
         p, n = evaluate(parse_stages(text), table, dt.date.today(), label=rel,
                         unsupported=unsupported_syntax(text))
         problems += p
