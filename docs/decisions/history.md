@@ -79494,6 +79494,121 @@ in both cases the thing that caught it was a gate reading the *produced*
 artefact rather than the source. **A tool you run by hand does not belong in the
 dependency graph** — `npx` with a pinned version gives reproducibility without
 surface area.
+## 2026-12-22 — H51 (#1288): the EOL guard Trivy could not be, because an unknown version reads as supported
+
+H49 (#1286) moved `backend/Dockerfile`'s runtime base off `alpine:3.20` — eight
+months end-of-life — and established the mechanism that let it sit there
+unnoticed: **an EOL Alpine branch goes quiet, not loud.** Alpine's secdb records
+fixes only, so a vulnerability never fixed on a branch is absent from the feed
+entirely; the Trivy step keeps printing zero while the packages age. H49 fixed
+the base and filed this ticket for the missing guard, deliberately rather than
+smuggling an unverified one into a verified fix.
+
+**The candidate was Trivy's `--exit-on-eol`, and it was measured and rejected.**
+This is the finding, and it is the reason the ticket was worth splitting out.
+Measured live against `aquasec/trivy:0.70.0` — the exact version
+`aquasecurity/trivy-action@v0.36.0` pins, from its own `version` input default:
+
+| image | log line | exit |
+|---|---|---|
+| `alpine:3.20` | `ERROR Detected EOL OS` | 1 |
+| `alpine:3.21` | (EOL) | 1 |
+| `alpine:3.23` | (supported) | 0 |
+| `alpine:3.24` | `WARN This OS version is not on the EOL list` | 0 |
+
+The last row is the whole problem. Trivy v0.70.0's `eolDates` map in
+`pkg/detector/ospkg/alpine/alpine.go` **ends at `"3.23"`**, and
+`pkg/detector/ospkg/version/version.go`'s `Supported()` returns `true` for any
+version missing from it, with a comment reading `// can be the latest version`.
+So 3.24's exit 0 does not mean "supported" — it means **"Trivy has not heard of
+this branch"**, and those two are indistinguishable from the outside. Against the
+tag this repo actually ships, `--exit-on-eol` is **inert**, and it would have
+exited 0 identically for a branch that went EOL last week but postdates the
+pinned Trivy build. Wiring it up and reading its green as coverage would have
+been exactly the apparatus failure CLAUDE.md's *Verify that a check can fail*
+section is about — and worse than no check, because it would look like coverage.
+The ticket predicted this trap; the measurement confirmed it rather than assuming
+it either way.
+
+A second, smaller reason, since the ticket asked how the action passes the flag
+through: **`trivy-action@v0.36.0` declares no `exit-on-eol` input at all.** Its
+`action.yaml` maps a fixed allowlist of inputs to `TRIVY_*` environment variables
+and its `entrypoint.sh` runs a bare `trivy image <ref>` with no extra flags, so
+the only route in is a `TRIVY_EXIT_ON_EOL` variable that has to survive
+propagation into a composite action's steps — unverifiable from a laptop, and a
+flag the action silently drops is an inert guard wearing a green tick. That alone
+would not have decided it; the version table did.
+
+**What landed instead**: `scripts/check-base-image-eol.py`
+(`pnpm run check:base-image-eol`, in `verify` and in CI's `Scripts (Python)`
+job). It reads the `FROM alpine:` line out of `backend/Dockerfile` and compares
+the branch against a vendored snapshot of `alpinelinux.org/releases.json` —
+the source H49 used for every EOL date in that Dockerfile's comment, and one
+that *does* know about 3.24 (`"rel_branch": "v3.24"`, `"eol_date":
+"2028-06-01"`; contract verified live, HTTP 200, 43,381 bytes). A pleasing
+cross-check: the snapshot agrees with Trivy's map on every overlapping branch
+including the non-nominal dates (3.16 → 2024-05-23, 3.17 → 2024-11-22, 3.18 →
+2025-05-09), so the two sources differ only in that one knows about our base.
+
+It fails when the branch is past EOL, when it is within 60 days of it, when it
+is **unknown to the table**, when the tag floats (`alpine`, `alpine:latest`),
+and when `backend/Dockerfile` stops naming an `alpine` base at all. The last two
+matter more than they look: a base swapped to Debian would otherwise make this
+check pass vacuously forever, and treating an unknown branch as supported is
+*precisely the Trivy behaviour being replaced* — so unknown is loud here, and
+surfaces as a red check naming `--refresh` rather than as silence.
+
+Three deliberate choices, each with a reason that is not obvious:
+
+- **Vendored, not fetched at check time.** This runs inside `verify`, which has
+  to work on a plane, and a network call that fails open is another quiet green.
+  Staleness is handled by refusing unknown branches rather than by hoping.
+- **The 60-day window FAILS rather than warns.** A warning inside a 54-link
+  `verify` chain is not read, and quiet is the exact failure mode this check
+  exists to end. Sixty days is a real deadline against a fix that is one line of
+  Dockerfile, so there is no window in which suppressing it is cheaper than doing
+  it — which is what keeps a gate from being ripped out (CLAUDE.md, *And verify
+  that it can PASS*). Today the base passes with 527 days in hand, so the gate is
+  green on the real tree and will stay so for about fifteen months.
+- **It lives in the `Scripts (Python)` job, not beside the Trivy step.** Whether
+  a base is still supported is a fact about the Dockerfile's text, so it needs no
+  Docker and no toolchain — and it therefore still reports when `docker build`
+  is broken, which is exactly when the Trivy step does not run at all. No new CI
+  job, so `EXPECTED_CHECK_RUNS` is untouched at 8.
+
+**Mutation-verified, both directions, in one session.** Baseline green, then
+through the real `pnpm run` entry point: `alpine:3.20` → exit 1, *"reached END OF
+LIFE on 2026-04-01 (265 days ago)"*; `debian:bookworm-slim` → exit 1, *"no `FROM
+alpine:...` line found … would now pass vacuously forever"*; `alpine:3.26` → exit
+1, *"NOT IN scripts/alpine-eol.json … Unknown is refused here"*. Each a check
+failure with the script's own message, never a traceback. Restored by
+`git checkout` and confirmed green by **re-running**, not by grepping the file.
+The `--self-test` was itself mutation-checked: replacing `elif days <=
+window_days` with `elif False` turns it red naming the window case, so its
+coverage of the approaching-EOL branch is not vacuous.
+
+One local-environment note worth recording because it cost a traceback: this
+host's python.org framework build ships no CA bundle, so `--refresh` cannot
+fetch over https until `Install Certificates.command` is run. `--refresh` is a
+maintenance command and never a gate, so rather than adding a dependency it now
+fails with a legible message and accepts `--from-file`, which also makes an
+air-gapped refresh possible at all.
+
+### Open questions this leaves
+
+- **The table is refreshed by hand.** Nothing reminds anyone to run `--refresh`.
+  The failure mode is benign in the direction that matters (a new branch is
+  unknown → red, not green), but adopting a brand-new Alpine release means one
+  extra command. A Dependabot-style nudge was not built.
+- **`apk upgrade`'s layer cache is still unsolved**, carried over from H49: Docker
+  caches that `RUN` against the parent image and the command string, so a cold CI
+  build can scan newer packages than a warm build ships. This check is about the
+  tag, not the packages, so it does not touch that.
+- **Trivy's EOL table will presumably learn about 3.24 eventually**, at which
+  point `--exit-on-eol` would start working for today's base and stop working for
+  tomorrow's. That asymmetry is the argument for owning the check rather than
+  renting it, and is why this was not left as "revisit after the next Trivy bump".
+
 ## Open items / known gaps as of this entry
 
 - **N167: stuck sync rows report nothing off the device.** No count, age or
