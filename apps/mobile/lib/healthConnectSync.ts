@@ -1,5 +1,6 @@
 import { AppState, type AppStateStatus } from 'react-native';
 
+import { currentAppState } from './appState';
 import {
   computeSessionMetrics,
   coverageFromLedger,
@@ -736,7 +737,7 @@ export function startHealthConnectSyncOrchestrator(): () => void {
   appStateSub?.remove();
   const ownsSteps = platformStepSource() === 'health_connect';
   if (ownsSteps) setStepsRefresher(runStepsOnlyPass);
-  let previous: AppStateStatus = AppState.currentState;
+  let previous: AppStateStatus = currentAppState();
   appStateSub = AppState.addEventListener('change', (next) => {
     const wasAway = previous === 'background' || previous === 'inactive';
     const returned = wasAway && next === 'active';

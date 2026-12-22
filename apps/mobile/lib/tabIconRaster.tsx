@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import { PixelRatio, StyleSheet, View as RNView, type ImageSourcePropType } from 'react-native';
 import { captureRef } from 'react-native-view-shot';
 
+import type { ViewInstance } from '@/lib/hostRefs';
 import { Icon, type IconName } from '@/components/ui/Icon';
 
 /**
@@ -114,7 +115,7 @@ export function useRasterizedIcons(requests: readonly TabIconRequest[]): {
   sources: Record<string, ImageSourcePropType> | null;
 } {
   const [, bump] = useState(0);
-  const refs = useRef(new Map<string, RNView | null>());
+  const refs = useRef(new Map<string, ViewInstance | null>());
 
   const settled = (key: string) => cache.has(key) || failed.has(key);
   const missing = requests.filter((req) => !settled(requestKey(req)));

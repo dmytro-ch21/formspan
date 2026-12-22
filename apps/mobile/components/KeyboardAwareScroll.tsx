@@ -8,6 +8,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ComponentRef,
 } from 'react';
 import {
   FlatList,
@@ -21,6 +22,8 @@ import {
   type ScrollViewProps,
   type ViewProps,
 } from 'react-native';
+
+import type { ViewInstance } from '@/lib/hostRefs';
 
 /**
  * Everything this app knows about the keyboard, in one file.
@@ -597,9 +600,15 @@ export function KeyboardAwareScreen({ children }: { children: React.ReactNode })
   return <FooterCtx.Provider value={value}>{children}</FooterCtx.Provider>;
 }
 
-export const KeyboardAwareScrollView = forwardRef<ScrollView, ScrollViewProps>(
+// N585 (SDK 58 / RN 0.88): `ScrollView` names the function component under
+// RN 0.88's generated types, so both of these had to become the instance type
+// it renders (`ComponentRef<typeof ScrollView>` = `ScrollViewInstance`).
+export const KeyboardAwareScrollView = forwardRef<
+  ComponentRef<typeof ScrollView>,
+  ScrollViewProps
+>(
   function KeyboardAwareScrollView({ children, onScroll, ...props }, forwardedRef) {
-    const scrollRef = useRef<ScrollView>(null);
+    const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
     const scrollToY = useCallback((y: number) => {
       scrollRef.current?.scrollTo({ y, animated: true });
     }, []);
@@ -725,7 +734,7 @@ export function KeyboardAwareFooter({
   ...props
 }: ViewProps & { anchoredToScreenBottom?: boolean }) {
   const [inset, setInset] = useState(0);
-  const ref = useRef<View>(null);
+  const ref = useRef<ViewInstance>(null);
 
   /**
    * Tells the scroll view above to stand down.

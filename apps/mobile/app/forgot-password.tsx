@@ -1,6 +1,6 @@
 import { useSignIn } from '@clerk/clerk-expo';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ComponentRef } from 'react';
 import {
   AccessibilityInfo,
   ActivityIndicator,
@@ -86,9 +86,13 @@ export default function ForgotPasswordScreen() {
   // this the only button on screen would re-attempt a spent verification.
   const [pendingSessionId, setPendingSessionId] = useState<string | null>(null);
 
-  const emailRef = useRef<TextInput>(null);
-  const codeRef = useRef<TextInput>(null);
-  const passwordRef = useRef<TextInput>(null);
+  // N585 (SDK 58 / React Native 0.88): RN 0.88's generated types make TextInput a
+  // function component, so `useRef<TextInput>` referred to the COMPONENT, not the
+  // instance it renders. `ComponentRef<typeof TextInput>` is the instance type
+  // (`_TextInputInstance`), and reads the same for a class or a function component.
+  const emailRef = useRef<ComponentRef<typeof TextInput>>(null);
+  const codeRef = useRef<ComponentRef<typeof TextInput>>(null);
+  const passwordRef = useRef<ComponentRef<typeof TextInput>>(null);
 
   useEffect(() => {
     if (resendIn <= 0) return;

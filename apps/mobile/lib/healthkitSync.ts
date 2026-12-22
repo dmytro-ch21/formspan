@@ -1,5 +1,6 @@
 import { AppState, type AppStateStatus } from 'react-native';
 
+import { currentAppState } from './appState';
 import { getDb, withTransaction } from './db';
 import { upsertDetectedActivities, DETECTED_ACTIVITY_WINDOW_DAYS } from './detectedActivity';
 import {
@@ -374,7 +375,7 @@ export function startHealthKitImportOrchestrator(): () => void {
   appStateSub?.remove();
   const ownsSteps = platformStepSource() === 'healthkit';
   if (ownsSteps) setStepsRefresher(runStepsOnlyPass);
-  let previous: AppStateStatus = AppState.currentState;
+  let previous: AppStateStatus = currentAppState();
   appStateSub = AppState.addEventListener('change', (next) => {
     const wasAway = previous === 'background' || previous === 'inactive';
     const returned = wasAway && next === 'active';

@@ -1175,7 +1175,7 @@ function ExercisePicker({
           keyExtractor={(e) => e.id}
           contentContainerStyle={styles.pickerList}
           ListEmptyComponent={
-            loading || error || !everLoaded ? null : (
+            loading || error || !everLoaded ? undefined : (
               <Text style={styles.muted}>No matching {sport} exercises.</Text>
             )
           }

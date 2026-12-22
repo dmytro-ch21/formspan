@@ -416,7 +416,7 @@ export default function SocialScreen() {
           // the third case. Without the guard, every cold open would flash
           // "Nothing here yet" — a claim about other people's training, made
           // before we have asked.
-          items === null ? null : (
+          items === null ? undefined : (
             <View style={styles.empty} testID="social-empty">
               <Text style={styles.emptyTitle}>Nothing here yet</Text>
               <Text style={styles.muted}>
