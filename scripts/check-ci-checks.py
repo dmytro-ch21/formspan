@@ -697,11 +697,20 @@ def count_cycles(observations: list[tuple[str, str]],
     Heads are deduped across segments too, so this can never fall below the
     pre-H50 observation-only answer.
 
-    What it still under-counts, which is the direction a floor may err in: a
-    conflict that both sources missed entirely; a label removed by hand and
-    restored while still conflicting (one `unlabeled`, so one extra segment is
-    possible — see `label_windows`); and several heads inside one segment that
-    were separate episodes rather than one.
+    UNDER-counts, which is the direction a floor may err in: a conflict both
+    sources missed entirely, and several heads inside one segment that were
+    separate episodes rather than one.
+
+    OVER-counts, and it is listed separately because an earlier draft filed it
+    under the line above: a label removed BY HAND and restored by the workflow
+    while the pull request is still conflicting emits a real `unlabeled`, so it
+    reads as a resolution and splits one episode in two. Telling that apart
+    from the workflow's own removal needs the actor, and `conflict-label.py`
+    writes as the same bot it would have to be distinguished from.
+
+    And the number is EPISODES, not proven rebases: two pushes during one
+    unbroken conflict count two, because distinct heads is L17's definition.
+    `cycle_note` disclaims that reading rather than claiming "at least".
     """
     boundaries = sorted(end for _, end in windows if end)
 
@@ -731,8 +740,10 @@ def cycle_note(pr: str, cycles: int, log: Path, from_labels: int,
     if cycles >= REBASE_CYCLE_THRESHOLD:
         return (
             f"H18 REVISIT TRIGGER REACHED: PR #{pr} has now conflicted over "
-            f"{cycles} distinct episodes, i.e. at least {cycles} rebase cycles, "
-            f"against a threshold of {REBASE_CYCLE_THRESHOLD}. H18 (#983) "
+            f"{cycles} distinct episodes, against a threshold of "
+            f"{REBASE_CYCLE_THRESHOLD}. Read that as episodes, not as a proven "
+            f"rebase count: two pushes during one unbroken conflict count two, "
+            f"by L17's distinct-heads definition. H18 (#983) "
             f"recorded that at this point the history.md conflict cost is no "
             f"longer accepted and the entries-directory option should be taken "
             f"— see CLAUDE.md, \"Appending conflicts less than it did\". Say so "
@@ -781,7 +792,10 @@ def conflict_followup(facts: dict, log: Path | None, when: str,
         if conflicting:
             record_conflict(log, pr, facts["headRefOid"], when)
         observations = read_observations(log, pr)
-    except OSError as err:
+    except (OSError, ValueError) as err:
+        # ValueError covers UnicodeDecodeError, which a non-UTF-8 byte in the
+        # log raises and which `except OSError` does not catch — the same
+        # advisory-line-crashes-the-gate shape, one exception class over.
         return f"(could not read or record the conflict-cycle log: {err})"
     windows = label_windows(events or [])
     cycles, from_labels = count_cycles(observations, windows)
@@ -824,9 +838,18 @@ def label_events(slug: str, number: str | int) -> tuple[list[dict], str]:
             )
         except (RuntimeError, OSError, json.JSONDecodeError) as err:
             text = str(err).splitlines()[0] if str(err) else repr(err)
-            return (out, "") if out else ([], text)
+            # A PARTIAL read is reported, not silently kept. Page 1 succeeding
+            # and page 2 failing leaves the NEWEST labels missing, and this
+            # function used to return that as `(events, "")` — a degraded
+            # answer wearing a complete one's clothes. Found by `ac-verifier`.
+            if not out:
+                return [], text
+            return out, (f"page {page} of the timeline failed ({text}), so the "
+                         "newest labels were not read and this count is low")
         if not isinstance(payload, list):
-            return (out, "") if out else ([], "unexpected payload")
+            if not out:
+                return [], "unexpected payload"
+            return out, f"page {page} of the timeline was not a list"
         out += payload
         if len(payload) < 100:
             return out, ""
@@ -1604,8 +1627,15 @@ def self_test() -> int:
             failures.append(f"  cycles: the sub-threshold note must say it is a floor, got {low!r}")
         cycle_checks += 1
         high = cycle_note("7", 9, log, 4)
-        if "at least" not in high:
-            failures.append(f"  cycles: the trigger note must say `at least`, got {high!r}")
+        # It used to assert `at least`, which is falsifiable: two pushes during
+        # one unbroken conflict count two under L17's distinct-heads rule, so
+        # the number is not a proven lower bound on REBASES. `ac-verifier`
+        # found the claim; the note now says `episodes` and disclaims the
+        # reading, and this asserts the disclaimer rather than the old word.
+        if "not as a proven" not in high or "episodes" not in high:
+            failures.append(
+                "  cycles: the trigger note must say episodes and disclaim the "
+                f"rebase-count reading, got {high!r}")
         cycle_checks += 1
         degraded = conflict_followup(
             {"number": 42, "headRefOid": "e5", "mergeable": "MERGEABLE"}, log, "t",
@@ -1613,6 +1643,24 @@ def self_test() -> int:
         if "Label history unavailable" not in degraded or "HTTP 403" not in degraded:
             failures.append(
                 f"  cycles: a failed label fetch must be declared, not hidden, got {degraded!r}")
+
+        # Two fixes `ac-verifier` found in the review pass, each the shape
+        # "an advisory line that can break the gate it is advisory to".
+        cycle_checks += 1
+        bad = Path(tmp) / "not-utf8.log"
+        bad.write_bytes(b"42\tabc\t2026-01-01T00:00:00Z\n\xff\xfe not utf-8\n")
+        crashed = conflict_followup(
+            {"number": 42, "headRefOid": "zz", "mergeable": "MERGEABLE"}, bad, "t")
+        if "could not read or record" not in crashed:
+            failures.append(
+                "  cycles: a non-UTF-8 log must be reported, not raised — "
+                "`except OSError` does not catch UnicodeDecodeError, got "
+                f"{crashed!r}")
+        cycle_checks += 1
+        missing = Path(tmp) / "nope" / "deeper.log"
+        if conflict_followup({"number": 42, "headRefOid": "zz",
+                              "mergeable": "MERGEABLE"}, missing, "t"):
+            failures.append("  cycles: a log that does not exist yet must say nothing")
 
         # The label name is `conflict-label.py`'s to define. A rename there
         # would silently empty this inference, so read it rather than trust it.
