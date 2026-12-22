@@ -161,7 +161,10 @@ LABEL = "vuln-watch"
 STALE_AFTER_DAYS = 10
 
 # State lives in the issue body, not in a file: an HTML comment renders as
-# nothing and survives an edit by a human who only wanted to add a sentence.
+# nothing, so there is no external store to keep in step. Note the limit,
+# which review caught the first wording overstating: the STATE survives a
+# human's edit, but `render_body` rewrites the body in full, so a sentence
+# somebody adds to it is erased by the next run that writes.
 SENTINEL = "<!-- vola-vuln-watch:v1 "
 SENTINEL_END = " -->"
 
@@ -264,9 +267,14 @@ def read_state(body: str) -> dict:
     if end == -1:
         return {}
     try:
-        return json.loads(body[start + len(SENTINEL):end])
+        state = json.loads(body[start + len(SENTINEL):end])
     except (ValueError, TypeError):
         return {}
+    # `[]` and `1` are valid JSON and would sail past the except clause, then
+    # raise AttributeError at the first `.get` — turning a mangled issue body
+    # into a run that fails on every scan until a human repairs it. Found in
+    # review.
+    return state if isinstance(state, dict) else {}
 
 
 def render_body(parsed: list[Parsed], scanned_at: str, run_url: str | None) -> str:
@@ -406,6 +414,25 @@ def decide(parsed: list[Parsed], issue: dict | None, scanned_at: str,
     )
 
 
+def writes_allowed(env_ref: str, git_branch: str, default_branch: str) -> bool:
+    """Whether this invocation may write to the shared tracking issue. Pure.
+
+    The shared issue is the one piece of state every run of this script
+    contends for, and `execute` rewrites it in full and can close it. So the
+    rule is positive, not negative: writing is allowed only from the default
+    branch, established by Actions' own `GITHUB_REF_NAME` where there is one
+    and by the checked-out branch otherwise.
+
+    The first version asked the opposite question — "is the ref something
+    other than the default" — which answered NO when the ref was simply
+    unknown, so any local `--report` wrote to the real issue from whatever
+    branch it was on. Found in review, along with the fact that nothing
+    tested this guard at all.
+    """
+    ref = (env_ref or git_branch or "").strip()
+    return ref == default_branch
+
+
 def freshness_verdict(runs: list[dict], landed_at: datetime | None, now: datetime,
                       default_branch: str = "main",
                       stale_after_days: int = STALE_AFTER_DAYS) -> tuple[int, str]:
@@ -446,7 +473,16 @@ def freshness_verdict(runs: list[dict], landed_at: datetime | None, now: datetim
     for r in relevant:
         if r.get("conclusion") != "success":
             continue
-        stamp = r.get("updated_at") or r.get("created_at")
+        # `created_at`, NEVER `updated_at` — the third fail-open review found,
+        # and it was verified against the live API rather than reasoned about:
+        # re-running a workflow run advances `updated_at` and leaves
+        # `created_at` alone (confirmed on a public repo, a run at
+        # `run_attempt: 2`). So "Re-run jobs" on an old scheduled run would
+        # otherwise reset this clock and make a dead cron read alive — for up
+        # to ~40 days, since GitHub only allows re-runs for about 30. Worse,
+        # a re-run scans the OLD commit, so the answer it writes to the
+        # tracking issue is about code that is no longer `main`.
+        stamp = r.get("created_at")
         if not stamp:
             continue
         try:
@@ -499,7 +535,10 @@ def freshness_verdict(runs: list[dict], landed_at: datetime | None, now: datetim
             "passing — this is that difference. Check whether GitHub disabled "
             "the schedule (it does so after 60 days of repository inactivity): "
             "`gh workflow enable vuln-watch.yml`. A hand dispatch will not clear "
-            f"this — only a `schedule` run on {default_branch} will."
+            f"this — only a `schedule` run on {default_branch} will, so if the "
+            "newest scheduled run merely FAILED, re-running it (`gh run rerun "
+            "<id>`) is the quick fix; a re-run keeps its original created_at, "
+            "so it clears this only while that run is itself inside the window."
         )
     return 0, (
         f"the scheduled vulnerability scan last succeeded {days:.1f} days ago "
@@ -561,20 +600,45 @@ def default_branch() -> str:
     return json.loads(POLICY.read_text())["base_branch"]
 
 
+def current_branch() -> str:
+    """The checked-out branch, for the write guard when there is no
+    `GITHUB_REF_NAME` (a local run). Empty if git cannot say."""
+    proc = subprocess.run(["git", "rev-parse", "--abbrev-ref", "HEAD"],
+                          capture_output=True, text=True, cwd=str(ROOT))
+    return proc.stdout.strip() if proc.returncode == 0 else ""
+
+
+def is_tracking_issue(item: dict) -> bool:
+    """Whether this is OUR tracking issue, and nothing else's. Pure.
+
+    Deliberately strict, because the cost of a false positive is not a
+    duplicate — it is destruction. `execute` rewrites this issue's body in
+    full and closes it on a clean scan, so adopting somebody's hand-written
+    ticket because they happened to label it `vuln-watch` would overwrite it
+    and close it as completed. Review probed exactly that against a ticket
+    shaped like #1282 and watched it happen.
+
+    The sentinel is the real identity (this script wrote it). The exact title
+    is accepted too, for the one run between creating the issue and its body
+    being read back. Anything else is somebody else's issue: the worst case
+    then is a second tracking issue, which is noise rather than data loss.
+    """
+    if "pull_request" in item:
+        return False
+    if SENTINEL in (item.get("body") or ""):
+        return True
+    return (item.get("title") or "").strip() == ISSUE_TITLE
+
+
 def find_issue(slug: str) -> dict | None:
     """The tracking issue, newest first, or None.
 
-    The issues endpoint returns pull requests too; anything carrying a
-    `pull_request` key is one and is skipped.
+    The issues endpoint returns pull requests too; `is_tracking_issue` skips
+    them, along with anything this script did not create.
     """
     items = gh(f"/repos/{slug}/issues?labels={LABEL}&state=all&per_page=100") or []
     for item in items:
-        if "pull_request" in item:
-            continue
-        if SENTINEL in (item.get("body") or ""):
-            return item
-    for item in items:
-        if "pull_request" not in item:
+        if is_tracking_issue(item):
             return item
     return None
 
@@ -666,11 +730,13 @@ def run_report(args: argparse.Namespace) -> int:
     # a stranger's attack; it is a collaborator or an agent doing something
     # that looks harmless. The workflow gates the whole job to the default
     # branch, and this refuses to write even if that gate is ever removed.
-    ref = os.environ.get("GITHUB_REF_NAME", "").strip()
-    if ref and ref != default_branch():
-        print(f"ref is {ref!r}, not the default branch — forcing --dry-run: a "
-              "run off the default branch may scan, but may not write to the "
-              "shared tracking issue")
+    branch = default_branch()
+    if not args.dry_run and not writes_allowed(
+            os.environ.get("GITHUB_REF_NAME", ""), current_branch(), branch):
+        print(f"not on {branch} (ref "
+              f"{os.environ.get('GITHUB_REF_NAME') or current_branch() or '?'!r})"
+              " — forcing --dry-run: a run off the default branch may scan, but "
+              "may not write to the shared tracking issue")
         args.dry_run = True
 
     issue = find_issue(slug)
@@ -720,8 +786,12 @@ def run_freshness(_args: argparse.Namespace) -> int:
     # When the workflow last changed on the default branch — None if it is not
     # there at all (the pull request that adds it). The NEWEST commit touching
     # the path, not the oldest: an edit is nearly always somebody fixing the
-    # thing, so re-granting the window is the behaviour you want, and the cost
-    # is bounded by the same ten days.
+    # thing, so re-granting the window is the behaviour you want. Note what
+    # that costs, which an earlier wording here understated: the window is NOT
+    # bounded to ten days overall — any commit touching this file re-grants
+    # it, Dependabot's weekly `github-actions` bumps included. It only applies
+    # while there has never been a scheduled run AT ALL; once one exists the
+    # clock above answers and ignores this entirely.
     commits = gh(f"/repos/{slug}/commits?path={WORKFLOW_FILE}&sha={branch}"
                  f"&per_page=1", allow_status=(404, 422)) or []
     landed_at = None
@@ -863,8 +933,11 @@ exit status 3
     now = datetime(2026, 12, 22, 12, 0, tzinfo=timezone.utc)
 
     def run(when: str, conclusion: str = "success", event: str = "schedule",
-            branch: str = "main") -> dict:
-        return {"conclusion": conclusion, "updated_at": when, "event": event,
+            branch: str = "main", updated: str | None = None) -> dict:
+        # `when` is created_at — the field the clock reads. `updated` defaults
+        # to it and is set separately only by the re-run case below.
+        return {"conclusion": conclusion, "created_at": when,
+                "updated_at": updated or when, "event": event,
                 "head_branch": branch}
 
     fresh = [run("2026-12-20T06:00:00Z")]
@@ -911,6 +984,19 @@ exit status 3
           freshness_verdict([run("2026-12-21T06:00:00Z", event="workflow_dispatch"),
                              run("2026-12-20T06:00:00Z")],
                             long_landed, now)[0] == 0)
+
+    # THE THIRD FAIL-OPEN, also found in review and verified against the live
+    # API: re-running a run advances `updated_at` and leaves `created_at`
+    # alone, so ageing by `updated_at` let somebody revive a dead cron by
+    # pressing "Re-run jobs" on a month-old run.
+    check("re-running an OLD scheduled run does not revive a dead cron",
+          freshness_verdict([run("2026-11-23T06:00:00Z",
+                                 updated="2026-12-21T06:00:00Z")],
+                            long_landed, now)[0] == 1)
+    check("a re-run of a RECENT scheduled run still counts",
+          freshness_verdict([run("2026-12-20T06:00:00Z",
+                                 updated="2026-12-21T06:00:00Z")],
+                            long_landed, now)[0] == 0)
     check("the threshold is the boundary, not a vibe",
           freshness_verdict([run("2026-12-12T13:00:00Z")],
                             long_landed, now)[0] == 0
@@ -929,6 +1015,38 @@ exit status 3
     check("a scan that could not run DOES make the run red",
           decide([Parsed("backend", error="toolchain exploded")], None,
                  at).exit_code == 1)
+
+    # --- the write guard, which nothing tested until review said so ---------
+    check("writes are allowed from the default branch",
+          writes_allowed("main", "", "main")
+          and writes_allowed("", "main", "main"))
+    check("writes are refused from a feature branch",
+          not writes_allowed("some-feature", "", "main")
+          and not writes_allowed("", "h48-scheduled-vuln", "main"))
+    check("an UNKNOWN ref refuses rather than assumes (it is a local run)",
+          not writes_allowed("", "", "main"))
+    check("the env ref wins over the checked-out branch",
+          writes_allowed("main", "some-feature", "main")
+          and not writes_allowed("some-feature", "main", "main"))
+
+    # --- whose issue is it ------------------------------------------------
+    ours_body = {"title": "something a human renamed it to",
+                 "body": render_body(bad, at, None)}
+    check("an issue carrying our sentinel is ours", is_tracking_issue(ours_body))
+    check("an issue with our exact title is ours (the first run after create)",
+          is_tracking_issue({"title": ISSUE_TITLE, "body": "not written yet"}))
+    check("a human's ticket that merely carries the label is NOT ours",
+          not is_tracking_issue({"title": "H99 — something else entirely",
+                                 "body": "mentions vuln-watch in passing"}))
+    check("a pull request is never adopted",
+          not is_tracking_issue({"title": ISSUE_TITLE, "body": "x",
+                                 "pull_request": {}}))
+
+    # --- a mangled body must not wedge every future run -------------------
+    check("valid JSON that is not an object reads as no state",
+          read_state(f"{SENTINEL}[]{SENTINEL_END}") == {}
+          and read_state(f"{SENTINEL}1{SENTINEL_END}") == {}
+          and read_state(f"{SENTINEL}not json{SENTINEL_END}") == {})
 
     # --- the workflow this all depends on ---------------------------------
     if not WORKFLOW_PATH.exists():
@@ -971,6 +1089,29 @@ exit status 3
         check("it scans backend/ and engine/",
               "backend" in uncommented and "engine" in uncommented)
         check("it runs this script's report mode", "--report" in uncommented)
+
+        # `setup-go` is given ONE `go-version-file`, backend's — mirroring
+        # `ci.yml`. The scanned stdlib is therefore backend's directive for
+        # BOTH modules, so if engine's directive ever drifts above it, engine
+        # is scanned against a toolchain it does not build with and the result
+        # is about the wrong standard library. Review raised it; nothing
+        # enforced it, and the whole ticket is about a check that answers a
+        # question nobody re-asked.
+        if "go-version-file: backend/go.mod" in uncommented:
+            def go_directive(path: Path) -> str | None:
+                if not path.exists():
+                    return None
+                found = re.search(r"^go (\d+\.\d+(?:\.\d+)?)\s*$",
+                                  path.read_text(), re.MULTILINE)
+                return found.group(1) if found else None
+
+            api = go_directive(ROOT / "backend/go.mod")
+            eng = go_directive(ROOT / "engine/go.mod")
+            check("both go.mod directives were readable",
+                  api is not None and eng is not None, f"backend {api}, engine {eng}")
+            check("backend/ and engine/ declare the same Go toolchain, so one "
+                  "`go-version-file` is honest for both", api == eng,
+                  f"backend {api} vs engine {eng}")
 
     if failures:
         print("vuln-watch self-test FAILED:")
