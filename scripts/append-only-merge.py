@@ -133,6 +133,24 @@ place — but it is a different shape from the promise above.
     append-only-merge.py %O %A %B %L %P %X %S %Y   (as a git merge driver)
     append-only-merge.py --install                  (write the .git/config entry)
     append-only-merge.py --self-test                (the demonstration suite)
+    append-only-merge.py --locate-conflicts [path]  (where a REAL marker is)
+
+## The hand-resolution path, and the decoy in it (H50, #1287)
+
+**This driver does NOT resolve every `history.md` conflict, and it is not
+supposed to.** The rule above is "base region empty", so a branch that appends
+an entry and then EDITS that entry — to correct something review caught, which
+is routine — breaks the precondition and git correctly leaves markers.
+Measured on PR #1283: commit 1 (a pure append) resolved through the driver;
+commit 3 (an edit to the same entry) conflicted and was resolved by hand.
+
+Hand-resolution then walks into a second trap. `history.md` quotes conflict
+markers as prose, so `grep -c '^<<<<<<<'` answers **2** on a file with exactly
+**one** real marker, and the first match is ~37,000 lines away inside the N63
+entry. `--locate-conflicts` is the answer to "where is it, and am I done":
+it reports only markers OUTSIDE code fences, names the prose ones it ignored,
+and cross-checks its own framing against `git show :2:` when the path is
+unmerged. See the comment above `marker_lines`.
 """
 
 from __future__ import annotations
@@ -767,6 +785,71 @@ def self_test() -> int:
     check("shape: an undated subsection mentioning a date is not a finding",
           history_problems(subsection) == [], str(history_problems(subsection)))
 
+    # ---- 9c. Locating a real marker among quoted ones (H50, #1287) -------
+    # The hand-resolution path. `check_shape` above answers "is the COMMITTED
+    # file clean"; this answers "where is the conflict I am resolving right
+    # now", which is the question a grep gets wrong in this file.
+    #
+    # The fixture carries the decoy in the shape `origin/main` really has it:
+    # a full diff3 hunk at column 0 inside a code fence.
+    fenced_decoy = (
+        "```\n"
+        "<<<<<<< ours          288 lines\n"
+        "||||||| base          ZERO lines\n"
+        "======= theirs        120 lines\n"
+        ">>>>>>>\n"
+        "```"
+    )
+    decoy_only = _doc(["A"], ["gap one"]).replace("prose for A.", fenced_decoy)
+    structural, prose = marker_lines(decoy_only)
+    check("locate: the four fenced markers are prose, not structure",
+          structural == [] and len(prose) == 4, f"{structural} / {prose}")
+    check("locate: the raw grep recipe disagrees, which is the trap",
+          raw_grep_count(decoy_only) == 1)
+    clean_code, clean_lines = conflict_report("fixture.md", decoy_only, None)
+    check("locate: a file holding only decoys reports clean, exit 0",
+          clean_code == 0 and "clean" in clean_lines[0], str(clean_lines))
+    check("locate: it still NAMES the decoys it ignored",
+          any("PROSE" in l for l in clean_lines), str(clean_lines))
+
+    # A genuine conflict, on top of the same decoys. This is the direction a
+    # fence-blind check gets right by accident and a decoy-deleting "fix"
+    # gets right by removing the documentation.
+    real_hunk = (
+        "<<<<<<< HEAD\n## 2026-12-22 — theirs\n=======\n"
+        "## 2026-12-22 — ours\n>>>>>>> branch\n"
+    )
+    conflicted = decoy_only.replace(OPEN_ITEMS, real_hunk + OPEN_ITEMS)
+    structural, prose = marker_lines(conflicted)
+    check("locate: a genuine hunk beside the decoys is found",
+          len(structural) == 3 and len(prose) == 4, f"{structural} / {prose}")
+    dirty_code, dirty_lines = conflict_report("fixture.md", conflicted, None)
+    check("locate: a genuine hunk exits non-zero and says UNRESOLVED",
+          dirty_code == 1 and "UNRESOLVED" in dirty_lines[0], str(dirty_lines))
+    check("locate: the lines it names are the genuine ones, not 41623's shape",
+          all(n > max(prose) for n in structural), f"{structural} / {prose}")
+
+    # Discriminator 2. A fence scan can be fooled by a hunk that contains an
+    # unbalanced number of fence openers, and that is the one direction which
+    # fails silently — a real marker classified as prose. The index
+    # cross-check is what makes it loud. `ours_stage` here is the decoy-only
+    # text, which is exactly what `git show :2:` returns in that situation.
+    mis, mis_lines = conflict_report("fixture.md", conflicted, decoy_only)
+    check("locate: the cross-check agrees when framing is sound",
+          mis == 1 and any("cross-checked against the index" in l for l in mis_lines),
+          str(mis_lines))
+    hidden = decoy_only.replace(OPEN_ITEMS, "```\n" + real_hunk + OPEN_ITEMS)
+    hidden_structural, hidden_prose = marker_lines(hidden)
+    check("locate: an unbalanced fence really does hide a marker from the scan",
+          hidden_structural == [] and len(hidden_prose) == 7,
+          f"{hidden_structural} / {hidden_prose}")
+    hid_code, hid_lines = conflict_report("fixture.md", hidden, decoy_only)
+    check("locate: and the index cross-check catches it anyway",
+          hid_code == 1 and any("CROSS-CHECK DISAGREES" in l for l in hid_lines),
+          str(hid_lines))
+    check("locate: the unterminated fence is reported in the same breath",
+          any("UNTERMINATED" in l for l in hid_lines), str(hid_lines))
+
     # ---- 10. The apparatus can fail --------------------------------------
     # CLAUDE.md's rule: check that a check can go red. Every case above would
     # pass on a driver that always concatenated, EXCEPT the refusals — so the
@@ -1232,8 +1315,7 @@ def check_shape() -> int:
         if not path.exists():
             problems.append(f"{rel}: listed in ATTRIBUTED but missing.")
             continue
-        stray = [i + 1 for i, l in enumerate(_unfenced(path.read_text(encoding="utf-8")))
-                 if l.startswith(("<" * 7, "|" * 7, "=" * 7, ">" * 7))]
+        stray = marker_lines(path.read_text(encoding="utf-8"))[0]
         if stray:
             problems.append(
                 f"{rel}: conflict markers committed at line(s) "
@@ -1257,9 +1339,152 @@ def check_shape() -> int:
         for p in problems:
             print(f"  - {p}", file=sys.stderr)
         return 1
+    # Name the decoys in the PASSING output, not only in a failure. A session
+    # mid-resolution greps for `^<<<<<<<`, gets a non-zero answer on a clean
+    # file, and has nothing telling it which matches are prose (H50, #1287).
+    # Printing the count here means the number it should expect from the raw
+    # grep is produced by the tool rather than copied out of stale prose.
+    decoys = marker_lines((ROOT / HISTORY).read_text(encoding="utf-8"))[1]
     print(f"append-only doc shape: {HISTORY} ends with its gap list; "
-          f"{len(ATTRIBUTED)} docs routed through `{DRIVER_NAME}`.")
+          f"{len(ATTRIBUTED)} docs routed through `{DRIVER_NAME}`; "
+          f"{len(decoys)} fenced marker line(s) are prose"
+          + (f" (first at {decoys[0]})" if decoys else "")
+          + ".")
     return 0
+
+
+# ---------------------------------------------------------------------------
+# Locating a REAL conflict in a file full of quoted ones (H50, #1287)
+# ---------------------------------------------------------------------------
+#
+# `history.md` documents merge conflicts, so it quotes conflict markers. On
+# `origin/main` today there are FOUR column-0 marker lines in it and not one of
+# them is a conflict: lines 41623-41626 are a diff3 hunk inside a code fence in
+# the N63 entry, byte-identical on `origin/main`, and they are permanent
+# documentation that CLAUDE.md's own rules depend on.
+#
+# So `grep -c '^<<<<<<<' docs/decisions/history.md` answers 2 on a CLEAN file
+# and 3 on a conflicted one, and the FIRST match is ~37,000 lines from the real
+# conflict. This is structurally the `## Open items` decoy trap with a
+# different string, and it has the same two properties: only one occurrence is
+# structure, and every repair that describes the trap adds another decoy.
+#
+# Two discriminators, and they are deliberately independent:
+#
+#   1. FENCE-AWARENESS. A marker inside a ``` block is prose. Same rule
+#      `check_shape` already uses, so a decoy costs nothing.
+#   2. THE INDEX. When the path is unmerged, `git show :2:<path>` is the ours
+#      side — which carries the decoys and none of the markers. The number of
+#      fenced markers in the working file must equal the number in that stage.
+#
+# (2) exists because (1) can be fooled: a conflict hunk whose sides contain an
+# unbalanced number of fence openers shifts fence parity for the rest of the
+# file, which can classify a real marker as prose. That is the one direction
+# that fails SILENTLY, and it is the direction this check exists to make loud.
+# `unterminated_fence` catches the odd case; the cross-check catches the even
+# one.
+
+MARKER_PREFIXES = ("<" * 7, "|" * 7, "=" * 7, ">" * 7)
+
+
+def marker_lines(text: str) -> tuple[list[int], list[int]]:
+    """(structural, prose) 1-based line numbers of column-0 conflict markers.
+
+    `prose` is every marker inside a fenced code block — the decoys. A marker
+    line is never blank, so `_unfenced`'s blanking is an exact test for
+    "inside a fence" here.
+    """
+    raw = text.splitlines()
+    outside = _unfenced(text)
+    structural: list[int] = []
+    prose: list[int] = []
+    for i, line in enumerate(raw):
+        if line.startswith(MARKER_PREFIXES):
+            (structural if outside[i] else prose).append(i + 1)
+    return structural, prose
+
+
+def raw_grep_count(text: str, prefix: str = "<" * 7) -> int:
+    """What `grep -c '^<<<<<<<'` would answer — fence-blind, on purpose.
+
+    Printed next to the real answer so the two never silently disagree, the
+    same parity `history_problems` keeps for the `## Open items` recipe.
+    """
+    return sum(1 for l in text.splitlines() if l.startswith(prefix))
+
+
+def _stage_text(rel: str, stage: int) -> str | None:
+    """One conflicted stage of `rel` from the index, or None if not unmerged."""
+    return _git("show", f":{stage}:{rel}")
+
+
+def conflict_report(rel: str, text: str, ours_stage: str | None) -> tuple[int, list[str]]:
+    """(exit code, lines) for one file. Pure, so `--self-test` drives it."""
+    structural, prose = marker_lines(text)
+    opened_at = unterminated_fence(text)
+    out: list[str] = []
+    code = 0
+
+    if structural:
+        code = 1
+        out.append(
+            f"{rel}: UNRESOLVED — {len(structural)} structural marker line(s): "
+            + ", ".join(map(str, structural))
+        )
+    else:
+        out.append(f"{rel}: clean — no structural conflict markers.")
+
+    if prose:
+        out.append(
+            f"  {len(prose)} marker line(s) inside code fences are PROSE and were "
+            f"ignored: {', '.join(map(str, prose))}"
+        )
+        out.append(
+            f"  a raw `grep -c '^<<<<<<<'` answers "
+            f"{raw_grep_count(text)} here; anchor on the tool, not the first match."
+        )
+
+    if opened_at is not None:
+        code = 1
+        out.append(
+            f"  UNTERMINATED code fence opened at line {opened_at}: every marker "
+            "below it reads as prose, so the verdict above is unreliable."
+        )
+
+    if ours_stage is not None:
+        expected = len(marker_lines(ours_stage)[1])
+        if expected != len(prose):
+            code = 1
+            out.append(
+                f"  CROSS-CHECK DISAGREES: `git show :2:{rel}` carries {expected} "
+                f"fenced marker line(s), this working file {len(prose)}. The fence "
+                "scan may be mis-framed (a conflict hunk with unbalanced fences "
+                "does exactly this). Resolve against `git show :2:` / `:3:` "
+                "instead of trusting the line numbers above."
+            )
+        else:
+            out.append(
+                f"  cross-checked against the index: {expected} fenced marker "
+                "line(s) on the ours stage too."
+            )
+    return code, out
+
+
+def locate_conflicts(rels: list[str]) -> int:
+    """`--locate-conflicts`: where the REAL markers are, decoys excluded."""
+    worst = 0
+    for rel in rels or list(ATTRIBUTED):
+        path = ROOT / rel
+        if not path.exists():
+            print(f"{rel}: no such file.", file=sys.stderr)
+            worst = max(worst, 1)
+            continue
+        code, lines = conflict_report(
+            rel, path.read_text(encoding="utf-8"), _stage_text(rel, 2)
+        )
+        worst = max(worst, code)
+        print("\n".join(lines), file=sys.stdout if code == 0 else sys.stderr)
+    return worst
 
 
 def main(argv: list[str]) -> int:
@@ -1267,6 +1492,8 @@ def main(argv: list[str]) -> int:
         return self_test()
     if argv and argv[0] == "--check-shape":
         return check_shape()
+    if argv and argv[0] == "--locate-conflicts":
+        return locate_conflicts(list(argv[1:]))
     if argv and argv[0] == "--check":
         # The `verify`/CI gate: the invariant, then the driver that must keep it.
         return check_shape() or self_test()
