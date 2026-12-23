@@ -3,12 +3,17 @@ import { AppState, type AppStateStatus } from 'react-native';
 /**
  * `AppState.currentState`, narrowed to a value the orchestrators can compare.
  *
- * **Why this exists (N585, SDK 58 / React Native 0.88).** Seven orchestrators
+ * **Why this exists (N585, SDK 58 / React Native 0.88).** Six orchestrators
  * (`sync`, `authResume`, `biometricSync`, `healthConnectSync`, `healthkitSync`,
- * `shareInbox`, and the running-tracking resume) each opened with
+ * `shareInbox`) each opened with
  * `let previous: AppStateStatus = AppState.currentState;`. RN 0.88's generated
  * types type that field as `null | undefined | string` — wider than
- * `AppStateStatus`, and tsc rejects the assignment in all seven.
+ * `AppStateStatus`, and tsc rejects the assignment in all six.
+ *
+ * `lib/hrMonitor/orchestrator.ts` reads the same field and is deliberately NOT
+ * routed through here: it compares it inline (`=== 'active'`) rather than
+ * storing it, so the widened type never needed narrowing there and wrapping it
+ * would add an indirection for no gain.
  *
  * The wider type is the HONEST one, and each of those call sites already said
  * so in a comment: `AppState.currentState` is documented as possibly null at
@@ -17,7 +22,7 @@ import { AppState, type AppStateStatus } from 'react-native';
  * instead of calling `.match` on it — a mistake that is Clerk's own sample code
  * for this pattern. The old `AppStateStatus` annotation was a claim the runtime
  * did not back; this function is the same safety those comments describe, done
- * once and checked rather than restated seven times.
+ * once and checked rather than restated six times.
  *
  * Anything unrecognised — null, undefined, a non-string, or a status a future
  * RN adds — becomes `'unknown'`, which is a real `AppStateStatus` member and is

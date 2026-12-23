@@ -95,7 +95,21 @@ export default function TabLayout() {
   // the URL. One way in names none. The root layout's `unstable_settings`
   // anchor puts `(tabs)` under a cold-started deep link to a pushed screen,
   // and going back from that screen reveals whatever NativeTabs picked on its
-  // own, which is its first route.
+  // own.
+  //
+  // **Under expo-router 58 (N585) that pick is already Today, so the dispatch
+  // below is now a BACKSTOP rather than the thing that decides.**
+  // `createSeededNavigationState` seeds a `(tabs)` route with no nested state
+  // from `initialRouteName ?? routeNames[0]`, this layout declares no anchor,
+  // and `sortRoutes` sorts `index` first. Measured: delete the dispatch and
+  // `tabDefault.test.tsx` still passes 67 of 67 — which is why that file's
+  // precondition no longer guards this and `tabLayout.test.tsx` does.
+  //
+  // It is kept because redundant is not the same as safe to remove: it stops
+  // being redundant the moment `HOME_TAB` is not the `index` file, this layout
+  // gains an anchor, or expo-router changes its seeding — and removing it is a
+  // behaviour change no device run has cleared. Verify on a phone first (cold
+  // deep link to `/goals`, then back) before deleting it.
   //
   // `unstable_settings.initialRouteName` in this file would not change that,
   // and it was measured rather than assumed: `NativeTabsNavigator` (expo-router
