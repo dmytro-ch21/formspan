@@ -25106,9 +25106,14 @@ by `orderRoutesByRouteNames(routes, routeNames)`.
 
 ### A module redirected for types must still be the real module at runtime
 
-`react-native-view-shot` is redirected by a `tsconfig.json` `paths` entry,
-which `jest-expo` also turns into a jest `moduleNameMapper`. A redirect aimed at
-a declaration file leaves the suite green while the module is empty.
+`react-native-view-shot` is redirected by a `tsconfig.json` `paths` entry.
+**All three consumers follow it** — tsc, jest (via `jest-expo`'s `paths` to
+`moduleNameMapper` conversion) and Metro (via `@expo/cli`'s
+`isTsconfigPathsEnabled`, on by default), so the entry governs what the shipped
+app runs, not only what the types and tests see. Aimed at a declaration file it
+leaves the suite green while the module is empty under jest; Metro drops a
+`.d.ts` target and falls back, so that variant would have been invisible outside
+the test suite.
 
 - **Happy path**: share a session card (`components/SessionShare.tsx`) and a
   meal card. An image is produced and the share sheet opens with it.
@@ -25122,7 +25127,7 @@ a declaration file leaves the suite green while the module is empty.
 
 ### Resume behaviour after the AppState type widened
 
-`AppState.currentState` is now `null | undefined | string`, and seven
+`AppState.currentState` is now `null | undefined | string`, and six
 orchestrators (sync, auth resume, biometric, Health Connect, HealthKit, share
 inbox) read it to decide whether the app "was away". `lib/appState.ts` maps an
 unrecognised value to `'unknown'`, which is deliberately not a was-away state.

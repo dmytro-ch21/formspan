@@ -79531,9 +79531,11 @@ RN 0.88 promotes its Flow-derived `types_generated/` over the hand-written
   `lib/hostRefs.ts` carries the one alias that appears in more than one file;
   `ScrollView` and `TextInput` occur in one file each and are spelled inline, on
   purpose, so a reader meets the real type rather than a second indirection.
-- **`AppState.currentState` is now `null | undefined | string`.** Seven
+- **`AppState.currentState` is now `null | undefined | string`.** Six
   orchestrators assigned it straight into an `AppStateStatus`. `lib/appState.ts`
-  replaces all seven with one validated narrowing. It COMPARES against the known
+  replaces all six with one validated narrowing. (`lib/hrMonitor/orchestrator.ts`
+  reads the same field and is deliberately left alone — it compares inline
+  rather than storing, so nothing needed narrowing there.) It COMPARES against the known
   set rather than trusting the string, and anything unrecognised becomes
   `'unknown'` — which is deliberately not a "was away" state, so resume
   behaviour on startup is unchanged.
@@ -79594,12 +79596,53 @@ was still being pulled in from three importers. Measured in that order.
 were confirmed to be genuinely enforced rather than a silent `any` by passing
 `format: 'NOT_A_FORMAT'` and watching tsc reject it against the real union.
 
-**Metro was never affected, and that was measured rather than argued.** An
-`expo export` with the `paths` entry aimed at a file that does not exist
-produced a BYTE-IDENTICAL bundle — same content hash, still containing
-`RNViewShot` and `releaseCapture`. Metro resolves the package itself and never
-reads `paths`; a grep of all of `node_modules` for `tsconfigPaths` returns
-nothing. So only tsc and jest are in scope.
+**Metro reads this entry too, and the first version of this entry said it did
+not.** That claim was wrong, it was caught in review, and the way it was wrong
+is worth more than the upgrade: **the control could not fail.**
+
+The original experiment aimed the `paths` target at a file that does not exist
+and compared bundles, which came back byte-identical — same content hash, real
+implementation still present. The conclusion drawn was "Metro ignores `paths`".
+The actual explanation is that **Expo's resolver falls back to normal
+resolution when a `paths` target is missing**, so the negative case silently
+degraded into the positive case. Two identical bundles proved only that the
+resolver had ignored the entry, which is the one thing the experiment was not
+asking about.
+
+Re-measured by source map, with the entry disabled by its KEY instead of by
+breaking its target — so the negative case is a real negative:
+
+- entry present: `lib/index.js`, `lib/RNViewShot.js`, `lib/specs/NativeRNViewShot.js`
+- key renamed, target left in place: `src/index.tsx`, `src/RNViewShot.ts`, `src/specs/NativeRNViewShot.ts`
+- key restored: back to `lib/`
+
+So the bundles DO differ, the control can fail in both directions, and only now
+does agreement mean anything. `@expo/cli` enables this by default —
+`isTsconfigPathsEnabled: exp.experiments?.tsconfigPaths ?? true` — which is also
+the only reason this app's own `@/*` imports resolve, and should have been the
+tell. (The accompanying "grep of `node_modules` for `tsconfigPaths` returns
+nothing" was simply a bad grep, and a second piece of absent evidence read as
+positive evidence, which CLAUDE.md already names: **absence is not evidence**.)
+
+**This is a new entry for the "Verify that a check can fail" catalogue, and a
+nastier shape than most of the eleven already there.** Those are mostly
+apparatus that never engaged — a filter that matched nothing, a mutation that
+never applied. This one engaged perfectly and measured the wrong question: a
+control whose negative case *degrades into the positive case* by design, because
+the system under test treats "broken configuration" as "no configuration". Any
+experiment that disables a feature by corrupting its input rather than removing
+its trigger has this bug available to it, and pointing a `paths` entry at a file
+is the obvious way to run this particular experiment. **Disable by the key, not
+by the target.**
+
+The practical consequence for the code is the opposite of the original claim,
+and it matters: all THREE consumers follow this line, so it governs what the
+shipped app runs. Expo's resolver drops a `.d.ts` target and falls back, so the
+`lib/index.d.ts` variant broke jest ONLY — Metro would have kept bundling the
+real module, and the breakage would have been invisible outside the test
+suite. Low runtime risk either way, since `lib/` is the compiled form of `src/`
+and `captureRef` differs only in type syntax and formatting; the hazard is a
+later editor trusting "tsc and jest only" and aiming this entry at a stub.
 
 ### The tab bar did not change; the test was reading the wrong array
 
@@ -79611,10 +79654,46 @@ declaration order, `state.routes` now leads with the URL's own route.
 expo-router 58 added `orderRoutesByRouteNames(routes, routeNames)` for exactly
 this divergence, and `NativeBottomTabsNavigator`'s `useVisibleTabsWithRedirect`
 calls it. So the visible bar still reads Food, Progress, Today, Plan, You, and
-Today is still focused. The test now reads `routeNames`, the array the bar is
-actually built from. Mutation-verified both ways: moving Today back to first in
-`lib/tabs.ts` still reddens it (an assertion failure, not a compile error), and
-the restore was confirmed by re-running rather than by grepping the file.
+Today is still focused. For the BAR-ORDER question, `routeNames` is the right
+array to read, and the test now reads it.
+
+**But "the test was reading the wrong array" is too kind to the change, and
+review caught the rest of it.** That precondition was not only describing the
+bar — it was establishing that Today is focused BECAUSE of the production pin
+(`navigation.dispatch(jumpToHome(tabs.key))` in `app/(tabs)/_layout.tsx`) rather
+than because of its position. Under SDK 57 that premise held: F70 recorded
+`/goals` then back landing on `/food` with the pin removed. **Under expo-router
+58 it does not.** Measured: with the pin deleted outright, `tabDefault.test.tsx`
+still passes 67 of 67, because `index` is now first in the router the app
+builds, so the cold deep-link cases pass by POSITION. The precondition's old
+title — "puts Food, not Today, first in the router the app actually builds" —
+had become false, and rewriting it to read `routeNames` made it pass without
+restoring what it was for.
+
+Where that leaves things, stated rather than left implicit:
+
+- **The pin stays in this PR.** Reading the source, it is now redundant for the
+  current routes: `createSeededNavigationState.js` seeds a `(tabs)` route with
+  no nested state from `initialRouteName ?? routeNames[0]`, the tabs layout
+  declares no anchor, and `sortRoutes.js` sorts `index` first — so the framework
+  itself picks Today and the pin's `JUMP_TO` targets the already-focused tab.
+  Redundant is not the same as safe to delete: removing it is a behaviour change
+  with no device evidence behind it, and it stops being redundant the moment
+  `HOME_TAB` is not the `index` file, the layout gains an anchor, or
+  expo-router changes its seeding. It is a backstop now, and the comments say so.
+- **The pin is still covered by a test** — `tabLayout.test.tsx` goes red without
+  it (1 failed, 10 passed). It is `tabDefault.test.tsx` that stopped guarding it,
+  not the suite.
+- **The deep-link case is now a device check**, listed with the other evidence
+  items: force-quit, open `vola://goals`, go back, confirm Today. That is the
+  path the harness can no longer distinguish.
+
+Mutation-verified, and the first mutation was not sharp enough: moving Today to
+first in `lib/tabs.ts` does redden it (3 failed, 64 passed) but the failures come
+from `expect(TABS[0].name)`, not from the `routeNames` assertion. Swapping
+Progress and Plan is what exercises that line — 5 failures across `tabDefault`
+and `tabBar`, the precondition among them, on both platforms. Restores confirmed
+by re-running, never by grepping.
 
 Two other expo-router 58 breaks, less interesting: `global-state/router-store`
 was deleted in favour of `global-state/navigationRef`, and `renderRouter` is

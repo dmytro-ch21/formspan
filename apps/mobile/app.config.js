@@ -339,11 +339,18 @@ module.exports = () => ({
           //
           // The replacement is verified rather than assumed, because what it
           // guards is a launch crash: a prebuild from THIS config writes
-          // UIApplicationSceneManifest into Info.plist with Expo's own
-          // EXExpoAppSceneDelegate, and the generated AppDelegate conforms to
-          // ExpoReactNativeFactoryProvider — the same two things N581's flag
-          // used to patch in by hand. Re-measure before removing anything else
-          // here; only a device launch proves the whole chain.
+          // UIApplicationSceneManifest into Info.plist and generates
+          // SceneDelegate.swift (`class SceneDelegate: ExpoAppSceneDelegate`),
+          // with the AppDelegate conforming to ExpoReactNativeFactoryProvider —
+          // the same two things N581's flag used to patch in by hand.
+          //
+          // Note the delegate CLASS differs, and an earlier draft of this
+          // comment had it backwards: the SDK 57 flag pointed
+          // UISceneDelegateClassName at Expo's own EXExpoAppSceneDelegate,
+          // whereas the SDK 58 template points it at
+          // $(PRODUCT_MODULE_NAME).SceneDelegate — the app's own subclass.
+          // Re-measure before removing anything else here; only a device launch
+          // proves the whole chain.
         },
       ],
     ],

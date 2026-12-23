@@ -456,12 +456,38 @@ describe.each(['ios', 'android'] as const)('on %s', (os) => {
     mockOS = os;
   });
 
-  describe('the precondition every test below relies on', () => {
-    // If Today were first again, every test in this file would pass by position
-    // and prove nothing. So the router's own first route is asserted, not just
-    // the array. `tabRouteNames` reads `routeNames` — see its comment for why
-    // `state.routes` stopped answering this question under SDK 58.
-    it('puts Food, not Today, first in the router the app actually builds', async () => {
+  describe('the tab bar declared order', () => {
+    // **Read what this does and does NOT establish, because it changed under
+    // SDK 58 (N585) and the old wording outlived the fact.**
+    //
+    // It used to be titled "puts Food, not Today, first in the router the app
+    // actually builds", and it was load-bearing: on SDK 57 the router really
+    // did order Food first, so Today being focused below could only have come
+    // from the production pin (`jumpToHome` in `app/(tabs)/_layout.tsx`) and
+    // never from position. F70 measured that directly — with the pin removed,
+    // `/goals` then back landed on `/food`.
+    //
+    // **expo-router 58 ended that.** `createSeededNavigationState` seeds a
+    // `(tabs)` route that has no nested state from `initialRouteName ??
+    // routeNames[0]`, this layout declares no anchor, and `sortRoutes` sorts
+    // `index` first — so the framework now picks Today by filename. Measured:
+    // delete the pin and every test in this file still passes, 67 of 67. The
+    // cold-start cases below therefore pass by POSITION now, and this block can
+    // no longer tell you otherwise.
+    //
+    // What it still genuinely asserts is the DECLARED order the visible bar is
+    // built from. `tabRouteNames` reads `routeNames` because
+    // `useVisibleTabsWithRedirect` renders
+    // `orderRoutesByRouteNames(routes, routeNames)`; `state.routes` now leads
+    // with the URL's own route and answers a different question. Mutation-check
+    // it by SWAPPING TWO TABS (Progress and Plan, say) rather than by moving
+    // Today — moving Today reddens `expect(TABS[0].name)` instead, which is a
+    // different assertion and leaves this line unexercised.
+    //
+    // **What now guards the pin is `tabLayout.test.tsx`**, which does go red
+    // without it. The deep-link path this block used to cover is a device
+    // check: force-quit, open `vola://goals`, go back, expect Today.
+    it('declares Food, Progress, Today, Plan, You, in that order', async () => {
       expect(TABS[0].name).toBe('food');
       const app = await open('/');
       expect(app.tabRouteNames()).toEqual(['food', 'progress', 'index', 'workouts', 'you']);

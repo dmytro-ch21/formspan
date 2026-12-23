@@ -200,7 +200,10 @@ export const HOME_TAB = 'index' satisfies (typeof TABS)[number]['name'];
  * created the tab route named a tab (`params.screen`) or carried nested state
  * (`params.state`), as `router.replace('/')` after sign-in does. Anything else
  * is the root layout's `(tabs)` anchor sitting under a pushed screen, and there
- * NativeTabs would pick `TABS[0]`.
+ * the tab navigator picks for itself. On SDK 57 that pick was `TABS[0]` (Food);
+ * under expo-router 58 (N585) `sortRoutes` puts `index` first and it already
+ * picks Today, so `_layout.tsx`'s `jumpToHome` dispatch is now a backstop — see
+ * the comment there for why it is kept rather than deleted.
  *
  * Measured in `__tests__/app/tabDefault.test.tsx` against the real router, which
  * is also where the cases that must NOT be overridden are held: a deep link to
