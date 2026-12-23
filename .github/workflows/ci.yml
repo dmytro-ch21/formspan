@@ -150,7 +150,58 @@ jobs:
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.7.0 ./...
 
       - name: Build Docker image
+        id: docker_build
         run: docker build -f Dockerfile -t vola-api:ci .
+
+      # H51 (#1288). An EOL Alpine branch goes QUIET, not loud: its secdb stops
+      # publishing fixes, so the vulnerability scan below keeps printing zero
+      # while the packages age. `backend/Dockerfile` sat eight months past
+      # 3.20's EOL and nothing noticed. A vulnerability count cannot catch
+      # that; only a question about which BRANCH the image is on can.
+      #
+      # These two steps read Trivy's own `Metadata.OS` for the image just built
+      # and compare that branch against Alpine's published EOL dates (vendored
+      # in `scripts/alpine-eol.json`). Trivy is excellent at saying which OS an
+      # image IS; it is only its hardcoded EOL table that lags — measured, it
+      # ends at 3.23, so `--exit-on-eol` is inert for the 3.24 this repo ships
+      # (the next step's comment has the measurement).
+      #
+      # Reading the SCAN rather than the Dockerfile is deliberate. Four review
+      # rounds found NINE ways a `FROM`-line parser diverged from Docker's own
+      # lexer, ending with `syntax=` directives, which select a different
+      # BuildKit frontend and so cannot be parsed at all, only refused. The
+      # scan also asks the finished artefact what it is rather than deriving
+      # it, so it stays correct for a tag carrying no branch (`alpine:latest`),
+      # a base substituted through an ARG, or a base swapped to another distro.
+      #
+      # This is a SECOND Trivy invocation on the same image, deliberately and
+      # not by accident: the vulnerability DB is cached between the two, and
+      # keeping them separate means the gating scan below never depends on this
+      # check's parsing. Folding them together would make a bug in the EOL
+      # check able to break the CVE gate, which is the hazard the `if:` below
+      # exists to prevent, arriving from the other direction.
+      - name: Trivy report for the base-image EOL check (JSON)
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: vola-api:ci
+          format: json
+          output: trivy-image.json
+          exit-code: "0"
+          # Only `Metadata.OS` is read from this report, so the default
+          # scanner set (which includes secret scanning) is wasted work.
+          scanners: vuln
+
+      # `working-directory: .` is REQUIRED, not defensive: this job sets
+      # `defaults.run.working-directory: backend`, so without it `python3
+      # scripts/...` resolves under `backend/` and dies with "can't open file"
+      # — a non-zero exit that proves nothing, which is precisely the apparatus
+      # failure this check is about. `trivy-image.json` is written by a `uses:`
+      # step, which job defaults do not touch, so it lands at the workspace
+      # root and is read from there. (`check-api-tests.py` above needs the same
+      # line for the same reason.)
+      - name: Base image is still a supported Alpine branch
+        working-directory: .
+        run: python3 scripts/check-base-image-eol.py --from-scan trivy-image.json
 
       # N166 (#543). Scans the image just built, not a registry pull, so
       # there is nothing new to configure — Railway deploys this exact image.
@@ -175,9 +226,31 @@ jobs:
       # removing it would surface nothing. An EOL branch goes QUIET, not
       # loud, and this step keeps printing zero while its packages age. The
       # guard against that is keeping the base supported (see
-      # `backend/Dockerfile`), not tuning this filter. Trivy's
-      # `--exit-on-eol` would make it loud and is not wired up yet.
+      # `backend/Dockerfile`), not tuning this filter.
+      #
+      # H51 (#1288): Trivy's `--exit-on-eol` was the obvious candidate for that
+      # guard and was MEASURED AND REJECTED — it is inert for the tag this repo
+      # ships. Trivy v0.70.0 (the version `trivy-action@v0.36.0` pins) carries
+      # an `eolDates` map ending at 3.23, and treats a version missing from it
+      # as supported: `alpine:3.24` scans to `WARN This OS version is not on
+      # the EOL list` and exit 0, while `alpine:3.20` gives `ERROR Detected EOL
+      # OS` and exit 1. Green from that flag would therefore mean "Trivy has
+      # not heard of this branch", which reads exactly like "supported". The
+      # EOL question is asked instead by the two steps above, against Alpine's
+      # own releases.json, which does know about 3.24.
+      # H51 (#1288): gated on the BUILD, not on step order. By default a failed
+      # step skips every later one, so the EOL check above — which sits in
+      # front of this one — would switch this scan OFF in the exact state that
+      # most needs it: an end-of-life base is one whose vulnerabilities have
+      # become permanent, and H49's whole finding was that they stop being
+      # reported. The job still goes red either way, but "the gate is red" and
+      # "the gate ran" are different facts. A new gate must never be able to
+      # disable an older one — especially a new gate with nine defects found in
+      # it during review, where a tenth causing a spurious failure would
+      # silently suppress a working CVE scan. So this runs whenever there is an
+      # image to scan, whatever the EOL check concluded, and both report.
       - name: Container vulnerability scan (Trivy)
+        if: ${{ !cancelled() && steps.docker_build.outcome == 'success' }}
         uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: vola-api:ci
@@ -581,6 +654,17 @@ jobs:
       # "PascalCase the package name" heuristic would have been wrong on two
       # dependencies already in this repo (`expo-constants` ships
       # `EXConstants`, `expo-dev-client` ships its own literal name).
+      # H51 (#1288). The REAL base-image gate lives in the `backend` job, since
+      # it reads a Trivy scan of the image that job builds. This runs the same
+      # script's self-test, which needs no Docker and no network: the decision
+      # logic, including the process-level exit codes CI actually reads.
+      #
+      # It is here because moving the gate into `backend` silently took the
+      # self-test out of CI altogether, and `check-verify-chain` only checks
+      # the CI-to-`verify` direction, so nothing noticed. Found in review.
+      - name: Base-image EOL check self-test
+        run: python3 scripts/check-base-image-eol.py --self-test
+
       - name: Native dependency guard self-test
         run: python3 scripts/check-native-deps.py --self-test
 
