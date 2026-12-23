@@ -25154,4 +25154,17 @@ prebuild confirms the manifest and the Swift; only a device confirms the launch.
 - Background and foreground once. No `dyld` "Symbol not found" abort, which is
   what a native/JS version mismatch looks like under a development build.
 - A TestFlight build produced after the upgrade processes successfully (the EAS
-  image and the iOS target both moved).
+  image and the iOS target both moved). Watch the build log's "Spin up build
+  environment" step for `macos-tahoe-26.6-xcode-27.1` — the `sdk-58` alias is
+  documented but has never been exercised from this repo, and an unknown-image
+  error would surface there.
+- Open a finished session and share its card: the image is correctly drawn **at
+  the expected pixel size**, not blank, cropped or wrongly scaled.
+- Look closely at the tab bar icons: each rasterises at the correct size and is
+  crisp, not soft or doubled.
+
+  Those last two are both `react-native-view-shot` paths. It jumped a major
+  version (5.1.0 to 6.1.1), its module resolution is redirected by a
+  `tsconfig.json` `paths` entry that Metro also honours, and EVERY jest test
+  that touches it mocks it — so the suite says nothing about either, by
+  construction.
