@@ -1662,6 +1662,47 @@ def self_test() -> int:
                               "mergeable": "MERGEABLE"}, missing, "t"):
             failures.append("  cycles: a log that does not exist yet must say nothing")
 
+        # **The WIRING, end to end, through `conflict_followup` itself.**
+        # Every check above calls `count_cycles` or `label_windows` directly,
+        # so replacing `windows = label_windows(events or [])` with
+        # `windows = []` in `conflict_followup` — which removes the entire
+        # H50 inference from the real output — left the suite GREEN. Found by
+        # `ac-verifier`, and on a ticket about a feature that silently fails
+        # to fire it is the one gap worth closing on principle. These drive
+        # the function, not its parts.
+        cycle_checks += 1
+        wired_log = Path(tmp) / "wired.log"
+        wired_events = [
+            {"event": "labeled", "id": 1, "created_at": "2026-01-01T00:00:00Z",
+             "label": {"name": NEEDS_REBASE_LABEL}},
+            {"event": "unlabeled", "id": 2, "created_at": "2026-01-02T00:00:00Z",
+             "label": {"name": NEEDS_REBASE_LABEL}},
+            {"event": "labeled", "id": 3, "created_at": "2026-01-03T00:00:00Z",
+             "label": {"name": NEEDS_REBASE_LABEL}},
+        ]
+        wired = conflict_followup(
+            {"number": 77, "headRefOid": "aa", "mergeable": "MERGEABLE"},
+            wired_log, "2026-01-04T00:00:00Z", wired_events)
+        if "2" not in wired or "conflict cycle" not in wired:
+            failures.append(
+                "  cycles: conflict_followup must report the 2 episodes its "
+                f"label events describe, with no observations at all, got {wired!r}")
+        cycle_checks += 1
+        if conflict_followup({"number": 77, "headRefOid": "aa",
+                              "mergeable": "MERGEABLE"},
+                             wired_log, "2026-01-04T00:00:00Z", []):
+            failures.append(
+                "  cycles: with no events and no observations conflict_followup "
+                "must say nothing")
+        cycle_checks += 1
+        degraded_wired = conflict_followup(
+            {"number": 77, "headRefOid": "aa", "mergeable": "CONFLICTING"},
+            wired_log, "2026-01-04T00:00:00Z", [], "HTTP 502")
+        if "HTTP 502" not in degraded_wired or "observations only" not in degraded_wired:
+            failures.append(
+                "  cycles: a failed label fetch must be disclosed in the line "
+                f"itself, got {degraded_wired!r}")
+
         # The label name is `conflict-label.py`'s to define. A rename there
         # would silently empty this inference, so read it rather than trust it.
         cycle_checks += 1
