@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import { AppState, type AppStateStatus } from 'react-native';
 
+import { currentAppState } from './appState';
 import { listShareInbox } from './shares';
 import type { TokenGetter } from './useAuthToken';
 
@@ -189,7 +190,7 @@ export function publishShareInboxCount(n: number): void {
  */
 export function startShareInboxOrchestrator(): () => void {
   appStateSub?.remove();
-  let previous: AppStateStatus = AppState.currentState;
+  let previous: AppStateStatus = currentAppState();
   appStateSub = AppState.addEventListener('change', (next) => {
     const wasAway = previous === 'background' || previous === 'inactive';
     const returned = wasAway && next === 'active';

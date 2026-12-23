@@ -1,5 +1,6 @@
 import { AppState, type AppStateStatus } from 'react-native';
 
+import { currentAppState } from './appState';
 import {
   computeSessionMetrics,
   coverageFromLedger,
@@ -715,7 +716,7 @@ let appStateSub: { remove: () => void } | null = null;
  */
 export function startBiometricSyncOrchestrator(): () => void {
   appStateSub?.remove();
-  let previous: AppStateStatus = AppState.currentState;
+  let previous: AppStateStatus = currentAppState();
   appStateSub = AppState.addEventListener('change', (next) => {
     const wasAway = previous === 'background' || previous === 'inactive';
     const returned = wasAway && next === 'active';

@@ -13,6 +13,7 @@ import { vola } from '@/constants/Colors';
 import { Radius, Spacing } from '@/constants/Spacing';
 import { Typography } from '@/constants/Typography';
 import { useAccent } from '@/lib/AccentProvider';
+import type { ViewInstance } from '@/lib/hostRefs';
 import type { GuideEntry } from '@/lib/setGuide';
 
 /**
@@ -106,7 +107,7 @@ export function OptionSelect({
   testID?: string;
 }) {
   const accent = useAccent();
-  const ref = useRef<RNView>(null);
+  const ref = useRef<ViewInstance>(null);
   const [anchor, setAnchor] = useState<Anchor | null>(null);
   const [guide, setGuide] = useState<GuideEntry | null>(null);
 

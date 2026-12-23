@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, type AppStateStatus } from 'react-native';
 
+import { currentAppState } from './appState';
+
 /**
  * N190 / issue #607 — "the app signs the athlete out when the phone locks".
  *
@@ -108,7 +110,7 @@ export function useResumeSignOutGuard(
     // (and is not guaranteed to be a string under jest), so a `.match` on it
     // throws; that mistake is Clerk's own sample code for this exact pattern,
     // and this file exists partly to not repeat it.
-    let previous: AppStateStatus = AppState.currentState;
+    let previous: AppStateStatus = currentAppState();
     const sub = AppState.addEventListener('change', (next) => {
       const wasAway = previous === 'background' || previous === 'inactive';
       const returned = wasAway && next === 'active';

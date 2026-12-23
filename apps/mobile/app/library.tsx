@@ -1200,7 +1200,7 @@ export default function LibraryScreen() {
           ListEmptyComponent={
             // Only claim the catalog is empty once we've actually seen a
             // successful response. Before that, silence beats a wrong answer.
-            error || !everLoaded ? null : (
+            error || !everLoaded ? undefined : (
               <Text style={styles.muted} testID="library-empty">
                 {isFiltered ? 'Nothing matches this filter.' : 'Nothing here yet.'}
               </Text>

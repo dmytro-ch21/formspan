@@ -268,10 +268,10 @@ export default function AddExerciseToSessionScreen() {
                   restriction, and the whole catalog is one scroll below. */}
               <Text style={styles.sectionLabel}>Everything else — all {sport} exercises</Text>
             </View>
-          ) : null
+          ) : undefined
         }
         ListEmptyComponent={
-          !everLoaded || error ? null : <Text style={styles.muted}>No matching exercises.</Text>
+          !everLoaded || error ? undefined : <Text style={styles.muted}>No matching exercises.</Text>
         }
         renderItem={({ item }) => <Row item={item} />}
       />

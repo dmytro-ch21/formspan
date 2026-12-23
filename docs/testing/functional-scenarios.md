@@ -25074,3 +25074,97 @@ No native rebuild is needed.
   `TestAnOutageAndAnExhaustedAllowanceAreDistinguishableByCode`.
 - **Not reachable:** the real endpoint at a real cap, and how the cap line and
   the refusal read together on a phone. Those need a device.
+
+
+## N585 — Expo SDK 58, and the invariants an SDK upgrade can move silently (#1279)
+
+An SDK upgrade adds no screen and no endpoint, so most of this file's usual
+shape does not apply. What it does is move the ground under invariants that
+already have scenarios elsewhere — and two of those moved measurably in this
+one. These are the checks that would have caught them.
+
+### The tab bar's order is a property of the bar, not of navigation state
+
+N580 fixed Today into the centre of the tab bar; F68 and F70 depend on which tab
+is focused on launch. Under expo-router 58, `state.routes` is seeded with the
+URL's own route FIRST, so a test asserting order against `state.routes` now
+reads `index` first even though the rendered bar is unchanged. The bar is built
+by `orderRoutesByRouteNames(routes, routeNames)`.
+
+- **Happy path**: cold-launch the app with no deep link. The tab bar reads
+  Food, Progress, Today, Plan, You, left to right, with Today centred and
+  focused.
+- **Deep link**: launch directly at a non-Today tab (e.g. `/food`). The bar's
+  ORDER is unchanged — Food, Progress, Today, Plan, You — and only the focused
+  tab differs. This is the case that diverges from `state.routes`, so it is the
+  one worth asserting on screen rather than in state.
+- **Edge**: launch at a pushed screen over a tab (F70's case). Order unchanged;
+  back behaviour still per F70.
+- **Regression guard**: any assertion about visible tab order reads
+  `routeNames`, never `state.routes`. A test that reads the latter passes and
+  fails for reasons unrelated to what the athlete sees.
+
+### A module redirected for types must still be the real module at runtime
+
+`react-native-view-shot` is redirected by a `tsconfig.json` `paths` entry.
+**All three consumers follow it** — tsc, jest (via `jest-expo`'s `paths` to
+`moduleNameMapper` conversion) and Metro (via `@expo/cli`'s
+`isTsconfigPathsEnabled`, on by default), so the entry governs what the shipped
+app runs, not only what the types and tests see. Aimed at a declaration file it
+leaves the suite green while the module is empty under jest; Metro drops a
+`.d.ts` target and falls back, so that variant would have been invisible outside
+the test suite.
+
+- **Happy path**: share a session card (`components/SessionShare.tsx`) and a
+  meal card. An image is produced and the share sheet opens with it.
+- **Edge / errors**: the capture fails (permission denied, out of memory). The
+  failure surfaces as a handled error, not a crash — `lib/tabIconRaster.tsx`
+  already has the `err` path.
+- **Regression guard**: `lib/__tests__/viewShotResolution.test.ts` asserts the
+  real `captureRef` and `releaseCapture` are functions, deliberately unmocked.
+  This is the only check that can see the redirect pointing at something that is
+  not a module; every other test of this feature mocks it.
+
+### Resume behaviour after the AppState type widened
+
+`AppState.currentState` is now `null | undefined | string`, and six
+orchestrators (sync, auth resume, biometric, Health Connect, HealthKit, share
+inbox) read it to decide whether the app "was away". `lib/appState.ts` maps an
+unrecognised value to `'unknown'`, which is deliberately not a was-away state.
+
+- **Happy path**: background the app for a minute, foreground it. Sync runs,
+  auth resumes, nothing is logged twice.
+- **Edge**: cold launch, where `currentState` can be null before the first
+  event. No spurious "returned from background" work fires on startup.
+- **Edge**: background during an in-flight sync, then foreground. One sync
+  cycle, not two.
+
+### The launch path itself (device only — no test reaches it)
+
+SDK 58 adopts the UIKit scene life cycle from the project template rather than
+through N581's `ios.enableSceneSupport` patch, and the generated delegate class
+differs (`SceneDelegate` rather than Expo's `EXExpoAppSceneDelegate`). A
+prebuild confirms the manifest and the Swift; only a device confirms the launch.
+
+- Install on a real phone (16 Pro Max / 14 Pro Max) and launch from cold. The
+  app reaches Today without the iOS 27 `EXC_BREAKPOINT` in
+  `__UIApplicationEvaluateRuntimeIssueForNoSceneLifecycleAdoption`.
+- Sign in against the existing backend. Training history is intact — the upgrade
+  must not disturb the Clerk key / API pairing N582 depends on.
+- Background and foreground once. No `dyld` "Symbol not found" abort, which is
+  what a native/JS version mismatch looks like under a development build.
+- A TestFlight build produced after the upgrade processes successfully (the EAS
+  image and the iOS target both moved). Watch the build log's "Spin up build
+  environment" step for `macos-tahoe-26.6-xcode-27.1` — the `sdk-58` alias is
+  documented but has never been exercised from this repo, and an unknown-image
+  error would surface there.
+- Open a finished session and share its card: the image is correctly drawn **at
+  the expected pixel size**, not blank, cropped or wrongly scaled.
+- Look closely at the tab bar icons: each rasterises at the correct size and is
+  crisp, not soft or doubled.
+
+  Those last two are both `react-native-view-shot` paths. It jumped a major
+  version (5.1.0 to 6.1.1), its module resolution is redirected by a
+  `tsconfig.json` `paths` entry that Metro also honours, and EVERY jest test
+  that touches it mocks it — so the suite says nothing about either, by
+  construction.

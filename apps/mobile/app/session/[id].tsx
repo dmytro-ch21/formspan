@@ -2,7 +2,7 @@ import { useAuth } from '@clerk/clerk-expo';
 import { request as requestSync } from '@/lib/sync';
 import { useSessionVo2Max } from '@/lib/useSessionVo2Max';
 import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ComponentRef } from 'react';
 import { ActivityIndicator, Alert, StyleSheet, TextInput } from 'react-native';
 
 import {
@@ -3440,7 +3440,7 @@ function Field({
 }) {
   const [text, setText] = useState(() => value?.toString() ?? '');
   const lastSeen = useRef(value);
-  const inputRef = useRef<TextInput>(null);
+  const inputRef = useRef<ComponentRef<typeof TextInput>>(null);
   const ensureVisible = useEnsureVisible();
 
   if (value !== lastSeen.current) {

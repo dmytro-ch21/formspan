@@ -399,7 +399,7 @@ export default function SessionHistoryScreen() {
                   <Text style={styles.muted}>Try clearing the search or a filter.</Text>
                 )}
               </RNView>
-            ) : null
+            ) : undefined
           }
           ListFooterComponent={
             items !== null && !offline && items.length < total ? (
@@ -415,7 +415,7 @@ export default function SessionHistoryScreen() {
                   {loadingMore ? 'Loading…' : `Show older (${total - items.length} more)`}
                 </Text>
               </Pressable>
-            ) : null
+            ) : undefined
           }
           testID="session-history-list"
         />

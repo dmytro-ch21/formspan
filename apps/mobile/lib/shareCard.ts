@@ -1,7 +1,9 @@
 import * as Sharing from 'expo-sharing';
 import { captureRef, releaseCapture } from 'react-native-view-shot';
-import { PixelRatio, Platform, type View } from 'react-native';
+import { PixelRatio, Platform } from 'react-native';
 import type { RefObject } from 'react';
+
+import type { ViewInstance } from './hostRefs';
 
 /**
  * Turning the session card into something you can post.
@@ -195,7 +197,7 @@ function scheduleRelease(uri: string): void {
  * it off-screen rather than not at all; see the export host in the session
  * screen.
  */
-export async function shareCard(ref: RefObject<View | null>): Promise<ShareResult> {
+export async function shareCard(ref: RefObject<ViewInstance | null>): Promise<ShareResult> {
   if (!ref.current) {
     return { ok: false, reason: 'failed', message: 'The card was not ready to share.' };
   }

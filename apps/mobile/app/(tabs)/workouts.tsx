@@ -504,7 +504,7 @@ export default function WorkoutsScreen() {
           // the very first load too — so the spinner moves here instead.
           loading && !everLoaded ? (
             <ActivityIndicator style={styles.loader} accessibilityLabel="Loading workouts" />
-          ) : error || !everLoaded ? null : (
+          ) : error || !everLoaded ? undefined : (
             <View style={styles.empty}>
               <Text style={styles.emptyTitle}>
                 {scope === 'mine' ? 'No workouts yet' : 'No VOLA Workouts yet'}
