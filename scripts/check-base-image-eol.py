@@ -67,13 +67,13 @@ Reading the scan deletes the entire class rather than handling it: the input is
 a JSON field instead of a language this script has to lex in competition with
 the builder. There is no round five.
 
-**And it judges the right artefact.** A Dockerfile parser reports what the file
-*says*; the scan reports what actually shipped. Those differ precisely when a
-tag floats -- which is the mechanism behind H49, where `alpine:3.20` kept
-resolving to new patch builds of a dead branch while the `FROM` line never
-changed. Measured: the scan reports `3.24.4` where the `FROM` line says `3.24`.
-A parser would have read `3.24` correctly and still been reasoning about the
-wrong thing.
+**And it asks the finished artefact what it is, instead of deriving it.** Note
+this is narrower than it first looks: the branch is what decides EOL, and
+`3.24.4` reduces to `3.24`, so for a pinned minor tag a parser would reach the
+same verdict. What the scan additionally gets right is a tag carrying no branch
+at all (`alpine`, `alpine:latest`), a base substituted through an `ARG`, a base
+swapped to another distro, and any stage arrangement whatsoever -- plus it needs
+no parser, which is the whole of the paragraph above.
 
 ## What it refuses
 
@@ -91,9 +91,13 @@ turned on its own fix:
 
 Plus, of course: past EOL, or within `WINDOW_DAYS` of it.
 
-`WINDOW_DAYS` is 60, and it FAILS rather than warns. A warning inside a 53-link
-`verify` chain is not read; quiet is the exact failure mode this check exists
-to end. Sixty days is a real deadline against a fix that is one line of
+**Scope, stated so it is not mistaken for coverage**: this judges the FINAL
+image, which is the one that ships and the one Trivy scanned. It says nothing
+about build stages (`golang:...-alpine`), because nothing from them reaches
+production unless it is copied into the runtime stage.
+
+`WINDOW_DAYS` is 60, and it FAILS rather than warns. Quiet is the exact failure
+mode this check exists to end, and a warning in a CI log is quiet. Sixty days is a real deadline against a fix that is one line of
 Dockerfile, so there is no window in which suppressing it is cheaper than doing
 it -- which is what keeps a gate from being ripped out (CLAUDE.md, *And verify
 that it can PASS*).
@@ -115,8 +119,11 @@ Usage:
 import argparse
 import datetime as dt
 import json
+import os
 import re
+import subprocess
 import sys
+import tempfile
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -153,7 +160,10 @@ def base_from_scan(report: dict) -> tuple[str, str, str]:
             f"-- a filesystem scan answers a different question and this check must not "
             f"answer it confidently"
         )
-    os_block = (report.get("Metadata") or {}).get("OS") or {}
+    metadata = report.get("Metadata")
+    os_block = metadata.get("OS") if isinstance(metadata, dict) else None
+    if not isinstance(os_block, dict):
+        os_block = {}
     family = str(os_block.get("Family") or "").lower()
     name = str(os_block.get("Name") or "")
     if not family or not name:
@@ -294,10 +304,10 @@ def refresh(path: Path = TABLE_PATH, url: str = RELEASES_URL, from_file: Path | 
     if path.exists():
         old = json.loads(path.read_text(encoding="utf-8")).get("branches", {})
     document = {
-        "source": url,
+        "source": str(from_file) if from_file is not None else url,
         "fetched": dt.date.today().isoformat(),
         "note": (
-            "Vendored so `--self-test` needs no network. Refresh with "
+            "Vendored so the self-test needs no network. Refresh with "
             "`python3 scripts/check-base-image-eol.py --refresh`. A branch missing "
             "from here FAILS the check rather than passing as unknown."
         ),
@@ -305,13 +315,19 @@ def refresh(path: Path = TABLE_PATH, url: str = RELEASES_URL, from_file: Path | 
     }
     path.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
     added = sorted(set(branches) - set(old))
+    removed = sorted(set(old) - set(branches))
     changed = sorted(b for b in set(branches) & set(old) if branches[b] != old[b])
     print(f"wrote {path.relative_to(ROOT)}: {len(branches)} branches")
     if added:
         print(f"  added:   {', '.join(added)}")
+    if removed:
+        # A truncated response would drop branches silently, and anything
+        # dropped goes from judged to unknown. Unknown is red at the gate, so
+        # this cannot fail open -- but it must still be said out loud.
+        print(f"  REMOVED: {', '.join(removed)} -- these now fail as unknown at the gate")
     for b in changed:
         print(f"  changed: {b}: {old[b]} -> {branches[b]}")
-    if not added and not changed and old:
+    if not added and not removed and not changed and old:
         print("  no change")
     return 0
 
@@ -389,8 +405,56 @@ def self_test() -> int:
     if p_today and "END OF LIFE" in " ".join(p_today):
         failures.append("FAIL eol today: the last supported day must not read as already EOL")
 
-    # The vendored table must parse, be non-empty, hold real dates, and know
-    # about the branch this repo is actually on.
+    # main()'s EXIT WIRING, exercised as a process. Review mutated the failing
+    # `return 1` to `return 0` and every case above still passed -- the
+    # self-test only ever called `evaluate()`, so the thing CI actually reads
+    # was unmeasured. That is a gate that could not fail, inside the gate about
+    # gates that cannot fail.
+    if os.environ.get("_EOL_SELFTEST_CHILD") != "1":
+        env = {**os.environ, "_EOL_SELFTEST_CHILD": "1"}
+        me = str(Path(__file__).resolve())
+
+        def exit_code(args: list[str], body: str | None = None) -> int:
+            with tempfile.TemporaryDirectory() as d:
+                target = Path(d) / "report.json"
+                if body is not None:
+                    target.write_text(body, encoding="utf-8")
+                argv = [a.replace("@REPORT@", str(target)) for a in args]
+                return subprocess.run([sys.executable, me, *argv], env=env,
+                                      capture_output=True, text=True, timeout=120).returncode
+
+        live = json.dumps(_report(name="3.24.4"))
+        dead = json.dumps(_report(name="3.20.10"))
+        for label, args, body, want in (
+            ("supported base exits 0", ["--from-scan", "@REPORT@"], live, 0),
+            ("EOL base exits 1", ["--from-scan", "@REPORT@"], dead, 1),
+            ("missing report exits 1", ["--from-scan", "@REPORT@"], None, 1),
+            ("non-object report exits 1", ["--from-scan", "@REPORT@"], "[]", 1),
+            ("invalid JSON exits 1", ["--from-scan", "@REPORT@"], "nope", 1),
+            ("no mode exits 2", [], None, 2),
+            ("--from-file without --refresh exits 2", ["--from-file", "@REPORT@"], "{}", 2),
+            # Rejected by argparse BEFORE self_test() runs, so this cannot recurse.
+            ("--self-test with --from-scan exits 2", ["--self-test", "--from-scan", "@REPORT@"], live, 2),
+        ):
+            got = exit_code(args, body)
+            if got != want:
+                failures.append(f"FAIL {label}: expected exit {want}, got {got}")
+
+        # The EOL date of the branch this table says is current must be in the
+        # future -- a table where EVERY branch is already dead is a table nobody
+        # has refreshed, and it would fail every base rather than none.
+        tbl = load_table()
+        if not any(dt.date.fromisoformat(v) > dt.date.today() for v in tbl.values()):
+            failures.append("FAIL table: no branch has a future EOL date -- run --refresh")
+
+    # The vendored table must parse, be non-empty and hold real dates. It
+    # deliberately does NOT assert that today's branch is present: knowing
+    # which branch that is would mean reading the Dockerfile, which is the
+    # design this check exists without. A branch missing from the table fails
+    # at the gate, loudly, which is where that belongs. (Review found this
+    # comment claiming an assertion the code never made -- the same shape of
+    # defect as the bug the ticket is about, so it is recorded rather than
+    # quietly corrected.)
     try:
         table = load_table()
     except SystemExit as exc:
@@ -404,7 +468,6 @@ def self_test() -> int:
         except ValueError:
             failures.append(f"FAIL table: {branch} has a non-ISO eol_date {eol!r}")
 
-    failures = [f for f in failures if f]
     for f in failures:
         print(f, file=sys.stderr)
     if failures:
@@ -416,10 +479,15 @@ def self_test() -> int:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--self-test", action="store_true", help="run the built-in cases and exit")
-    ap.add_argument("--from-scan", type=Path, default=None, metavar="PATH",
-                    help="Trivy JSON report for the built image (the real gate)")
-    ap.add_argument("--refresh", action="store_true", help="re-fetch the EOL table from alpinelinux.org")
+    # Mutually exclusive, because they are three different jobs and a silently
+    # ignored one reads exactly like a passing run: `--self-test --from-scan
+    # /nonexistent` used to exit 0 without looking at the scan. Review found it;
+    # it is the same shape as the `--from-file` guard below.
+    mode = ap.add_mutually_exclusive_group()
+    mode.add_argument("--self-test", action="store_true", help="run the built-in cases and exit")
+    mode.add_argument("--from-scan", type=Path, default=None, metavar="PATH",
+                      help="Trivy JSON report for the built image (the real gate)")
+    mode.add_argument("--refresh", action="store_true", help="re-fetch the EOL table from alpinelinux.org")
     ap.add_argument("--from-file", type=Path, default=None,
                     help="with --refresh: read releases.json from this path instead of fetching")
     args = ap.parse_args()
