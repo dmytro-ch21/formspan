@@ -6,6 +6,7 @@ import { enrichSessionNow } from './biometricSync';
 import { enrichHealthConnectSessionNow, readHealthConnectImportEnabled } from './healthConnectSync';
 import { isHealthKitSupported } from './healthkit';
 import { readHealthKitImportEnabled } from './healthkitSync';
+import { fetchHRMax } from './hrMax';
 import { autoSyncNowDue, hrAbsenceState, sessionHasHeartRate, type HRAbsenceState, type SyncNowOutcome } from './hrAbsence';
 import { readRememberedMonitor } from './hrMonitor/hrMonitorStore';
 import type { TokenGetter } from './useAuthToken';
@@ -67,8 +68,25 @@ export function useSessionHRSync(input: {
     let live = true;
     const read = source === 'healthkit' ? readHealthKitImportEnabled : readHealthConnectImportEnabled;
     read(userId)
-      .then((on) => {
-        if (live) setAbsence(hrAbsenceState({ syncOn: on, endedAt, now: new Date() }));
+      .then(async (on) => {
+        if (!live) return;
+        // W27/#1298 — ask the SAME question the orchestrator asks, with the
+        // same function, so the card cannot disagree with it. Only when sync
+        // is on: with it off the answer changes nothing and this would be a
+        // request per session screen for no reason.
+        //
+        // `null` on failure, never `false`: an offline phone has not learnt
+        // that the date of birth is missing, and saying so would be the
+        // confident-wrong-answer this ticket is about.
+        let hrMaxResolved: boolean | null = null;
+        if (on) {
+          try {
+            hrMaxResolved = (await fetchHRMax(getToken, new Date())).kind !== 'unresolved';
+          } catch {
+            hrMaxResolved = null;
+          }
+        }
+        if (live) setAbsence(hrAbsenceState({ syncOn: on, endedAt, now: new Date(), hrMaxResolved }));
       })
       .catch(() => {
         // An unreadable pref reads as "off" — the card then points at
@@ -83,7 +101,7 @@ export function useSessionHRSync(input: {
     // session — the same reasoning both screens' own metrics effects give).
     // Two sessions with an identical RFC3339 end would be the one case this
     // could go stale, and the screen never navigates to itself with a new id.
-  }, [userId, source, endedAt]);
+  }, [userId, source, endedAt, getToken]);
 
   const syncNow = useCallback(async (): Promise<SyncNowOutcome> => {
     if (source === null) return { status: 'sync_off' };

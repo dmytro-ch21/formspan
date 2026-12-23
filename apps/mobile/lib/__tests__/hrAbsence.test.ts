@@ -18,6 +18,52 @@ const now = new Date('2026-09-10T12:00:00.000Z');
 const endedHoursAgo = (h: number) => new Date(now.getTime() - h * 60 * 60 * 1000).toISOString();
 
 describe('hrAbsenceState', () => {
+  /**
+   * W27/#1298 — the reported bug: Apple Health sync ON, the iOS read grant
+   * GIVEN, and no heart rate, because the profile has no date of birth.
+   * `biometricSync.ts:384` returns before querying the health store on every
+   * pass, so nothing is "checking" and nothing ever will be. The card said
+   * VOLA would keep checking for RETRY_WINDOW_DAYS days, which was false.
+   */
+  it("is 'no_hrmax' when sync is on but HRmax cannot be resolved", () => {
+    expect(
+      hrAbsenceState({ syncOn: true, endedAt: endedHoursAgo(1), now, hrMaxResolved: false }),
+    ).toBe('no_hrmax');
+  });
+
+  it("is 'no_hrmax' regardless of the session's age — the pass never runs, so the window is irrelevant", () => {
+    // The bug's signature: a FRESH session reported 'checking' (a retry
+    // schedule that is not running) and an OLD one reported 'gave_up' (a
+    // search that never happened). Both are now the one true answer.
+    for (const h of [0.5, 24, 24 * RETRY_WINDOW_DAYS * 3]) {
+      expect(
+        hrAbsenceState({ syncOn: true, endedAt: endedHoursAgo(h), now, hrMaxResolved: false }),
+      ).toBe('no_hrmax');
+    }
+  });
+
+  it("does NOT claim 'no_hrmax' when the HRmax lookup has not answered", () => {
+    // `null` is "not known yet", which is also what an offline phone gets.
+    // Telling an athlete in a gym dead spot that their date of birth is
+    // missing would be the confident-wrong-answer this ticket is about.
+    expect(
+      hrAbsenceState({ syncOn: true, endedAt: endedHoursAgo(1), now, hrMaxResolved: null }),
+    ).toBe('checking');
+    expect(hrAbsenceState({ syncOn: true, endedAt: endedHoursAgo(1), now })).toBe('checking');
+  });
+
+  it("prefers 'sync_off' over 'no_hrmax' — the toggle is the nearer fix", () => {
+    expect(
+      hrAbsenceState({ syncOn: false, endedAt: endedHoursAgo(1), now, hrMaxResolved: false }),
+    ).toBe('sync_off');
+  });
+
+  it("stays 'loading' while the toggle read is in flight, whatever HRmax says", () => {
+    expect(
+      hrAbsenceState({ syncOn: null, endedAt: endedHoursAgo(1), now, hrMaxResolved: false }),
+    ).toBe('loading');
+  });
+
   it("is 'loading' until the sync-toggle read answers", () => {
     expect(hrAbsenceState({ syncOn: null, endedAt: endedHoursAgo(1), now })).toBe('loading');
   });
@@ -154,5 +200,39 @@ describe('autoSyncNowDue', () => {
   it('does not fire while sync is off, or before the toggle read answers', () => {
     expect(autoSyncNowDue({ ...due, absence: 'sync_off' })).toBe(false);
     expect(autoSyncNowDue({ ...due, absence: 'loading' })).toBe(false);
+  });
+});
+
+/**
+ * W27/#1298 — the sentence existed before this ticket and was reachable only
+ * by tapping the button. These assert the automatic card now says the same
+ * thing, and that the two paths cannot drift into two wordings.
+ */
+describe('no_hrmax copy and affordances (W27/#1298)', () => {
+  it('names the date of birth and where to add it', () => {
+    const copy = hrAbsenceCopy('no_hrmax', 'Apple Health');
+    expect(copy).toContain('date of birth');
+    expect(copy).toContain('Profile');
+  });
+
+  it('does not promise any checking, for any source label', () => {
+    for (const label of ['Apple Health', 'Health Connect']) {
+      const copy = hrAbsenceCopy('no_hrmax', label);
+      expect(copy).not.toContain('keeps checking');
+      expect(copy).not.toContain(`${RETRY_WINDOW_DAYS} days`);
+    }
+  });
+
+  it('shares its wording with the button outcome rather than duplicating it', () => {
+    expect(hrAbsenceCopy('no_hrmax', 'Apple Health')).toContain(
+      syncNowOutcomeCopy({ status: 'no_hrmax' }, 'Apple Health'),
+    );
+  });
+
+  it('keeps the re-check button, so an out-of-window session is recoverable', () => {
+    // `enrichSessionNow` is the only path that ignores the retry window, so
+    // after adding a date of birth this button is the sole way back for a
+    // session the orchestrator will no longer revisit.
+    expect(syncNowButtonVisible('no_hrmax')).toBe(true);
   });
 });

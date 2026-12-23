@@ -26,7 +26,20 @@ export type HRAbsenceState =
   | 'checking'
   /** Sync is on but the retry window closed with nothing found. The
    *  orchestrator has stopped; only the button can look again. */
-  | 'gave_up';
+  | 'gave_up'
+  /** W27/#1298 — sync is on AND the read grant was given, and the
+   *  orchestrator STILL computes nothing, because HRmax is unresolved: no
+   *  observed maximum and no usable date of birth. `biometricSync.ts`'s
+   *  pass returns before it queries the health store at all, so there is
+   *  no "checking" happening and never will be until a date of birth
+   *  exists. This state is what stops the card claiming otherwise. */
+  | 'no_hrmax';
+
+/** W27/#1298 — the one wording for "HRmax cannot be resolved", shared by the
+ *  automatic card (`hrAbsenceCopy`) and the button's outcome
+ *  (`syncNowOutcomeCopy`). One cause must not grow two sentences. */
+export const NO_HRMAX_SENTENCE =
+  'Add your date of birth in Profile — VOLA needs it to work out your heart-rate zones.';
 
 export function hrAbsenceState(input: {
   /** `null` while the platform toggle read is still in flight. */
@@ -34,9 +47,22 @@ export function hrAbsenceState(input: {
   /** RFC3339, the session's own logged end. */
   endedAt: string | null | undefined;
   now: Date;
+  /** W27/#1298 — whether `fetchHRMax` resolved to anything usable.
+   *  `false` means `resolveHRMax` answered `unresolved`, which is the exact
+   *  condition `biometricSync.ts:384` returns on. `null` means NOT YET
+   *  KNOWN (still in flight, or the lookup failed because the phone is
+   *  offline) — deliberately NOT treated as unresolved, because an offline
+   *  phone must not be told its date of birth is missing. Absent behaves as
+   *  `null`, so a caller that cannot answer keeps today's behaviour. */
+  hrMaxResolved?: boolean | null;
 }): HRAbsenceState {
   if (input.syncOn === null) return 'loading';
   if (!input.syncOn) return 'sync_off';
+  // Before the window math, and deliberately so: when HRmax is unresolved
+  // the orchestrator computes nothing on EVERY pass, so how long ago the
+  // session ended does not change the answer. Reporting `checking` or
+  // `gave_up` here would describe a retry schedule that is not running.
+  if (input.hrMaxResolved === false) return 'no_hrmax';
   if (!input.endedAt) return 'loading';
   const endedMs = new Date(input.endedAt).getTime();
   if (!Number.isFinite(endedMs)) return 'loading';
@@ -48,10 +74,19 @@ export function hrAbsenceState(input: {
 }
 
 /** The button makes sense whenever sync is on: while the orchestrator is
- *  still checking (the athlete may have just synced the watch) and after it
- *  has given up (same reason, and nothing else will look again). */
+ *  still checking (the athlete may have just synced the watch), after it
+ *  has given up (same reason, and nothing else will look again), and —
+ *  W27/#1298 — when HRmax is unresolved.
+ *
+ *  That last one is not obvious and is load-bearing. Tapping it BEFORE a
+ *  date of birth exists just returns `no_hrmax` again, which looks like a
+ *  pointless button. But `enrichSessionNow` is the only path that ignores
+ *  the retry window, so for a session already PAST that window it is the
+ *  athlete's sole way back: add the date of birth, return to the session,
+ *  tap. Hiding it here would strand every such session permanently, which
+ *  is a worse failure than a button that is briefly a no-op. */
 export function syncNowButtonVisible(state: HRAbsenceState): boolean {
-  return state === 'checking' || state === 'gave_up';
+  return state === 'checking' || state === 'gave_up' || state === 'no_hrmax';
 }
 
 /**
@@ -70,6 +105,12 @@ export function hrAbsenceCopy(state: HRAbsenceState, sourceLabel: string): strin
         `schedule — often minutes, sometimes hours — so VOLA keeps checking for ${RETRY_WINDOW_DAYS} days. ` +
         `Synced your watch? Check now.`
       );
+    case 'no_hrmax':
+      // The SAME sentence `syncNowOutcomeCopy` gives for its own `no_hrmax`,
+      // deliberately: one cause, one wording. Before W27 this sentence was
+      // reachable ONLY by tapping the button, while the automatic path —
+      // which hits the identical condition — said nothing.
+      return `${NO_HRMAX_SENTENCE} Until then ${sourceLabel} heart rate can't be brought in.`;
     case 'gave_up':
       return (
         `No heart-rate data for this session. VOLA checked ${sourceLabel} for ${RETRY_WINDOW_DAYS} days ` +
@@ -181,7 +222,7 @@ export function syncNowOutcomeCopy(outcome: SyncNowOutcome, sourceLabel: string)
     case 'sync_off':
       return `Turn on ${sourceLabel} sync in Settings first.`;
     case 'no_hrmax':
-      return 'Add your date of birth in Profile — VOLA needs it to work out your heart-rate zones.';
+      return NO_HRMAX_SENTENCE;
     case 'error':
       return "Couldn't check right now. Try again in a moment.";
   }

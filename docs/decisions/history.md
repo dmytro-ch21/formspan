@@ -80508,6 +80508,81 @@ Calls made on this branch, the conservative side each time:
 - **The rest chime as the notification sound:** needs a caf target in `generate_sounds.py`. Not filed.
 - **A Live Activity countdown on the lock screen:** the option not taken. Not filed.
 
+## 2026-12-22 — W27 (#1298): the heart-rate card promised checking that could never happen
+
+Reported from a real device: an Apple Watch recorded a workout with heart
+rate, VOLA showed none for the session. **Apple Health sync was ON and the
+iOS read grant for Heart Rate was ON** — so neither of the two causes the app
+could express was the real one.
+
+The chain, read end to end, is short. `biometricSync.ts:384`:
+
+    if (hrMax.kind === 'unresolved') return;
+
+`resolveHRMax` answers `unresolved` when there is no observed maximum **and**
+no usable date of birth. So with no date of birth the automatic pass returns
+**before HealthKit is queried at all** — no workout-window lookup, no sample
+query, nothing. The four-step fallback in `readSessionHR` is sound and had
+never executed for this athlete.
+
+**The gate is right and is not what was fixed.** TRIMP without a maximum is a
+fabricated number, and the comment above that line says leaving
+`session_metrics` uncomputed is the honest answer. What was wrong is that the
+gate is *silent*, and that the screen asserted an activity that could not be
+happening: `hrAbsenceState` took only `syncOn`, `endedAt` and `now`, had no
+knowledge of HRmax at all, and therefore reported `checking` — "VOLA keeps
+checking for N days". It would not. It would return at line 384 on every
+pass, forever.
+
+**The sentence already existed and was unreachable from the automatic path.**
+`hrAbsence.ts` has carried "Add your date of birth in Profile — VOLA needs it
+to work out your heart-rate zones" since W18, reachable only by tapping *Sync
+heart rate*, which routes through `enrichSessionNow` → `no_hrmax`. The
+automatic path hit the identical condition and had no voice. So this ticket
+added no copy: it hoisted that sentence to `NO_HRMAX_SENTENCE` and pointed
+both paths at it, because one cause must not grow two wordings.
+
+Three decisions worth recording, because each could reasonably have gone the
+other way:
+
+- **`hrMaxResolved` is `boolean | null`, and `null` is NOT `false`.** An
+  offline phone, or one whose lookup is still in flight, has not learnt that
+  the date of birth is missing. Telling an athlete in a gym dead spot that
+  their profile is incomplete would be exactly the confident-wrong-answer
+  this ticket exists to remove. `null` falls through to today's behaviour.
+  The mutation that collapses the two (`!input.hrMaxResolved`) turns four
+  tests red, so the distinction is load-bearing rather than decorative.
+- **The branch sits BEFORE the retry-window math.** When HRmax is unresolved
+  the pass computes nothing on every pass, so how long ago the session ended
+  cannot change the answer; reporting `checking` *or* `gave_up` would both
+  describe a schedule that is not running.
+- **The re-check button stays visible in the new state**, which looks wrong:
+  tapping it before a date of birth exists just returns `no_hrmax` again.
+  But `enrichSessionNow` is the only path that ignores the retry window, so
+  for a session already past that window it is the athlete's sole way back
+  after adding a date of birth. Hiding it would strand every such session
+  permanently — a worse failure than a briefly no-op button.
+
+**Why this was reachable for any athlete, not an unusual state:**
+`date_of_birth` is collected in `app/profile/edit.tsx` and `app/goals.tsx`
+only. It is **not** collected at sign-up and nothing requires it. So "sync on,
+grant given, no date of birth" is an ordinary account, not a corrupted one.
+
+**Left deliberately undone, and named rather than absorbed.** The ticket asks
+whether the gate should stay all-or-nothing: Android's `healthConnectSync.ts`
+has a per-session `'none'`-but-still-upload branch where iOS bails the whole
+pass, and `biometricSync.ts:369-372` records that matching them was out of
+scope for N511. It is out of scope here too — this change is about the screen
+telling the truth, and the parity question is a data-model decision that wants
+its own ticket rather than a rider on a copy fix. Said here so the next reader
+finds a decision rather than an oversight.
+
+**The generalisable shape**, which is why this is a `W` and not an `F`: a
+correct silent guard, plus a status function that cannot see that guard's
+input, equals a screen that confidently describes work that will never happen.
+The guard was reviewed. The status function was reviewed. Nothing reviewed the
+pair, because neither file mentions the other.
+
 ## Open items / known gaps as of this entry
 
 - **N167: stuck sync rows report nothing off the device.** No count, age or
