@@ -79543,281 +79543,142 @@ route in", which was wrong** — review measured the config-file route turning
 the deciding factor, and this is why that correction changes nothing: whichever
 route is used, 3.24 is still missing from the version table at the other end.
 
-**What landed instead**: `scripts/check-base-image-eol.py`
-(`pnpm run check:base-image-eol`, in `verify` and in CI's `Scripts (Python)`
-job). It resolves the LAST `FROM` in `backend/Dockerfile` — following `AS` aliases
-back to an external image — and compares that branch against a vendored
-snapshot of `alpinelinux.org/releases.json` —
-the source H49 used for every EOL date in that Dockerfile's comment, and one
-that *does* know about 3.24 (`"rel_branch": "v3.24"`, `"eol_date":
-"2028-06-01"`; contract verified live, HTTP 200, 43,381 bytes). A partial
-cross-check, stated as measured rather than as it first read here: of the 31
-overlapping branches the snapshot agrees with Trivy's map on 29, including the
-non-nominal dates (3.16 → 2024-05-23, 3.17 → 2024-11-22, 3.18 → 2025-05-09),
-and differs on two — 3.21 (Trivy 2026-12-05, Alpine 2026-11-01) and 3.22 (Trivy
-2027-04-30, Alpine 2027-05-01). **An earlier draft of this entry claimed
-agreement on *every* overlapping branch; that was false, and review caught it.**
-Recorded because it is the same class of mistake as the one the ticket is
-about: a verification sentence that reads like a measurement and was not one.
-The conclusion is unaffected either way — the branches that decide it are 3.24
-and 3.25, which Alpine knows about and Trivy does not.
+**What landed instead, after four rounds of review killed the obvious design**:
+`scripts/check-base-image-eol.py`. It reads **the OS Trivy reports for the image
+CI actually builds** (`Metadata.OS`) and compares that branch against a vendored
+snapshot of `alpinelinux.org/releases.json` — the source H49 used for every EOL
+date in that Dockerfile's comment, and one that *does* know about 3.24
+(`"rel_branch": "v3.24"`, `"eol_date": "2028-06-01"`; contract verified live,
+HTTP 200, 43,381 bytes).
 
-It fails when the shipping branch is past EOL, when it is within 60 days of it,
-when it is **unknown to the table**, when the tag floats (`alpine`,
-`alpine:latest`), and when the final stage is not an Alpine base this check can
-age at all. Treating an unknown branch as supported is *precisely the Trivy
-behaviour being replaced*, so unknown is loud here and surfaces as a red check
-naming `--refresh` rather than as silence.
+So the split is: **Trivy's facts, Alpine's dates.** Trivy is excellent at saying
+which OS an image is; it is only its hardcoded EOL table that lags. A partial
+cross-check of the two date sets, stated as measured rather than as it first
+read here: of the 31 overlapping branches the snapshot agrees with Trivy's map
+on 29, including the non-nominal dates (3.16 → 2024-05-23, 3.17 → 2024-11-22,
+3.18 → 2025-05-09), and differs on two — 3.21 (Trivy 2026-12-05, Alpine
+2026-11-01) and 3.22 (Trivy 2027-04-30, Alpine 2027-05-01). **An earlier draft
+of this entry claimed agreement on *every* overlapping branch; that was false,
+and review caught it.** Recorded because it is the same class of mistake as the
+one the ticket is about: a verification sentence that reads like a measurement
+and was not one. The conclusion is unaffected — the branches that decide it are
+3.24 and 3.25, which Alpine knows about and Trivy does not.
 
-**The first draft of this guard was defeated in one line, and the fix is the
-more interesting half of this entry.** It asked only "is there a `FROM alpine:`
-line, and is its branch supported". `backend-reviewer` broke that immediately:
+It fails when the branch is past EOL, when it is within 60 days of it, when it
+is **unknown to the table**, when the artefact is not a container image, and
+when the scan does not say what the base is at all. Treating an unknown branch
+as supported is *precisely the Trivy behaviour being replaced*, so unknown is
+loud here and surfaces as a red check naming `--refresh` rather than as silence.
 
-        FROM alpine:3.24 AS certs
-        FROM debian:bookworm-slim
+### The part worth reading: nine parser divergences in four rounds, and the deletion
 
-— exit 0, *"Alpine 3.24 supported"*, while covering nothing that ships. An
-Alpine certs stage copied into distroless or scratch is a common pattern, so
-that was a realistic path rather than a contrived one, and it made the check's
-own promise ("a base swapped to Debian cannot pass vacuously") false in exactly
-the way the ticket is about: **a check that has quietly stopped covering
-anything looks identical to a check that passes.** Three more shapes did the
-same thing — a mirrored `public.ecr.aws/docker/library/alpine:3.20` final
-stage, an `ARG B=alpine:3.20` plus `FROM ${B}`, and a `golang:1.20-alpine3.18`
-final stage — all green against a `3.24` helper.
+**The first four versions of this check parsed `backend/Dockerfile` for `FROM
+alpine:<tag>`. Review found NINE ways that parser disagreed with Docker's own
+lexer, across four rounds, and every round the fix was "handle that case too".**
+In order found:
 
-So the check now resolves **the stage that actually ships**: the last `FROM`,
-followed back through `AS` aliases to an external image, which must resolve to a
-recognised `alpine:<branch>`. Anything unresolvable — a variable, an
-unparseable `FROM`, a heredoc, an `# escape=` directive — is REFUSED rather
-than skipped, because a base the check cannot read is a base it is not
-covering. (A *continued* `FROM` is not in that list: continuations are joined
-and judged, which an earlier draft of this paragraph got wrong.) Every other
-Alpine stage is still aged (a certs stage copies files into the image, so an EOL
-helper is a real finding), but a helper never satisfies the final-stage
-requirement. Two smaller instances of the same shape went with it: an emptied
-`DOCKERFILES` tuple used to exit 0 silently, and `--from-file` passed without
-`--refresh` was accepted and ignored — which fooled the check-suite agent for
-one round, reading exactly like a passing run. Both are errors now.
+1. **A `# comment` could swallow a continuation**, so a later `FROM` vanished
+   and a helper stage was judged as the shipping one.
+2. **Comments and blank lines INSIDE a continuation** terminated it for this
+   parser and not for Docker.
+3. **`AS` aliases resolved forwards**, so a later stage's name could satisfy an
+   earlier `FROM`.
+4. **Trailing-backslash parity was wrong from three up** — Docker continues on
+   one and stops on two, three and four (measured against a non-existent image,
+   so `pull access denied` proves Docker saw the `FROM`).
+5. **`str.splitlines()` breaks on separators Docker ignores** — U+2028, U+2029,
+   U+0085, form feed and vertical tab all built clean for Docker; Python saw
+   five extra lines.
+6. **`Path.read_text()` translates newlines**, so a lone `\r` — which Docker
+   rejects as a malformed line, not a line break — read as a break here.
+7. **A bare `rstrip()` strips Unicode whitespace**, so `\` + U+00A0 continued
+   for this parser and not for Docker.
+8. **A U+FEFF BOM desynchronised the validator from the parser** about whether
+   line 1 was an `# escape=` directive.
+9. **`syntax=` directives were not refused** — including the `//` comment form
+   BuildKit also accepts.
 
-**The rewrite was then reviewed in its own right, and that found four more of
-exactly the same thing** — which is the part worth recording, because the
-obvious move after fixing a finding is to treat the fix as reviewed. It was
-not: the rewrite was new code nobody had read. Checked against BuildKit's own
-`parser.go` rather than against intuition, four more silent passes fell out:
+**Finding 9 is not a bug, it is a proof.** A `syntax=` directive tells BuildKit
+to use a *different frontend*, with its own parsing rules this script cannot
+know, now or ever. There is no amount of parser work that handles it; it can
+only be refused. Which means parity-chasing **terminates nowhere** — and that
+reframes the other eight. Nine findings in four rounds was never nine bugs. It
+was **one design choice — reimplementing another program's lexer —
+manufacturing them at a steady rate**, with no round at which anyone could know
+they had found the last one. Four of the nine were genuine silent passes
+demonstrated end-to-end: a Dockerfile shipping `debian:bookworm` that this
+guard waved through with `exit 0, Alpine 3.24 supported`.
 
-- a **comment ending in a backslash** swallowed the line under it, so
-  `FROM alpine:3.24` / `# note \` / `FROM debian:bookworm` reported "Alpine
-  3.24 supported" while Docker shipped Debian. A commented-out multi-line `RUN`
-  above a `FROM` produces that shape by accident, which makes it the most
-  likely of the lot;
-- **comments and blank lines inside an open continuation** ended it, so a
-  `FROM` belonging to an earlier instruction read as a new stage;
-- an **escaped** backslash (`\\`) counted as a continuation, hiding the `FROM`
-  beneath it;
-- an alias resolved to a **later** stage, which Docker never does — so
-  `FROM debian AS base` / `FROM alpine:3.24 AS debian` / `FROM base` passed
-  while shipping Docker Hub's `debian`.
+**So the parser was deleted rather than hardened**, and the version number comes
+from `Metadata.OS` instead. Measured, `aquasec/trivy:0.70.0`:
 
-**And then a security review found a third round, which is the one with the
-sharpest lesson: this check's own Dockerfile parser could disagree with
-Docker.** Two parser differentials, both reported as MEDIUM on an exploit
-reading — the Dockerfile is ours and not attacker-controlled — and that framing
-undersells them, because the guard's entire job is to identify *which base
-actually ships*. A parser that disagrees with the builder about where an
-instruction ends reads a different `FROM` than Docker builds, and then reports
-green about an image that is not the runtime base. Both were **measured against
-real `docker build` rather than argued**, using a probe that cannot be
-misread: a second `FROM` naming an image that does not exist must fail the
-build if Docker sees it as an instruction, and cannot fail if Docker swallowed
-it.
+```
+alpine:3.24  ->  ArtifactType container_image, Metadata.OS {"Family":"alpine","Name":"3.24.4"}
+alpine:3.20  ->  ArtifactType container_image, Metadata.OS {"Family":"alpine","Name":"3.20.10","EOSL":true}
+```
 
-- **Trailing-backslash parity was not Docker's rule.** Docker 29.5.2,
-  `RUN echo a` + N backslashes, then `FROM vola-h51-does-not-exist:nope`: **one**
-  backslash → build succeeded (continuation, the `FROM` swallowed); **two,
-  three and four** → `pull access denied`, so Docker saw the `FROM`. The rule
-  is a trailing backslash that is not itself escaped, not a parity count.
-  Parity agrees at one and two and diverges from three up — which is exactly
-  why testing the easy cases missed it. **The previous version of this entry
-  and the code both cited BuildKit's `parser.go` as the authority for parity,
-  from memory, having never run it.** That citation was the bug's camouflage:
-  a measurement-shaped claim that was not a measurement, inside the check
-  written to replace another one of those.
-- **`str.splitlines()` breaks lines Docker does not.** U+2028, U+2029, U+0085,
-  form feed and vertical tab all end a line for Python; measured, **none of the
-  five ends one for Docker** — each probe built clean, so the `FROM` after the
-  separator was invisible to the builder.
+The entire class — continuation parity, `splitlines`, newline translation,
+Unicode whitespace, heredocs, BOM, `escape=`, `syntax=` — **stops existing**
+rather than being handled, because the input is now a JSON field instead of a
+language this script has to lex in competition with the builder. There is no
+round five available to find.
 
-Both produced a false GREEN, demonstrated by reverting each rule in isolation
-and running the real gate against the Dockerfile whose behaviour Docker had
-already settled:
+**And it judges the right artefact, which is the stronger half of the
+argument.** A Dockerfile parser reports what the file *says*; the scan reports
+what actually *shipped*. Those differ exactly when a tag floats — which is the
+H49 mechanism itself, since `alpine:3.20` kept resolving to fresh patch builds
+of a dead branch while the `FROM` line never changed. Note the measurement
+above: the scan says `3.24.4` where the `FROM` line says `3.24`. **The parser
+would have read `3.24` perfectly correctly and still been reasoning about the
+wrong object.** The guard that was easier to write was also the one answering a
+question nobody needed answered.
 
-| Dockerfile (Docker **measured** to ship `debian:bookworm`) | old | new |
-|---|---|---|
-| `FROM alpine:3.24` / `RUN echo a\\\` / `FROM debian:bookworm` | exit **0**, *"Alpine 3.24 supported"* | exit **1**, *"the final stage ships `debian:bookworm`"* |
-| `FROM debian:bookworm` / `# x`U+2028`FROM alpine:3.24` | exit **0**, *"Alpine 3.24 supported"* | exit **1**, *"contains U+2028 LINE SEPARATOR … Docker does not"* |
+Note too that `EOSL: true` appears for 3.20 and is **absent** for 3.24 —
+Trivy's own end-of-service-life flag reproducing the inertness measured at the
+top of this entry, in the same field this check now reads. Reading `EOSL`
+instead of the branch would have rebuilt the original bug inside the fix.
 
-**A fourth round then found two more, and at that point the COUNT became the
-finding rather than any individual bug.** `Path.read_text()` opens in
-universal-newline mode, so a lone `\r` was rewritten to `\n` before the check
-ever saw the file; and a bare `rstrip()` strips every Unicode whitespace
-character, so `\` followed by a no-break space read as a continuation here and
-not to the builder.
+**Where it runs changed with it.** The gate needs a built image, so it moved
+from the `Scripts (Python)` job to the `backend` job, immediately after
+`docker build` and **before** the gating vulnerability scan — so an EOL base is
+still reported when the scan is red. `pnpm run check:base-image-eol` remains in
+`verify` as `--self-test`: the decision logic, offline, with no Docker, which is
+all `verify` can honestly assert about an artefact it does not build.
 
-**The EOL guard's Dockerfile parser diverged from Docker six ways across three
-review rounds, which is why it now refuses rather than interprets.** That is
-the sentence worth carrying, more than the guard itself. Six divergences is not
-six bugs — it is **one design choice generating bugs at a steady rate**:
-reimplementing another program's lexer, with no round at which you can know you
-have found the last one. Three rounds each ended "fixed, and here is another
-one."
+**The unknown state is red, which is this ticket's own lesson applied to its own
+fix.** If `Metadata.OS` is missing, if the family is not `alpine`, or if the
+report is for a filesystem rather than an image, the check fails and says which.
+A guard whose "I could not tell" reads as a pass is the H49 bug rebuilt one
+level up.
 
-So the design is inverted. `unsupported_syntax()` is now the PRIMARY mechanism
-rather than a fallback: it defines the narrow dialect on which Python and Docker
-**provably agree** — LF endings, no carriage returns, no control characters but
-newline and tab, nothing Python breaks a line on that Docker does not, trailing
-whitespace only spaces and tabs, continuations only a single trailing
-backslash, no heredocs, no `# escape=` — and **refuses anything outside it,
-naming what it could not parse.** The parser then only ever runs on input where
-the two agree, so a fifth round has nothing to find. An unreadable Dockerfile
-used to yield a confident wrong answer about which base ships; it now yields
-*"I cannot read this file"*, which is a true statement somebody can act on.
+**Mutation-verified in both directions, against real scan output rather than
+fixtures.** Two images were built from the runtime stage's own recipe (`FROM
+alpine:X` + the same `apk upgrade --no-cache`), omitting the Go build, which
+OOMs this host's 2 GiB Colima VM — reproduced identically on `origin/main`, so
+it is the host, not this branch:
 
-**Not "ASCII only", which was the natural proposal and was checked rather than
-adopted: it would refuse this repo's own `backend/Dockerfile`, which contains
-EM DASH (U+2014) in its comments.** A guard that refuses our own file is worse
-than every divergence it fixes, so the dialect is narrower and sharper than
-ASCII rather than simply stricter.
+| scan fed to the gate | result |
+|---|---|
+| built `alpine:3.24` + `apk upgrade` | **exit 0** — "Alpine 3.24, supported until 2028-06-01 (527 days)" |
+| built `alpine:3.20` + `apk upgrade` | **exit 1** — "reached END OF LIFE on 2026-04-01 (265 days ago)" |
+| real scan, `Metadata.OS` removed | **exit 1** — base could not be determined |
+| real scan, family → `debian` | **exit 1** — not Alpine, no EOL source |
+| real scan, `Name` removed | **exit 1** — base could not be determined |
+| real scan, artefact → `filesystem` | **exit 1** — not a container image |
+| real scan, `Name` → `3.26.0` | **exit 1** — NOT IN the table |
 
-Ground truth for round four, measured the same way (Docker 29.5.2):
+Every refusal was produced by altering **one field of genuine Trivy output**,
+with an assertion that the alteration actually changed the report — a mutation
+that does not apply is indistinguishable from one that was caught, which is the
+apparatus trap this ticket exists to close.
 
-- **lone `\r`**: Docker does **not** treat it as a line break — it reported
-  `dockerfile parse error on line 1: FROM requires either one or three
-  arguments`, i.e. it read the whole thing as ONE malformed line.
-- **CRLF**: measured to **agree** with Python, and is refused anyway. Stated
-  plainly because it is the one rule here that is stricter than the
-  measurement requires: telling `\r\n` from a lone `\r` is exactly the
-  per-character reasoning this gate exists to stop having, and our Dockerfile
-  contains no `\r` of either kind.
-- **`\` + U+00A0 and `\` + U+3000**: Docker does **not** continue — it saw the
-  `FROM` on the next line in both probes.
-
-Both of round four's divergences were false GREENS, shown by reverting each
-rule in isolation and running the real gate:
-
-| Dockerfile | old | new |
-|---|---|---|
-| `FROM debian:bookworm`CR`FROM alpine:3.24` (Docker: parse error, nothing ships) | exit **0**, *"Alpine 3.24 supported"* | exit **1**, *"contains a lone carriage return"* |
-| `FROM alpine:3.24` / `RUN echo a\`U+00A0 / `FROM debian:bookworm` (Docker: ships Debian) | exit **0**, *"Alpine 3.24 supported"* | exit **1**, *"ends with the whitespace character U+00A0"* |
-
-The self-test grew to **58 cases** and now exercises the REFUSAL path, not only
-the parse path — CRLF, lone CR, `\`+U+00A0, `\`+U+3000, `\`+U+001F, a bare form
-feed, and two-or-more trailing backslashes. It also **loads the real
-`backend/Dockerfile` through the same no-translation reader `main()` uses** and
-asserts it is still readable: a self-test using a different loader could not see
-the universal-newline class of bug by construction, and a parser that refuses
-our own file fails the suite. That assertion is what makes the refusal safe to
-ship — the dialect costs us nothing today (verified by running it: the real file
-passes at 3.24, 527 days) and fires only if somebody later writes something
-exotic.
-
-A guard that says *"I cannot read this"* is honest; one that guesses is the bug
-the guard exists to prevent.
-
-A heredoc (`RUN <<EOF`) also let a `FROM` inside its body read as a stage. The
-first three are fixed by stripping comments and blank lines before continuations
-are considered and by counting trailing backslashes for parity; the fourth by
-searching only earlier stages (which is also what makes the walk terminate); the
-heredoc and `# escape=` directive are **refused outright**, because a file this
-check would misread is one it is not covering and teaching it those two
-deliberately beats guessing.
-
-Three deliberate choices, each with a reason that is not obvious:
-
-- **Vendored, not fetched at check time.** This runs inside `verify`, which has
-  to work on a plane, and a network call that fails open is another quiet green.
-  Staleness is handled by refusing unknown branches rather than by hoping — but
-  only in ONE direction, and the limit belongs here rather than in a footnote: a
-  branch the table has never heard of fails loudly, while a branch whose EOL date
-  Alpine moves EARLIER stays green until somebody runs `--refresh`. (Checked
-  2026-12-22: the snapshot matches the live `releases.json` exactly.)
-- **The 60-day window FAILS rather than warns.** A warning inside a 53-link
-  `verify` chain is not read, and quiet is the exact failure mode this check
-  exists to end. Sixty days is a real deadline against a fix that is one line of
-  Dockerfile, so there is no window in which suppressing it is cheaper than doing
-  it — which is what keeps a gate from being ripped out (CLAUDE.md, *And verify
-  that it can PASS*). Today the base passes with 527 days in hand, so the gate is
-  green on the real tree and will stay so for about fifteen months.
-- **It lives in the `Scripts (Python)` job, not beside the Trivy step.** Whether
-  a base is still supported is a fact about the Dockerfile's text, so it needs no
-  Docker and no toolchain — and it therefore still reports when `docker build`
-  is broken, which is exactly when the Trivy step does not run at all. No new CI
-  job, so `EXPECTED_CHECK_RUNS` is untouched at 8.
-
-**Mutation-verified, both directions, in one session** — twice, since the
-second guard needed re-proving after the first was rewritten. Baseline green
-first, then through the real `pnpm run` entry point against the real
-`backend/Dockerfile`: `alpine:3.20` → exit 1, *"the shipping base Alpine 3.20
-reached END OF LIFE on 2026-04-01 (265 days ago)"*; the certs-helper-plus-Debian
-shape → exit 1, *"the final stage ships `debian:bookworm-slim`, which is not an
-Alpine base this check knows how to age"*; the mirrored-registry and
-`golang:*-alpine` final stages → the same refusal; `ARG`-built final stage →
-exit 1, *"cannot tell what the final stage ships — its image is built from a
-variable"*; an EOL helper under a supported final → exit 1, *"helper stage:
-Alpine 3.20 reached END OF LIFE"*; `alpine:3.26` → exit 1, *"NOT IN
-scripts/alpine-eol.json"*. And the direction that must NOT fail: a final stage
-aliased to the supported helper (`FROM alpine:3.24 AS certs` / `FROM certs`) →
-exit 0. Each failure carried the script's own message, never a traceback.
-Restored by `git checkout` and confirmed green by **re-running**, not by
-grepping the file — which is this repo's own rule after a grep answered
-correctly about a moment that had already passed.
-
-The `--self-test` was itself mutation-checked rather than trusted, and the
-claim here is the re-run against the CURRENT code, not an earlier one — an
-intermediate draft of this entry quoted a mutation of `elif days <=
-window_days`, **a line that no longer existed after the rewrite**, which review
-caught and which is worth naming because a stale measurement reads exactly like
-a fresh one. Eleven mutations, each applied to a scratch copy rather than the
-repo, every one killed: the comment skip in `_logical_lines`; the
-backwards-only alias search; the heredoc and `# escape=` refusals; the alias
-lowercasing; the unparseable-`FROM` record; `days < 0` → `days <= 0` (caught
-only by the WORDING test, since both are red — CLAUDE.md's rule that a guard
-whose outcome is redundant still needs a test on its message); the helper-stage
-variable refusal; backslash parity; and the final- and helper-stage
-`image != "alpine"` identity checks. The suite now carries 58 cases, 8 of them
-in the passing direction.
-
-One of those mutations found a real defect in this check rather than confirming
-it. Making the alias search look at every stage instead of only earlier ones
-did not make `resolve_final_base` wrong — **it made it HANG**, because the
-backwards-only walk was the only thing preventing a cycle and the `seen` guard
-had been removed as redundant when the walk was introduced. A hang in CI is a
-job timeout with no message, which is the same silent failure this entire
-ticket is about, so the walk is now explicitly bounded and refuses past
-`len(stages) + 1` hops with a message saying it should be impossible. The
-mutation that exposed it is in the list above.
-
-One local-environment note worth recording because it cost a traceback: this
-host's python.org framework build ships no CA bundle, so `--refresh` cannot
-fetch over https until `Install Certificates.command` is run. `--refresh` is a
-maintenance command and never a gate, so rather than adding a dependency it now
-fails with a legible message and accepts `--from-file`, which also makes an
-air-gapped refresh possible at all.
-
-### Open questions this leaves
-
-- **The table is refreshed by hand.** Nothing reminds anyone to run `--refresh`.
-  The failure mode is benign in the direction that matters (a new branch is
-  unknown → red, not green), but adopting a brand-new Alpine release means one
-  extra command. A Dependabot-style nudge was not built.
-- **`apk upgrade`'s layer cache is still unsolved**, carried over from H49: Docker
-  caches that `RUN` against the parent image and the command string, so a cold CI
-  build can scan newer packages than a warm build ships. This check is about the
-  tag, not the packages, so it does not touch that.
-- **Trivy's EOL table will presumably learn about 3.24 eventually**, at which
-  point `--exit-on-eol` would start working for today's base and stop working for
-  tomorrow's. That asymmetry is the argument for owning the check rather than
-  renting it, and is why this was not left as "revisit after the next Trivy bump".
+**What review caught that the checks did not, besides the nine.** The guard once
+passed while covering nothing at all (`FROM alpine:3.24 AS certs` followed by
+`FROM debian:bookworm-slim` → `exit 0, Alpine 3.24 supported`); a mutation claim
+in an earlier draft of this entry named a line the rewrite had already deleted;
+and an earlier `--from-file` flag was silently ignored without `--refresh`,
+reading exactly like a passing run. None of those were caught by `verify`, CI,
+or the self-test. All three are the same shape as the bug the ticket is about.
 
 ## Open items / known gaps as of this entry
 

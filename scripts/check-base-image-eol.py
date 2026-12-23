@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
-"""Fail if `backend/Dockerfile`'s Alpine base is end-of-life, or nearly.
+"""Fail if the runtime image's Alpine branch is end-of-life, or nearly.
+
+Reads the OS **Trivy reports for the image that was actually built**, and
+compares its branch against a vendored snapshot of Alpine's own EOL dates.
 
 ## The failure this prevents
 
 `backend/Dockerfile`'s runtime stage sat on `alpine:3.20` for eight months
 after that branch went end-of-life (2026-04-01), and **nothing noticed** --
 not CI, not the Trivy step, not a human. H49 (#1286) moved it to `alpine:3.24`
-and established why it stayed invisible, which is the whole reason this check
-exists:
+and established why it stayed invisible:
 
 **An EOL Alpine branch goes QUIET, not loud.** Alpine's secdb records FIXES
 only, so a vulnerability never fixed on a branch is absent from the feed
@@ -18,10 +20,10 @@ busybox fixes. The zero was partly "nothing is published for this branch any
 more". That is this repo's own *absence reads as answer* failure, relocated
 into the supply chain.
 
-So the guard cannot be a vulnerability count. It has to be a question about
-the TAG: is this branch still supported, today?
+So the guard cannot be a vulnerability count. It has to ask which branch the
+image is on, and whether that branch is still supported today.
 
-## Why not Trivy's `--exit-on-eol`, which is the obvious answer (H51, #1288)
+## Why not Trivy's own `--exit-on-eol` (H51, #1288)
 
 It is wired to a table that does not know about our base, and an unknown
 version is read as SUPPORTED. Measured live 2026-12-22 against
@@ -33,97 +35,81 @@ pins (its `version` input defaults to `v0.70.0`):
     alpine:3.23  ->  (supported)                                    exit 0
     alpine:3.24  ->  WARN This OS version is not on the EOL list     exit 0
 
-The last line is the finding. Trivy v0.70.0's `eolDates` map in
-`pkg/detector/ospkg/alpine/alpine.go` ends at `"3.23"` (plus `edge`); 3.24 is
-absent, and `pkg/detector/ospkg/version/version.go`'s `Supported()` returns
-`true` for any version missing from the map, commented `// can be the latest
-version`. So against the tag this repo actually ships, `--exit-on-eol` is
-INERT -- it exits 0 for a reason unrelated to the base being supported, and
-would have exited 0 identically for a branch that went EOL last week but
-postdates the pinned Trivy build.
+Trivy v0.70.0's `eolDates` map in `pkg/detector/ospkg/alpine/alpine.go` ends at
+`"3.23"` (plus `edge`); 3.24 is absent, and `pkg/detector/ospkg/version`'s
+`Supported()` returns `true` for any version missing from the map, commented
+`// can be the latest version`. So against the tag this repo ships, that flag
+is INERT: it exits 0 for a reason unrelated to the base being supported.
 
-Wiring it up anyway and reading its green as "the base is supported" would be
-precisely the apparatus failure CLAUDE.md's *Verify that a check can fail*
-section is about, and worse than no check, because it would look like coverage.
+**This check therefore uses Trivy's FACTS and its own DATES.** Trivy is very
+good at saying which OS an image is; it is its hardcoded EOL table that is
+behind. Alpine's `releases.json` knows about 3.24 and 3.25.
 
-A second, smaller reason: `trivy-action@v0.36.0` declares no `exit-on-eol`
-input. Its `action.yaml` maps a fixed allowlist of inputs to `TRIVY_*` env
-vars and `entrypoint.sh` runs a bare `trivy image <ref>` with no extra flags,
-so reaching the flag means either a `TRIVY_EXIT_ON_EOL` environment variable
-surviving propagation into a composite action's steps, or a `trivy.yaml` via
-the action's `trivy-config` input. Both routes do work against trivy itself
-(review measured the config-file route turning `alpine:3.20` into exit 1), so
-this was never the deciding factor -- the version table was. Whichever route
-is used, 3.24 is still missing from it.
+## Why it reads the SCAN and not the Dockerfile
 
-## What this asserts instead
+The first four versions of this check parsed `backend/Dockerfile` to find
+`FROM alpine:<tag>`. **Four review rounds found NINE ways that parser diverged
+from Docker's own lexer**: comment-backslash swallowing, comments and blank
+lines inside continuations, aliases resolving forwards, trailing-backslash
+parity, `str.splitlines()` breaking on separators Docker ignores,
+universal-newline translation, Unicode whitespace after a continuation, a
+U+FEFF BOM desynchronising the validator from the parser, and `syntax=`
+directives.
 
-Alpine's own `releases.json` is the source H49 used for every EOL date in that
-Dockerfile's comment, and it DOES know about 3.24 (`"rel_branch": "v3.24"`,
-`"eol_date": "2028-06-01"`, verified live 2026-12-22). This check compares the
-Dockerfile against a VENDORED snapshot of it (`scripts/alpine-eol.json`,
-refreshed with `--refresh`).
+That last one is not a bug, it is a proof. **A `syntax=` directive tells
+BuildKit to use a different frontend, with parsing rules this script cannot
+know, now or ever.** No amount of parser work handles it. Nine divergences in
+four rounds was never nine bugs -- it was one design choice, *reimplementing
+another program's lexer*, generating them at a steady rate, with no round at
+which you could know you had found the last one.
 
-**It judges the stage that SHIPS, not merely any Alpine mentioned in the
-file**, and that distinction is the whole guard rather than a detail. A first
-draft asked only "is there an `alpine:` line, and is its branch supported",
-which review broke in one line: `FROM alpine:3.24 AS certs` followed by a
-final `FROM debian:bookworm-slim` passed green while covering nothing that
-ships. An Alpine certs stage copied into distroless or scratch is a common
-pattern, so that was a realistic path, not a contrived one -- and it is the
-same vacuous-pass failure the check exists to prevent, one level up. So the
-LAST `FROM` is resolved (following `AS` aliases back to an external image) and
-must resolve to a recognised `alpine:<branch>`; anything unresolvable is
-refused rather than skipped.
+Reading the scan deletes the entire class rather than handling it: the input is
+a JSON field instead of a language this script has to lex in competition with
+the builder. There is no round five.
 
-It fails when:
+**And it judges the right artefact.** A Dockerfile parser reports what the file
+*says*; the scan reports what actually shipped. Those differ precisely when a
+tag floats -- which is the mechanism behind H49, where `alpine:3.20` kept
+resolving to new patch builds of a dead branch while the `FROM` line never
+changed. Measured: the scan reports `3.24.4` where the `FROM` line says `3.24`.
+A parser would have read `3.24` correctly and still been reasoning about the
+wrong thing.
 
-  * the shipping branch is past its EOL date, or within `WINDOW_DAYS` of it;
-  * the branch is NOT IN THE TABLE -- the Trivy bug above, refused rather than
-    repeated. Unknown is loud here, never "can be the latest version";
-  * the tag is missing or not a branch (`alpine`, `alpine:latest`) -- those
-    float across branches, so no EOL question can be asked of them;
-  * the final stage is not an Alpine base at all (Debian, distroless, a
-    mirrored `alpine` under another registry, a `${VAR}` this cannot resolve,
-    an alias cycle). Each is a case where the check would otherwise stop
-    covering the thing that ships while still reporting green;
-  * ANY OTHER stage's Alpine branch is EOL too. A certs or builder stage
-    copies files into the final image, so an EOL helper is a real finding --
-    but it never substitutes for the final-stage check above.
+## What it refuses
 
-Vendored rather than fetched at check time on purpose: this runs inside
-`pnpm run verify`, which must work on a plane, and a network call that fails
-open is another quiet green. Staleness is therefore safe **in one direction
-only**, and the limit is worth stating: a branch the table has never heard of
-fails loudly, but if Alpine ever moves an EXISTING branch's EOL date EARLIER,
-the vendored date keeps that branch green until someone runs `--refresh`.
+Loudly, because an unknown state that reads as a pass is this ticket's own bug
+turned on its own fix:
+
+  * `Metadata.OS` absent, or carrying no usable version -- "I could not
+    determine the base" is red, never a silent success;
+  * a family that is not `alpine` -- the base was swapped and this check no
+    longer knows how to age it;
+  * an artefact that is not a container image -- a filesystem scan answers a
+    different question, and answering it confidently would be the wrong answer;
+  * a branch that is NOT IN the vendored table -- exactly the Trivy behaviour
+    above, refused rather than repeated. Unknown is loud here.
+
+Plus, of course: past EOL, or within `WINDOW_DAYS` of it.
+
+`WINDOW_DAYS` is 60, and it FAILS rather than warns. A warning inside a 53-link
+`verify` chain is not read; quiet is the exact failure mode this check exists
+to end. Sixty days is a real deadline against a fix that is one line of
+Dockerfile, so there is no window in which suppressing it is cheaper than doing
+it -- which is what keeps a gate from being ripped out (CLAUDE.md, *And verify
+that it can PASS*).
+
+The EOL table is vendored (`scripts/alpine-eol.json`) so `--self-test` needs no
+network. Staleness is safe in ONE direction only: a branch the table has never
+heard of fails loudly, but if Alpine moves an EXISTING branch's EOL date
+EARLIER, the vendored date keeps it green until someone runs `--refresh`.
 (Checked 2026-12-22: the snapshot matches the live `releases.json` exactly.)
 
-`WINDOW_DAYS` is 60, and it FAILS rather than warns. A warning inside a
-53-link `verify` chain is not read; quiet is the exact failure mode this
-check exists to end. Sixty days is a real deadline against a fix that is one
-line of Dockerfile, so there is no window in which suppressing it is cheaper
-than doing it -- which is what keeps a gate from being ripped out (CLAUDE.md,
-*And verify that it can PASS*).
-
-One limit worth stating rather than discovering: a reference carrying BOTH a
-tag and a digest (`alpine:3.24@sha256:...`) is judged by its TAG, while Docker
-pulls the DIGEST. The two can disagree. Judging the tag is still the useful
-answer -- it is what a human reads and maintains -- but it is an assumption,
-not a proof, about the bytes that ship.
-
-Scope is the images literally named `alpine`. The build stage's
-`golang:1.26.12-alpine` is deliberately not treated as an Alpine base: its
-branch is not derivable from the tag. It therefore does not satisfy the
-final-stage requirement either -- a Dockerfile whose last stage is
-`golang:*-alpine` is refused, not waved through.
-
-Stdlib-only and offline, like its siblings in the `Scripts (Python)` job.
+Stdlib-only.
 
 Usage:
-    python3 scripts/check-base-image-eol.py              # the gate
-    python3 scripts/check-base-image-eol.py --self-test  # both directions
-    python3 scripts/check-base-image-eol.py --refresh    # re-fetch the table
+    python3 scripts/check-base-image-eol.py --self-test            # logic, offline
+    python3 scripts/check-base-image-eol.py --from-scan out.json   # the real gate
+    python3 scripts/check-base-image-eol.py --refresh              # re-fetch the table
 """
 
 import argparse
@@ -134,416 +120,99 @@ import sys
 import urllib.error
 import urllib.request
 from pathlib import Path
-from typing import NamedTuple
 
 ROOT = Path(__file__).resolve().parent.parent
 TABLE_PATH = ROOT / "scripts" / "alpine-eol.json"
 RELEASES_URL = "https://alpinelinux.org/releases.json"
 
-# Every Dockerfile whose Alpine base this repo ships. Must be non-empty --
-# the self-test asserts that, because an emptied tuple is a check that runs
-# and reports nothing, which is the shape everything here exists to refuse.
-DOCKERFILES = ("backend/Dockerfile",)
-
-# Fail this far ahead of the EOL date. See the module docstring for why this
-# fails rather than warns, and why 60.
+# Fail this far ahead of the EOL date. See the module docstring.
 WINDOW_DAYS = 60
 
-# `FROM [--platform=...] <image>[:tag][@digest] [AS name]`. `FROM` is
-# case-insensitive in a Dockerfile, so a lowercase `from alpine:3.20` is the
-# same instruction and must be read the same way.
-FROM_RE = re.compile(
-    r"^\s*FROM\s+(?:--\S+\s+)*(\S+)(?:\s+AS\s+(\S+))?\s*$", re.IGNORECASE
-)
-FROM_HEAD_RE = re.compile(r"^\s*FROM(\s|$)", re.IGNORECASE)
-
-# A branch tag: `3.24`, or `3.24.1` which belongs to branch 3.24.
-TAG_RE = re.compile(r"^(\d+)\.(\d+)(?:\.\d+)?$", re.ASCII)
-
-# A line continues when it ends with a backslash that is NOT itself escaped,
-# optionally followed by spaces or tabs. MEASURED against real Docker rather
-# than read off BuildKit's source (see `_logical_lines`), because an earlier
-# version of this file counted trailing backslashes for PARITY and cited
-# `parser.go` from memory for it -- and parity is wrong from three backslashes
-# up, in the direction that reports green about the wrong image.
-CONTINUATION_RE = re.compile(r"(?:^|[^\\])\\[ \t]*$")
-
-# The DIALECT this check will read, and everything else is refused. See
-# `unsupported_syntax` for why this is the primary mechanism rather than a
-# fallback.
-#
-# NOT "ASCII only", which was the obvious proposal and would refuse this repo's
-# own `backend/Dockerfile`: it contains EM DASH (U+2014) in its comments, and a
-# guard that refuses our own file is worse than every divergence it fixes. The
-# rule is narrower and sharper than ASCII -- characters on which Python and
-# Docker PROVABLY AGREE about where a line ends and where an instruction
-# continues. An em dash inside a comment is not such a character; a no-break
-# space after a trailing backslash is.
-ALLOWED_CONTROL = {"\n", "\t"}
+# `re.ASCII` deliberately: a bare `\d` also matches Unicode digits, and an
+# Arabic-Indic version string would otherwise parse as a branch.
+VERSION_RE = re.compile(r"^(\d+)\.(\d+)(?:\.\d+)?$", re.ASCII)
 
 
-def read_dockerfile(path: Path) -> str:
-    """Read a Dockerfile with NO newline translation.
+def base_from_scan(report: dict) -> tuple[str, str, str]:
+    """Pull (family, branch, error) out of a Trivy JSON report.
 
-    `Path.read_text()` opens in universal-newline mode, so a lone `\r` or a
-    `\r\n` is rewritten to `\n` before this check ever sees it -- silently
-    making the file look like something Docker would read differently. Reading
-    bytes and decoding keeps the file exactly as the builder gets it, which is
-    the only way the CR rules in `unsupported_syntax` can fire at all.
+    `error` is non-empty when the report does not say what the image is on, and
+    the caller must then FAIL. Measured shape, `aquasec/trivy:0.70.0`,
+    `trivy image --format json alpine:3.24`:
 
-    **The self-test loads the real Dockerfile through THIS function too.** A
-    self-test that used a different loader could not see this class of bug by
-    construction -- the apparatus would be measuring something other than what
-    ships.
+        "ArtifactType": "container_image",
+        "Metadata": {"OS": {"Family": "alpine", "Name": "3.24.4"}, ...}
+
+    Note `Name` carries the PATCH level of what shipped (`3.24.4`), not the tag
+    that was requested (`3.24`). That is the point of reading the scan.
     """
-    return path.read_bytes().decode("utf-8")
-
-
-class Stage(NamedTuple):
-    lineno: int
-    ref: str  # the image reference exactly as written
-    alias: str  # the `AS <name>`, lowercased; "" when there is none
-
-
-def _normalise_image(ref: str) -> tuple[str, str]:
-    """Split a FROM reference into (image, tag). Any digest is discarded."""
-    ref = ref.split("@", 1)[0]
-    if ":" in ref:
-        image, tag = ref.rsplit(":", 1)
-        # A port in a registry host is not a tag: `localhost:5000/alpine`.
-        if "/" in tag:
-            image, tag = ref, ""
-    else:
-        image, tag = ref, ""
-    for prefix in ("index.docker.io/library/", "docker.io/library/", "docker.io/", "library/"):
-        if image.startswith(prefix):
-            image = image[len(prefix):]
-    return image, tag
-
-
-def _logical_lines(text: str) -> list[tuple[int, str]]:
-    """Join Dockerfile line continuations the way Docker actually does.
-
-    **Measured against real `docker build`, not read off BuildKit's source.**
-    The probe makes the answer unambiguous: a second `FROM` naming an image
-    that does not exist must fail the build if Docker SEES it as an
-    instruction, and cannot fail if Docker swallowed it into the line above.
-    Run 2026-12-22 against Docker 29.5.2, `RUN echo a<N backslashes>` followed
-    by `FROM vola-h51-does-not-exist:nope`:
-
-        1 backslash   build SUCCEEDED      -> continuation, FROM swallowed
-        2 backslashes pull access denied   -> NOT a continuation
-        3 backslashes pull access denied   -> NOT a continuation
-        4 backslashes pull access denied   -> NOT a continuation
-
-    So the rule is a trailing backslash that is not ITSELF escaped -- not a
-    parity count. An earlier version of this function counted parity and
-    claimed BuildKit's `parser.go` as its authority from memory; parity agrees
-    with Docker at one and two backslashes and diverges from three up, which is
-    why reading the source from memory and testing only the easy cases missed
-    it. With parity, `FROM alpine:3.24` / `RUN echo a\\\\\\` / `FROM
-    debian:bookworm` scanned GREEN while Docker shipped Debian.
-
-    Lines are split on `\n` ONLY. `str.splitlines()` also breaks on U+2028,
-    U+2029, U+0085, form feed and vertical tab, none of which Docker treats as
-    a line ending (measured, all five) -- that differential is refused outright
-    by `unsupported_syntax` rather than interpreted.
-
-    Two further properties, each of which was a silent pass before review:
-
-      * a comment line is stripped BEFORE continuations are considered, so
-        `# note \\` does not swallow the `FROM` under it;
-      * comments and blank lines INSIDE an open continuation are skipped and
-        the continuation keeps going.
-    """
-    out: list[tuple[int, str]] = []
-    buf = ""
-    start = 0
-    for lineno, raw in enumerate(text.split("\n"), start=1):
-        # ONLY spaces and tabs. A bare `rstrip()` removes every Unicode
-        # whitespace character, so `\` followed by a no-break space or U+3000
-        # read as a continuation here and did not to Docker. (Both are refused
-        # outright now, but the parser must not depend on that.)
-        stripped = raw.rstrip(" \t")
-        # Comments and blank lines are invisible to the instruction stream,
-        # whether or not a continuation is open.
-        if not stripped or stripped.lstrip().startswith("#"):
-            continue
-        if not buf:
-            start = lineno
-        if CONTINUATION_RE.search(stripped):
-            buf += stripped[:-1] + " "
-            continue
-        out.append((start, (buf + stripped).strip()))
-        buf = ""
-    if buf:
-        out.append((start, buf.strip()))
-    return out
-
-
-def unsupported_syntax(text: str) -> str:
-    """Why this file cannot be read with certainty, or "" if it can.
-
-    **This is the primary mechanism, not a fallback, and the reason is the
-    iteration count rather than any single bug.** Three review rounds found SIX
-    ways this check's parser diverged from Docker's lexer: comment-backslash
-    swallowing, comments and blank lines inside continuations, aliases
-    resolving forwards, trailing-backslash parity, `str.splitlines()` breaking
-    on separators Docker ignores, and universal-newline translation. That is
-    not six bugs; it is one design choice -- reimplementing another program's
-    lexer -- generating bugs at a steady rate, with no round at which you can
-    know you have found the last one.
-
-    So the parser no longer tries to be Docker. It reads a narrow dialect on
-    which Python and Docker provably agree, and ANYTHING ELSE IS REFUSED,
-    loudly, naming what could not be parsed. That inverts the failure mode in
-    the direction this repo wants: an unreadable Dockerfile used to yield a
-    confident wrong answer about which base ships; it now yields "I cannot read
-    this file", which is a true statement somebody can act on. `backend/
-    Dockerfile` is ours, so the restriction costs nothing today and the refusal
-    only fires if somebody later writes something exotic.
-
-    The dialect: `\n` line endings, no carriage returns, no control characters
-    but newline and tab, no character Python breaks a line on that Docker does
-    not, continuations only as a SINGLE trailing backslash followed by nothing
-    but spaces or tabs, no heredocs, no `# escape=` directive.
-    """
-    if "\r" in text:
-        at = text.count("\n", 0, text.index("\r")) + 1
-        kind = "CRLF" if "\r\n" in text else "a lone carriage return"
-        return (
-            f"it contains {kind} (line {at}). `Path.read_text()` would have rewritten it "
-            f"before this check saw it, and Docker does not treat it the same way -- use "
-            f"LF line endings"
+    artifact = str(report.get("ArtifactType") or "")
+    if artifact != "container_image":
+        return "", "", (
+            f"the report is for a {artifact or 'missing'} artefact, not a container image "
+            f"-- a filesystem scan answers a different question and this check must not "
+            f"answer it confidently"
         )
-
-    for lineno, line in enumerate(text.split("\n"), start=1):
-        # Generic, and deliberately not a list of characters: ask Python
-        # whether IT would break this line further than `\n` already has.
-        # U+2028, U+2029, U+0085, form feed and vertical tab were each measured
-        # against real Docker and none of them ends a line for the builder;
-        # this catches those and whatever a future Python adds.
-        if len(line.splitlines()) > 1:
-            bad = next(c for c in line if c.splitlines() and len(f"x{c}y".splitlines()) > 1)
-            return (
-                f"line {lineno} contains U+{ord(bad):04X}, which Python reads as a line "
-                f"break and Docker does not, so this parser and the builder would "
-                f"disagree about where that line ends"
-            )
-        for ch in line:
-            if (ord(ch) < 32 or ord(ch) == 127) and ch not in ALLOWED_CONTROL:
-                return (
-                    f"line {lineno} contains the control character U+{ord(ch):04X}, whose "
-                    f"handling this check cannot guarantee matches the builder's"
-                )
-        # Trailing whitespace that is not a space or a tab. Docker's
-        # continuation rule allows exactly `[ \t]*` after the backslash, and
-        # Python's bare `rstrip()` removes every Unicode whitespace character --
-        # which is how `\` + U+00A0 (no-break space) and `\` + U+3000 read as
-        # continuations here and did not to the builder. The parser no longer
-        # uses a bare `rstrip()`, so it now agrees with Docker on these; this
-        # rule refuses them ANYWAY, because "which whitespace characters does
-        # each program strip" is the per-character reasoning that produced six
-        # divergences across three review rounds, and the point of this gate is
-        # to stop having that argument.
-        tail = line[len(line.rstrip()):]
-        if tail and tail.strip(" \t"):
-            bad = next(c for c in tail if c not in " \t")
-            return (
-                f"line {lineno} ends with the whitespace character U+{ord(bad):04X}, which "
-                f"Python strips and Docker's continuation rule (`[ \\t]*` only) does not"
-            )
-        core = line.rstrip(" \t")
-        if core.endswith("\\\\"):
-            return (
-                f"line {lineno} ends in two or more backslashes. Measured against real "
-                f"Docker, one trailing backslash continues the line and two, three or four "
-                f"do not -- rather than encode that, this check refuses the ambiguous form"
-            )
-        stripped = line.strip()
-        if re.match(r"^#\s*escape\s*=", stripped, re.IGNORECASE):
-            return f"line {lineno} sets a `# escape=` directive, which changes the continuation character"
-        if not stripped.startswith("#") and "<<" in stripped:
-            return f"line {lineno} opens a heredoc, whose body would be read as instructions"
-    return ""
-
-
-def parse_stages(text: str) -> list[Stage]:
-    """Every `FROM` in the file, in order, as Stage records.
-
-    An unparseable `FROM` is kept with ref="" so the caller can REFUSE it
-    rather than silently not see it.
-    """
-    stages: list[Stage] = []
-    for lineno, line in _logical_lines(text.lstrip("\ufeff")):
-        if not FROM_HEAD_RE.match(line):
-            continue
-        m = FROM_RE.match(line)
-        if not m:
-            stages.append(Stage(lineno, "", ""))
-            continue
-        stages.append(Stage(lineno, m.group(1), (m.group(2) or "").lower()))
-    return stages
-
-
-def resolve_final_base(stages: list[Stage]) -> tuple[Stage, str, str]:
-    """Resolve the LAST stage to an external image reference.
-
-    Returns (stage, resolved_ref, error). `error` is non-empty when the chain
-    cannot be resolved, and the caller must then FAIL rather than skip.
-
-    **An alias only resolves to an EARLIER stage**, which is what Docker does
-    (BuildKit's `addState` looks the base up among stages already registered)
-    and what the first version of this function got wrong: it searched every
-    stage, so `FROM debian AS base` / `FROM alpine:3.24 AS debian` / `FROM
-    base` resolved `base` -> `debian` -> the LATER alpine stage and passed,
-    while Docker ships Docker Hub's `debian`. Searching backwards also means
-    the walk strictly decreases, so it cannot cycle and needs no guard.
-    """
-    i = len(stages) - 1
-    final = stages[i]
-    cur_i = i
-    # The walk strictly decreases, so this bound is unreachable today. It is
-    # here because the mutation that removes the backwards-only search does
-    # not make this function wrong, it makes it HANG -- and a hang in CI is a
-    # job timeout with no message, which is the silent failure this whole
-    # check exists to refuse. A loud refusal is the right shape even for a
-    # state that should be impossible.
-    for _ in range(len(stages) + 1):
-        cur = stages[cur_i]
-        if not cur.ref:
-            return final, "", f"the `FROM` on line {cur.lineno} could not be parsed"
-        if "$" in cur.ref:
-            return final, cur.ref, (
-                f"its image is built from a variable (`{cur.ref}`), which this check "
-                f"cannot resolve"
-            )
-        key = cur.ref.lower()
-        nxt_i = None
-        for j in range(cur_i - 1, -1, -1):
-            if stages[j].alias == key:
-                nxt_i = j
-                break
-        if nxt_i is None:
-            return final, cur.ref, ""
-        cur_i = nxt_i
-    return final, final.ref, (
-        f"its stage aliases could not be resolved in {len(stages) + 1} hops, which "
-        f"should be impossible -- treat this as a bug in the check, not a pass"
-    )
-
-
-def _check_branch(tag: str, where: str, table: dict[str, str], today: dt.date,
-                  window_days: int, what: str) -> tuple[str, str]:
-    """Judge one Alpine tag. Returns (problem, note); exactly one is non-empty."""
-    if not tag or tag == "latest":
-        return (
-            f"{where}: {what} `alpine{':' + tag if tag else ''}` has no branch tag. A "
-            f"floating base moves between branches, so no EOL question can be asked "
-            f"of it -- pin `alpine:<major>.<minor>`.", "")
-    m = TAG_RE.match(tag)
+    os_block = (report.get("Metadata") or {}).get("OS") or {}
+    family = str(os_block.get("Family") or "").lower()
+    name = str(os_block.get("Name") or "")
+    if not family or not name:
+        return family, "", (
+            "the report carries no `Metadata.OS` family/version, so the base could not be "
+            "determined. That is refused rather than passed: an unknown base reading as "
+            "supported is the exact failure this check exists to prevent"
+        )
+    if family != "alpine":
+        return family, "", (
+            f"the image's OS is `{family} {name}`, not Alpine, so this check no longer "
+            f"knows how to age it. Teach it that distro's EOL source, or record why the "
+            f"base no longer needs one"
+        )
+    m = VERSION_RE.match(name)
     if not m:
-        return f"{where}: {what} tag `{tag}` is not an Alpine branch (expected `<major>.<minor>`).", ""
-    branch = f"{m.group(1)}.{m.group(2)}"
+        return family, "", (
+            f"the reported Alpine version `{name}` is not a branch version "
+            f"(expected `<major>.<minor>[.<patch>]`)"
+        )
+    return family, f"{m.group(1)}.{m.group(2)}", ""
+
+
+def judge(branch: str, table: dict[str, str], today: dt.date,
+          window_days: int = WINDOW_DAYS) -> tuple[str, str]:
+    """Judge one Alpine branch. Returns (problem, note); exactly one is set."""
     eol_raw = table.get(branch)
     if eol_raw is None:
         return (
-            f"{where}: {what} Alpine {branch} is NOT IN scripts/alpine-eol.json, so its "
-            f"support status is unknown. Unknown is refused here rather than read as "
-            f"supported -- that is exactly the Trivy behaviour this check replaces. "
-            f"Run `python3 scripts/check-base-image-eol.py --refresh`.", "")
+            f"the image is on Alpine {branch}, which is NOT IN scripts/alpine-eol.json, so "
+            f"its support status is unknown. Unknown is refused here rather than read as "
+            f"supported -- that is exactly the Trivy behaviour this check replaces. Run "
+            f"`python3 scripts/check-base-image-eol.py --refresh`.", "")
     try:
         eol = dt.date.fromisoformat(eol_raw)
     except ValueError:
-        return f"{where}: scripts/alpine-eol.json has a non-ISO eol_date {eol_raw!r} for {branch}.", ""
+        return f"scripts/alpine-eol.json has a non-ISO eol_date {eol_raw!r} for {branch}.", ""
     days = (eol - today).days
     if days < 0:
         return (
-            f"{where}: {what} Alpine {branch} reached END OF LIFE on {eol.isoformat()} "
-            f"({-days} days ago). Its secdb stops publishing fixes, so the Trivy scan "
-            f"goes quiet rather than red -- bump the base.", "")
+            f"the image is on Alpine {branch}, which reached END OF LIFE on "
+            f"{eol.isoformat()} ({-days} days ago). Its secdb stops publishing fixes, so "
+            f"the vulnerability scan goes quiet rather than red -- bump the base.", "")
     if days <= window_days:
         return (
-            f"{where}: {what} Alpine {branch} reaches end of life on {eol.isoformat()}, in "
-            f"{days} days (inside the {window_days}-day window). Bump the base now, "
-            f"while the scan still tells the truth.", "")
-    return "", f"{where}: {what} Alpine {branch} supported until {eol.isoformat()} ({days} days)."
+            f"the image is on Alpine {branch}, which reaches end of life on "
+            f"{eol.isoformat()}, in {days} days (inside the {window_days}-day window). "
+            f"Bump the base now, while the scan still tells the truth.", "")
+    return "", f"image base: Alpine {branch}, supported until {eol.isoformat()} ({days} days)."
 
 
-def evaluate(
-    stages: list[Stage],
-    table: dict[str, str],
-    today: dt.date,
-    window_days: int = WINDOW_DAYS,
-    label: str = "backend/Dockerfile",
-    unsupported: str = "",
-) -> tuple[list[str], list[str]]:
+def evaluate(report: dict, table: dict[str, str], today: dt.date,
+             window_days: int = WINDOW_DAYS) -> tuple[list[str], list[str]]:
     """Return (problems, notes). Empty `problems` means the gate passes."""
-    problems: list[str] = []
-    notes: list[str] = []
-
-    if unsupported:
-        problems.append(
-            f"{label}: this check cannot parse the file -- {unsupported}. Refused rather "
-            f"than half-read: a Dockerfile this check misreads is one it is not covering."
-        )
-        return problems, notes
-
-    if not stages:
-        problems.append(
-            f"{label}: no `FROM` instruction found at all, so there is no base to age. "
-            f"This check would now pass vacuously."
-        )
-        return problems, notes
-
-    # 1. The stage that actually ships.
-    final, resolved, error = resolve_final_base(stages)
-    where = f"{label}:{final.lineno}"
+    _family, branch, error = base_from_scan(report)
     if error:
-        problems.append(
-            f"{where}: cannot tell what the final stage ships -- {error}. Refused rather "
-            f"than skipped: a base this check cannot read is a base it is not covering."
-        )
-    else:
-        image, tag = _normalise_image(resolved)
-        if image != "alpine":
-            problems.append(
-                f"{where}: the final stage ships `{resolved}`, which is not an Alpine "
-                f"base this check knows how to age, so it would now pass vacuously "
-                f"forever. Teach it the new base's EOL source, or record why the base "
-                f"no longer needs one."
-            )
-        else:
-            p, n = _check_branch(tag, where, table, today, window_days, "the shipping base")
-            (problems if p else notes).append(p or n)
-
-    # 2. Every other Alpine stage. A builder or certs stage copies files into
-    #    the final image, so an EOL one is a real finding -- but it is never
-    #    what satisfies the check above.
-    for st in stages:
-        if st is final:
-            continue
-        where_h = f"{label}:{st.lineno}"
-        if not st.ref:
-            problems.append(
-                f"{where_h}: this `FROM` could not be parsed, so the check cannot tell "
-                f"whether the stage is an EOL Alpine. Refused rather than skipped."
-            )
-            continue
-        if "$" in st.ref:
-            problems.append(
-                f"{where_h}: this stage's image is built from a variable (`{st.ref}`), "
-                f"which this check cannot resolve. Refused rather than skipped -- a "
-                f"helper stage copies files into the final image."
-            )
-            continue
-        image, tag = _normalise_image(st.ref)
-        if image != "alpine":
-            continue
-        p, _ = _check_branch(tag, where_h, table, today, window_days, "helper stage:")
-        if p:
-            problems.append(p)
-    return problems, notes
+        return [error], []
+    problem, note = judge(branch, table, today, window_days)
+    return ([problem], []) if problem else ([], [note])
 
 
 def load_table(path: Path = TABLE_PATH) -> dict[str, str]:
@@ -557,6 +226,21 @@ def load_table(path: Path = TABLE_PATH) -> dict[str, str]:
     if not isinstance(branches, dict) or not branches:
         raise SystemExit(f"{path} has no `branches` object -- run `--refresh`.")
     return branches
+
+
+def load_report(path: Path) -> dict:
+    try:
+        report = json.loads(path.read_bytes().decode("utf-8"))
+    except FileNotFoundError:
+        raise SystemExit(
+            f"{path} does not exist. It is Trivy's JSON report for the built image; produce "
+            f"it with `trivy image --format json --output {path} <image>`."
+        ) from None
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        raise SystemExit(f"{path} is not valid Trivy JSON ({exc}).") from None
+    if not isinstance(report, dict):
+        raise SystemExit(f"{path} is not a Trivy report object.")
+    return report
 
 
 def _branches_from(payload: dict, origin: str) -> dict[str, str]:
@@ -580,23 +264,20 @@ def fetch_branches(url: str = RELEASES_URL, from_file: Path | None = None) -> di
 
     Verified live 2026-12-22: HTTP 200, 43,381 bytes, `release_branches` a list
     of objects carrying `rel_branch` (`"v3.24"`) and `eol_date`
-    (`"2028-06-01"`). `edge` carries no `eol_date` and is skipped -- it has no
-    EOL by definition, and pinning to it is refused by the tag rules anyway.
+    (`"2028-06-01"`). `edge` carries no `eol_date` and is skipped.
     """
     if from_file is not None:
-        payload = json.loads(from_file.read_text(encoding="utf-8"))
-        return _branches_from(payload, str(from_file))
+        return _branches_from(json.loads(from_file.read_text(encoding="utf-8")), str(from_file))
     try:
         with urllib.request.urlopen(url, timeout=30) as resp:  # noqa: S310 - fixed https URL
             payload = json.loads(resp.read().decode("utf-8"))
     except urllib.error.URLError as exc:
-        # Legible rather than a traceback, because the commonest cause on this
-        # repo's own dev host is not a network fault at all: a python.org
-        # framework build ships no CA bundle until `Install Certificates.command`
-        # is run, so every https fetch fails CERTIFICATE_VERIFY_FAILED. Measured
-        # here 2026-12-22. `--refresh` is a maintenance command, never a gate, so
-        # the escape hatch is to fetch the file with any other client and pass it
-        # in -- which also means an air-gapped refresh is possible at all.
+        # Legible rather than a traceback: on a python.org framework build no CA
+        # bundle is installed until `Install Certificates.command` is run, so
+        # every https fetch fails CERTIFICATE_VERIFY_FAILED (measured here
+        # 2026-12-22). `--refresh` is maintenance, never a gate, so the escape
+        # hatch is to fetch with another client -- which also makes an
+        # air-gapped refresh possible at all.
         raise SystemExit(
             f"could not fetch {url}: {exc}\n"
             f"  - on a python.org framework build, run Install Certificates.command, or\n"
@@ -616,7 +297,7 @@ def refresh(path: Path = TABLE_PATH, url: str = RELEASES_URL, from_file: Path | 
         "source": url,
         "fetched": dt.date.today().isoformat(),
         "note": (
-            "Vendored so `pnpm run verify` needs no network. Refresh with "
+            "Vendored so `--self-test` needs no network. Refresh with "
             "`python3 scripts/check-base-image-eol.py --refresh`. A branch missing "
             "from here FAILS the check rather than passing as unknown."
         ),
@@ -641,217 +322,82 @@ TODAY = dt.date(2026, 12, 22)
 TABLE = {"3.20": "2026-04-01", "3.23": "2027-11-01", "3.24": "2028-06-01"}
 
 
-def _case(name, dockerfile, expect_fail, expect_in=""):
-    problems, _ = evaluate(parse_stages(dockerfile), TABLE, TODAY,
-                           unsupported=unsupported_syntax(dockerfile))
-    failed = bool(problems)
-    joined = " | ".join(problems)
-    if failed != expect_fail:
-        return f"FAIL {name}: expected {'a problem' if expect_fail else 'no problem'}, got {joined or 'none'}"
-    if expect_in and expect_in not in joined:
-        return f"FAIL {name}: expected {expect_in!r} in {joined!r}"
-    return None
+def _report(family="alpine", name="3.24.4", artifact="container_image", os_block=True):
+    """A Trivy report of the measured shape. Only the fields this check reads."""
+    md: dict = {}
+    if os_block:
+        md["OS"] = {k: v for k, v in (("Family", family), ("Name", name)) if v is not None}
+    return {"ArtifactType": artifact, "Metadata": md}
 
 
 def self_test() -> int:
+    failures: list[str] = []
+
+    def case(name, report, expect_fail, expect_in=""):
+        problems, _ = evaluate(report, TABLE, TODAY)
+        if bool(problems) != expect_fail:
+            failures.append(
+                f"FAIL {name}: expected {'a problem' if expect_fail else 'no problem'}, "
+                f"got {problems or 'none'}")
+            return
+        joined = " | ".join(problems)
+        if expect_in and expect_in not in joined:
+            failures.append(f"FAIL {name}: expected {expect_in!r} in {joined!r}")
+
+    # Passing direction. A gate red on everything is ripped out within a week:
+    # CLAUDE.md, "And verify that it can PASS".
+    case("current base passes", _report(name="3.24.4"), False)
+    case("patch level is normalised to its branch", _report(name="3.24.0"), False)
+    case("a bare minor version works too", _report(name="3.24"), False)
+
+    # The real historical case.
+    case("EOL branch fails", _report(name="3.20.10"), True, "END OF LIFE")
+
+    # The Trivy bug itself, refused rather than repeated.
+    case("unknown branch fails", _report(name="3.26.0"), True, "NOT IN")
+
+    # "I could not determine the base" must be RED. This is the ticket's own
+    # lesson applied to its own fix.
+    case("missing Metadata.OS fails", _report(os_block=False), True, "could not be determined")
+    case("empty OS block fails", _report(family=None, name=None), True, "could not be determined")
+    case("missing version fails", _report(name=None), True, "could not be determined")
+    case("non-Alpine family fails", _report(family="debian", name="12"), True, "not Alpine")
+    case("unparseable version fails", _report(name="edge"), True, "not a branch version")
+    # A filesystem scan answers a different question.
+    case("filesystem artefact fails", _report(artifact="fs"), True, "not a container image")
+    case("missing artefact type fails", _report(artifact=None), True, "not a container image")
+
+    # The window, both sides, with the same `today`.
     near = {"3.99": (TODAY + dt.timedelta(days=WINDOW_DAYS)).isoformat()}
-    just_outside = {"3.99": (TODAY + dt.timedelta(days=WINDOW_DAYS + 1)).isoformat()}
+    far = {"3.99": (TODAY + dt.timedelta(days=WINDOW_DAYS + 1)).isoformat()}
+    p_in, _ = evaluate(_report(name="3.99.0"), near, TODAY)
+    if not p_in or "inside the" not in " ".join(p_in):
+        failures.append(f"FAIL window inside: expected an approaching-EOL problem, got {p_in}")
+    p_out, _ = evaluate(_report(name="3.99.0"), far, TODAY)
+    if p_out:
+        failures.append(f"FAIL window outside: expected no problem one day past the window, got {p_out}")
 
-    failures = [
-        # --- passing direction. A gate red on everything gets ripped out:
-        # CLAUDE.md, "And verify that it can PASS".
-        _case("current shape passes", "FROM golang:1.26.12-alpine AS build\nFROM alpine:3.24\n", False),
-        _case("patch tag normalises", "FROM alpine:3.24.1\n", False),
-        _case("digest pin reads the tag", "FROM alpine:3.24@sha256:" + "a" * 64 + "\n", False),
-        # An alias chain back to a supported Alpine is a real pass, not a skip.
-        _case("final stage aliased to alpine passes",
-              "FROM alpine:3.24 AS certs\nFROM certs\n", False),
-        _case("two-hop alias chain passes",
-              "FROM alpine:3.24 AS a\nFROM a AS b\nFROM b\n", False),
-
-        # --- the historical case this ticket exists for.
-        _case("EOL base fails", "FROM alpine:3.20\n", True, "END OF LIFE"),
-        _case("lowercase from is caught", "from alpine:3.20 as runtime\n", True, "END OF LIFE"),
-        _case("platform flag is skipped", "FROM --platform=linux/amd64 alpine:3.20\n", True, "END OF LIFE"),
-        _case("docker.io prefix normalises", "FROM docker.io/library/alpine:3.20\n", True, "END OF LIFE"),
-        _case("line continuation is joined", "FROM \\\n  alpine:3.20\n", True, "END OF LIFE"),
-
-        # --- the Trivy bug itself, refused rather than repeated.
-        _case("unknown branch fails", "FROM alpine:3.25\n", True, "NOT IN"),
-        _case("untagged fails", "FROM alpine\n", True, "no branch tag"),
-        _case("latest fails", "FROM alpine:latest\n", True, "no branch tag"),
-
-        # --- the vacuous-pass family. Each of these PASSED the first draft of
-        # this check, and each is why it now resolves the final stage. Review
-        # (backend-reviewer, #1288) found them.
-        _case("no FROM at all fails", "RUN true\n", True, "no `FROM` instruction"),
-        _case("non-alpine single stage fails", "FROM debian:bookworm-slim\n", True, "not an Alpine"),
-        _case("golang-alpine alone is not coverage", "FROM golang:1.26.12-alpine AS build\n", True, "not an Alpine"),
-        _case("alpine helper + debian final fails",
-              "FROM alpine:3.24 AS certs\nFROM debian:bullseye-slim\n", True, "not an Alpine"),
-        _case("alpine helper + distroless final fails",
-              "FROM alpine:3.24 AS certs\nFROM gcr.io/distroless/static\n", True, "not an Alpine"),
-        _case("alpine helper + mirrored EOL alpine final fails",
-              "FROM alpine:3.24 AS certs\nFROM public.ecr.aws/docker/library/alpine:3.20\n",
-              True, "not an Alpine"),
-        _case("alpine helper + golang-alpine final fails",
-              "FROM alpine:3.24 AS certs\nFROM golang:1.20-alpine3.18\n", True, "not an Alpine"),
-        _case("variable final stage is refused",
-              "FROM alpine:3.24 AS certs\nARG B=alpine:3.20\nFROM ${B}\n", True, "from a variable"),
-        # A mutual-alias pair cannot cycle any more (the walk only goes
-        # backwards), but it must still be refused rather than resolved to
-        # something flattering.
-        _case("mutual aliases are refused, not resolved",
-              "FROM b AS a\nFROM a AS b\nFROM a\n", True, "not an Alpine"),
-        # An EOL helper stage still copies files into the image.
-        _case("EOL helper stage fails even with a supported final",
-              "FROM alpine:3.20 AS certs\nFROM alpine:3.24\n", True, "helper stage"),
-
-        # --- round two. Every case below PASSED GREEN before the second
-        # review pass, each by making the instruction stream mean something
-        # other than it looks like. BuildKit's parser is the reference.
-        _case("comment ending in a backslash does not swallow the next FROM",
-              "FROM alpine:3.24\n# note \\\nFROM debian:bookworm\n", True, "not an Alpine"),
-        _case("comment inside a continuation does not end it",
-              "FROM debian\nRUN true \\\n# c\nFROM alpine:3.24\n", True, "not an Alpine"),
-        _case("blank line inside a continuation does not end it",
-              "FROM debian\nRUN true \\\n\nFROM alpine:3.24\n", True, "not an Alpine"),
-        _case("two backslashes are refused, not interpreted",
-              "FROM alpine:3.24\nRUN echo a\\\\\nFROM debian:bookworm\n", True, "two or more backslashes"),
-        _case("EOL helper split by a comment is still seen",
-              "FROM alpine:3.20 \\\n# c\n AS certs\nFROM alpine:3.24\n", True, "helper stage"),
-        # An alias resolves only BACKWARDS, as Docker does.
-        _case("alias does not resolve to a later stage",
-              "FROM debian AS base\nFROM alpine:3.24 AS debian\nFROM base\n", True, "not an Alpine"),
-        _case("a later duplicate alias does not win",
-              "FROM debian:12 AS x\nFROM x AS y\nFROM alpine:3.24 AS x\nFROM y\n", True, "not an Alpine"),
-        _case("self-alias resolves outward, not to itself",
-              "FROM alpine:3.24 AS certs\nFROM a AS a\n", True, "not an Alpine"),
-        # Syntax this check refuses outright rather than misreading.
-        _case("heredoc is refused",
-              "FROM debian\nRUN <<EOF\nFROM alpine:3.24\nEOF\n", True, "heredoc"),
-        _case("escape directive is refused",
-              "# escape=`\nFROM alpine:3.24\n", True, "escape"),
-        # An unreadable or variable HELPER stage is refused too, not skipped.
-        _case("variable helper stage is refused",
-              "ARG B=alpine:3.20\nFROM ${B} AS certs\nFROM alpine:3.24\n", True, "built from a variable"),
-        _case("unparseable final FROM is refused",
-              "FROM alpine:3.24 AS certs\nFROM alpine:3.24 extra tokens\n", True, "could not be parsed"),
-        # Alias lookup is case-insensitive, as Docker's is. Without the
-        # lowercasing this reads as a non-Alpine final stage and fails.
-        _case("alias case is normalised", "FROM alpine:3.24 AS Certs\nFROM certs\n", False),
-        # A registry host with a port is not Docker Hub's alpine.
-        _case("registry host with a port is refused",
-              "FROM localhost:5000/alpine:3.20\n", True, "not an Alpine"),
-
-        # --- round three: parser DIFFERENTIALS against real Docker, found by
-        # a security review and then measured rather than argued. Each shape
-        # below made this parser read a different `FROM` than Docker builds,
-        # which is this check reporting green about an image that is not the
-        # runtime base.
-        #
-        # Parity said three backslashes continue; Docker says they do not, so
-        # the `FROM` under it is a real stage and ships.
-        _case("three backslashes are refused, not interpreted",
-              "FROM alpine:3.24\nRUN echo a\\\\\\\nFROM debian:bookworm\n", True, "two or more backslashes"),
-        _case("five backslashes are refused too",
-              "FROM alpine:3.24\nRUN echo a\\\\\\\\\\\nFROM debian:bookworm\n", True, "two or more backslashes"),
-        # ONE backslash genuinely does continue, so the `FROM` under it is not
-        # a stage and the Alpine above it is what ships. Agreeing with Docker
-        # here means PASSING -- the case that stops the fix from over-firing.
-        _case("one backslash really does continue",
-              "FROM alpine:3.24\nRUN echo a \\\n  --flag\n", False),
-        _case("one backslash swallows the FROM under it, as Docker does",
-              "FROM alpine:3.24\nRUN echo a \\\nFROM debian:bookworm\n", False),
-    ]
-
-    # --- round four: the refusal path itself. Each of these made the PARSER
-    # and the BUILDER disagree, and each is now refused rather than
-    # reinterpreted. The suite must exercise the refusal, not only the parse.
-    for label, text, want in (
-        ("CRLF", "FROM debian:bookworm\r\nFROM alpine:3.24\r\n", "CRLF"),
-        ("lone CR", "FROM debian:bookworm\rFROM alpine:3.24\n", "lone carriage return"),
-        ("backslash + NBSP", "FROM alpine:3.24\nRUN echo a\\\u00a0\nFROM debian:bookworm\n", "whitespace character U+00A0"),
-        ("backslash + U+001F", "FROM alpine:3.24\nRUN echo a\\\x1f\nFROM debian:bookworm\n", "control character"),
-        ("backslash + U+3000", "FROM alpine:3.24\nRUN echo a\\\u3000\nFROM debian:bookworm\n", "whitespace character U+3000"),
-        ("bare U+000C", "FROM debian:bookworm\n# x\fFROM alpine:3.24\n", "line break"),
-    ):
-        probs, _ = evaluate(parse_stages(text), TABLE, TODAY, unsupported=unsupported_syntax(text))
-        joined = " | ".join(probs)
-        if not probs:
-            failures.append(f"FAIL {label}: passed green instead of being refused")
-        elif want not in joined:
-            failures.append(f"FAIL {label}: expected a refusal naming {want!r}, got {joined[:120]!r}")
-
-    # `\` + NBSP is not a control character, so prove the NBSP case lands on
-    # a real rule rather than on a lucky one.
-    nbsp = "FROM alpine:3.24\nRUN echo a\\\u00a0\nFROM debian:bookworm\n"
-    if not unsupported_syntax(nbsp):
-        failures.append("FAIL NBSP: the dialect gate accepted a backslash followed by U+00A0")
-
-    # Separators Python breaks lines on and Docker does not. Each is refused,
-    # because interpreting them means disagreeing with the builder: measured,
-    # `FROM debian` / `# x<SEP>FROM alpine:3.24` scanned GREEN while Docker
-    # shipped Debian.
-    for sep, label in (("\u2028", "U+2028"), ("\u2029", "U+2029"), ("\u0085", "U+0085"),
-                       ("\f", "form feed"), ("\v", "vertical tab")):
-        text = f"FROM debian:bookworm\n# x{sep}FROM alpine:3.24\n"
-        probs, _ = evaluate(parse_stages(text), TABLE, TODAY, unsupported=unsupported_syntax(text))
-        if not probs:
-            failures.append(f"FAIL {label}: a comment hiding a FROM passed green")
-        elif "Docker does not" not in " ".join(probs):
-            failures.append(f"FAIL {label}: expected a refusal naming the differential, got {probs}")
-
-    # And the file this check actually guards must still be readable. A parser
-    # that refuses our own Dockerfile is worse than the differential it fixes.
-    real = (ROOT / "backend/Dockerfile")
-    if real.exists():
-        why = unsupported_syntax(read_dockerfile(real))
-        if why:
-            failures.append(f"FAIL real Dockerfile: this check now refuses it -- {why}")
-
-    # The EOL message distinguishes past from imminent. Both are red, so only
-    # the WORDING separates them -- CLAUDE.md: a guard whose outcome is
-    # redundant still needs a test on its message.
-    yesterday = {"3.99": (TODAY - dt.timedelta(days=1)).isoformat()}
-    today_tbl = {"3.99": TODAY.isoformat()}
-    p_past, _ = evaluate(parse_stages("FROM alpine:3.99\n"), yesterday, TODAY)
+    # Past vs imminent are both red, so only the WORDING separates them --
+    # CLAUDE.md: a guard whose outcome is redundant still needs a test on its
+    # message.
+    p_past, _ = evaluate(_report(name="3.99.0"), {"3.99": (TODAY - dt.timedelta(days=1)).isoformat()}, TODAY)
     if not p_past or "END OF LIFE" not in " ".join(p_past):
         failures.append(f"FAIL eol yesterday: expected END OF LIFE, got {p_past}")
-    p_today, _ = evaluate(parse_stages("FROM alpine:3.99\n"), today_tbl, TODAY)
+    p_today, _ = evaluate(_report(name="3.99.0"), {"3.99": TODAY.isoformat()}, TODAY)
     if not p_today or "reaches end of life" not in " ".join(p_today):
         failures.append(f"FAIL eol today: expected the imminent wording, got {p_today}")
     if p_today and "END OF LIFE" in " ".join(p_today):
         failures.append("FAIL eol today: the last supported day must not read as already EOL")
 
-    n_cases = len(failures) + 17  # _case vectors, window sides, wording checks, separators, dialect refusals, the real file
-
-    # The window, both sides, with the same `today`.
-    p_in, _ = evaluate(parse_stages("FROM alpine:3.99\n"), near, TODAY)
-    if not p_in or "inside the" not in " ".join(p_in):
-        failures.append(f"FAIL window inside: expected an approaching-EOL problem, got {p_in}")
-    p_out, _ = evaluate(parse_stages("FROM alpine:3.99\n"), just_outside, TODAY)
-    if p_out:
-        failures.append(f"FAIL window outside: expected no problem one day past the window, got {p_out}")
-
-    # The check must actually be pointed at something. An emptied DOCKERFILES
-    # runs clean and reports nothing, which is this file's own failure mode.
-    if not DOCKERFILES:
-        failures.append("FAIL DOCKERFILES: empty, so the gate would cover nothing")
-    elif "backend/Dockerfile" not in DOCKERFILES:
-        failures.append(f"FAIL DOCKERFILES: backend/Dockerfile not listed, got {DOCKERFILES}")
-    for rel in DOCKERFILES:
-        if not (ROOT / rel).exists():
-            failures.append(f"FAIL DOCKERFILES: {rel} does not exist")
-
-    # The vendored table must parse, be non-empty, and hold real dates.
+    # The vendored table must parse, be non-empty, hold real dates, and know
+    # about the branch this repo is actually on.
     try:
         table = load_table()
     except SystemExit as exc:
         failures.append(f"FAIL table: {exc}")
         table = {}
     for branch, eol in table.items():
-        if not TAG_RE.match(branch):
+        if not VERSION_RE.match(branch):
             failures.append(f"FAIL table: {branch!r} is not a branch")
         try:
             dt.date.fromisoformat(eol)
@@ -864,21 +410,22 @@ def self_test() -> int:
     if failures:
         print(f"\nself-test: {len(failures)} failure(s)", file=sys.stderr)
         return 1
-    print(f"self-test: all {n_cases} cases pass (both directions)")
+    print("self-test: all cases pass (both directions)")
     return 0
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--self-test", action="store_true", help="run the built-in cases and exit")
+    ap.add_argument("--from-scan", type=Path, default=None, metavar="PATH",
+                    help="Trivy JSON report for the built image (the real gate)")
     ap.add_argument("--refresh", action="store_true", help="re-fetch the EOL table from alpinelinux.org")
     ap.add_argument("--from-file", type=Path, default=None,
                     help="with --refresh: read releases.json from this path instead of fetching")
     args = ap.parse_args()
 
-    # A flag that is silently ignored is the apparatus-cannot-fail shape this
-    # whole check is about -- `--from-file` alone once read exactly like a
-    # passing run. Refuse it instead.
+    # A silently-ignored flag is the apparatus-cannot-fail shape this whole
+    # check is about: `--from-file` alone once read exactly like a passing run.
     if args.from_file is not None and not args.refresh:
         ap.error("--from-file only applies with --refresh")
 
@@ -886,34 +433,21 @@ def main() -> int:
         return self_test()
     if args.refresh:
         return refresh(from_file=args.from_file)
+    if args.from_scan is None:
+        ap.error("one of --self-test, --from-scan or --refresh is required")
 
     table = load_table()
-    problems: list[str] = []
-    notes: list[str] = []
-    for rel in DOCKERFILES:
-        path = ROOT / rel
-        if not path.exists():
-            problems.append(f"{rel}: not found -- this check names it in DOCKERFILES.")
-            continue
-        text = read_dockerfile(path)
-        p, n = evaluate(parse_stages(text), table, dt.date.today(), label=rel,
-                        unsupported=unsupported_syntax(text))
-        problems += p
-        notes += n
-
-    # Nothing said at all means nothing was examined.
-    if not problems and not notes:
-        problems.append(
-            "this check examined no base image at all (DOCKERFILES is empty or unreadable), "
-            "so its exit 0 would mean nothing."
-        )
-
+    problems, notes = evaluate(load_report(args.from_scan), table, dt.date.today())
     for n in notes:
         print(n)
     if problems:
         print("\nBase image EOL check FAILED:\n", file=sys.stderr)
         for p in problems:
             print(f"  - {p}\n", file=sys.stderr)
+        return 1
+    if not notes:
+        print("this check reported nothing at all, so its exit 0 would mean nothing.",
+              file=sys.stderr)
         return 1
     return 0
 

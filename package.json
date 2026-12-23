@@ -11,7 +11,7 @@
     "build:engine": "cd engine && go build ./...",
     "build:web": "pnpm --filter web build",
     "check:agent-policy": "python3 scripts/check-agent-policy.py",
-    "check:base-image-eol": "python3 scripts/check-base-image-eol.py --self-test && python3 scripts/check-base-image-eol.py",
+    "check:base-image-eol": "python3 scripts/check-base-image-eol.py --self-test",
     "check:brand-copies": "node scripts/check-brand-copies.mjs",
     "check:brand-rasters": "node scripts/check-brand-rasters.mjs",
     "check:ci-detector": "python3 scripts/check-ci-checks.py --self-test",
