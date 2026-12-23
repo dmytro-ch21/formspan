@@ -89,16 +89,20 @@ RUN CGO_ENABLED=0 go build \
 # and the container writes no host-mounted volume, so this is noted rather than
 # handled.
 #
-# H51 (#1288): this tag is now CHECKED, not merely commented. `pnpm run
-# check:base-image-eol` (in `verify` and in CI's `Scripts (Python)` job) resolves
-# the LAST `FROM` in this file — following `AS` aliases — and fails once that
-# branch is past its EOL date, or within 60 days of it, against a vendored
-# snapshot of alpinelinux.org/releases.json. It also fails if the branch is
-# unknown to that snapshot, and if the shipping stage stops being an Alpine base
-# it can age at all: an unknown base read as supported is the precise reason
-# Trivy's own `--exit-on-eol` could not be used here, so it is refused here too.
-# Moving the runtime stage, or adding one after it, is therefore something the
-# check will notice rather than silently stop covering.
+# H51 (#1288): this base is now CHECKED, not merely commented — but NOT by
+# reading this line. `scripts/check-base-image-eol.py` reads the OS Trivy
+# reports for the image CI actually builds (`Metadata.OS`, e.g. `3.24.4`) and
+# fails once that branch is past its EOL date, within 60 days of it, unknown to
+# the vendored snapshot of alpinelinux.org/releases.json, or undeterminable.
+#
+# Reading the built image rather than this file is deliberate twice over. Four
+# review rounds found nine ways a `FROM`-line parser diverged from Docker's own
+# lexer, ending with `syntax=` directives that select a different BuildKit
+# frontend and so cannot be parsed at all. And the scan judges what SHIPPED
+# where this line only records what was REQUESTED — which is the H49 mechanism
+# itself, since `alpine:3.20` kept resolving to fresh patch builds of a dead
+# branch while the `FROM` line never changed. So editing this tag is not what
+# the guard watches; the image is.
 FROM alpine:3.24
 
 # This stage upgrades while the build stage above pins the toolchain EXACTLY,
