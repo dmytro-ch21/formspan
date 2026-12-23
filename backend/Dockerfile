@@ -98,11 +98,11 @@ RUN CGO_ENABLED=0 go build \
 # Reading the built image rather than this file is deliberate twice over. Four
 # review rounds found nine ways a `FROM`-line parser diverged from Docker's own
 # lexer, ending with `syntax=` directives that select a different BuildKit
-# frontend and so cannot be parsed at all. And the scan judges what SHIPPED
-# where this line only records what was REQUESTED — which is the H49 mechanism
-# itself, since `alpine:3.20` kept resolving to fresh patch builds of a dead
-# branch while the `FROM` line never changed. So editing this tag is not what
-# the guard watches; the image is.
+# frontend and so cannot be parsed at all. And the scan asks the finished
+# artefact what it is rather than deriving it, so it stays correct for a tag
+# carrying no branch (`alpine:latest`), a base substituted through an ARG, or a
+# base swapped to another distro. So editing this tag is not what the guard
+# watches; the image is.
 FROM alpine:3.24
 
 # This stage upgrades while the build stage above pins the toolchain EXACTLY,

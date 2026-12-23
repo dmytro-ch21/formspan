@@ -170,9 +170,9 @@ jobs:
       # rounds found NINE ways a `FROM`-line parser diverged from Docker's own
       # lexer, ending with `syntax=` directives, which select a different
       # BuildKit frontend and so cannot be parsed at all, only refused. The
-      # scan also judges the right artefact: it reports `3.24.4`, what actually
-      # shipped, where the `FROM` line only records the tag requested — and
-      # those differ exactly when a tag floats, which is the H49 mechanism.
+      # scan also asks the finished artefact what it is rather than deriving
+      # it, so it stays correct for a tag carrying no branch (`alpine:latest`),
+      # a base substituted through an ARG, or a base swapped to another distro.
       #
       # This is a SECOND Trivy invocation on the same image, deliberately and
       # not by accident: the vulnerability DB is cached between the two, and
@@ -187,6 +187,9 @@ jobs:
           format: json
           output: trivy-image.json
           exit-code: "0"
+          # Only `Metadata.OS` is read from this report, so the default
+          # scanner set (which includes secret scanning) is wasted work.
+          scanners: vuln
 
       # `working-directory: .` is REQUIRED, not defensive: this job sets
       # `defaults.run.working-directory: backend`, so without it `python3
@@ -651,6 +654,17 @@ jobs:
       # "PascalCase the package name" heuristic would have been wrong on two
       # dependencies already in this repo (`expo-constants` ships
       # `EXConstants`, `expo-dev-client` ships its own literal name).
+      # H51 (#1288). The REAL base-image gate lives in the `backend` job, since
+      # it reads a Trivy scan of the image that job builds. This runs the same
+      # script's self-test, which needs no Docker and no network: the decision
+      # logic, including the process-level exit codes CI actually reads.
+      #
+      # It is here because moving the gate into `backend` silently took the
+      # self-test out of CI altogether, and `check-verify-chain` only checks
+      # the CI-to-`verify` direction, so nothing noticed. Found in review.
+      - name: Base-image EOL check self-test
+        run: python3 scripts/check-base-image-eol.py --self-test
+
       - name: Native dependency guard self-test
         run: python3 scripts/check-native-deps.py --self-test
 

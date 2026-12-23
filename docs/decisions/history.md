@@ -79623,15 +79623,22 @@ rather than being handled, because the input is now a JSON field instead of a
 language this script has to lex in competition with the builder. There is no
 round five available to find.
 
-**And it judges the right artefact, which is the stronger half of the
-argument.** A Dockerfile parser reports what the file *says*; the scan reports
-what actually *shipped*. Those differ exactly when a tag floats — which is the
-H49 mechanism itself, since `alpine:3.20` kept resolving to fresh patch builds
-of a dead branch while the `FROM` line never changed. Note the measurement
-above: the scan says `3.24.4` where the `FROM` line says `3.24`. **The parser
-would have read `3.24` perfectly correctly and still been reasoning about the
-wrong object.** The guard that was easier to write was also the one answering a
-question nobody needed answered.
+**And it judges the right object, though the first draft of this entry
+overstated by how much — review caught it, which is the second overclaim this
+ticket has produced and so is recorded rather than quietly edited.** The claim
+was that the scan reporting `3.24.4` where the `FROM` line says `3.24` means a
+parser "would have been reasoning about the wrong object". That is wrong as
+stated: the gate reduces `3.24.4` to its branch `3.24` before judging, so for a
+pinned minor tag both designs reach the *same verdict*. The patch float does not
+change the answer, because the EOL date is a property of the branch.
+
+What reading the built image actually buys is narrower and still decisive: it is
+correct for a tag that carries no branch at all (`alpine`, `alpine:latest`), for
+a base substituted through an `ARG`, for a base swapped to another distro, and
+for any stage arrangement at all — because it asks the finished artefact what it
+is instead of deriving it. And it needs no parser, which is the whole of the
+preceding section. The honest summary: **the parser was not wrong about the
+version, it was fragile about finding it** — nine times over.
 
 Note too that `EOSL: true` appears for 3.20 and is **absent** for 3.24 —
 Trivy's own end-of-service-life flag reproducing the inertness measured at the
@@ -79728,6 +79735,46 @@ document that is not an object all exit 1 with a message naming the cause
 
 `EXPECTED_CHECK_RUNS` is unchanged at 8 — verified rather than assumed, since a
 step-level `if:` changes no check-RUN count: the job is still one check run.
+
+### The last round: the gate's own exit code was never measured
+
+Two independent reviewers found the same two defects, which is worth more than
+either finding alone.
+
+**The self-test never exercised `main()`.** Every case called `evaluate()`
+directly, so the exit code CI actually reads was unmeasured — and a reviewer
+demonstrated it by mutating the failing `return 1` to `return 0`, after which
+`--self-test` still passed AND a real EOL report exited 0. **A gate that could
+not fail, inside the gate about gates that cannot fail.** The self-test now
+runs the script as a process across eight cases (supported → 0, EOL → 1,
+missing/invalid/non-object report → 1, no mode → 2, `--from-file` without
+`--refresh` → 2, `--self-test` with `--from-scan` → 2), with an environment
+guard so a child cannot recurse.
+
+**A comment claimed an assertion that did not exist** — that the table must know
+about the branch this repo is on. Removing `3.24` from the table left the
+self-test green. The claim was dropped rather than implemented, because knowing
+which branch is current means reading the Dockerfile, which is the design this
+check exists without; a missing branch fails at the gate, which is where it
+belongs. In its place the table is now asserted to have at least one
+future-dated branch, which catches a table nobody has refreshed.
+
+**`--self-test --from-scan <path>` silently ignored the scan and exited 0** —
+the same shape as the `--from-file` guard added earlier in this ticket, which is
+how it was recognised. The three modes are now mutually exclusive in argparse.
+
+**And moving the gate into the `backend` job silently removed its self-test from
+CI entirely**, which nothing noticed because `check-verify-chain` only checks
+the CI-to-`verify` direction, not the reverse. Restored as a step in
+`Scripts (Python)`.
+
+Re-mutation-tested after the fixes, baseline green first and the restore
+confirmed by re-running rather than grepping: five mutations, five killed —
+`main()`'s `return 1`, `days < 0`, the artefact-type refusal, the non-Alpine
+refusal, and the unknown-branch refusal (that last one dies via a `TypeError`
+before its assertion is reached; the suite goes red either way, but the
+mechanism is a crash and is recorded as such rather than counted as a clean
+kill).
 
 ## Open items / known gaps as of this entry
 
