@@ -184,6 +184,12 @@ where an appended entry conflicts. Use:
 pnpm run conflicts:locate      # exit 0 = resolved, 1 = markers remain
 ```
 
+While the path is unmerged it decides by **provenance**, not by the code
+fences: a marker line whose text is absent from `git show :1:`/`:2:`/`:3:` was
+in no side git merged, so git wrote it. The fence scan only annotates, because
+a conflict that disturbs a fence above line 41623 can make the quoted markers
+read as structure — which would tell you to delete the documentation.
+
 It reports only markers outside code fences, names the quoted ones it ignored,
 and cross-checks its own framing against the git index while the file is
 unmerged. Run it again after resolving — including to catch the `|||||||` base

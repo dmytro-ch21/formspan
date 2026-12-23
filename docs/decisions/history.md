@@ -79536,10 +79536,21 @@ this entry: **7** occurrences of that heading phrase, exactly one of them the
 heading, and **4** column-0 conflict-marker lines, none of them a conflict.
 This entry makes the phrase **8** — it is decoy number 8, said here so the
 next repair knows the number it is adding to. It deliberately adds **no**
-column-0 markers: every marker in it is inline in backticks or indented inside
-a fence, which is the convention N63 adopted for the heading and which the
-`grep -c '^<<<<<<<'` recipe above depends on. Keep it that way, or the recipe
-starts reporting a defect that is not there.
+column-0 markers: every marker in it is either inline in backticks or inside
+an INDENTED block, never at column 0 and never inside a ``` fence. Both
+mechanisms work for different readers — `check_shape` skips fenced blocks, and
+the `grep -c '^<<<<<<<'` recipe above only sees column 0 — and an indented
+block satisfies both at once, which is why it is used here. (An earlier draft
+of this paragraph said "indented inside a fence", conflating the two; there
+are no fences in this entry's marker blocks. `ac-verifier` caught it.) Keep it
+that way, or the recipe starts reporting a defect that is not there.
+
+**And N63 remains the ONLY entry in this file with column-0 markers** — 4 of
+them, all four the decoys. That is worth stating because it is easy to assume
+otherwise once several entries discuss conflicts: the heading phrase has eight
+occurrences and climbing, while the marker count has stayed at 4 since N63
+wrote them. The two traps worsen at different rates, and only one of them
+worsens at all.
 
 **The decoys cannot be deleted.** CLAUDE.md's own rules depend on that prose
 existing, and a fix that removes them has removed the documentation rather
@@ -79584,10 +79595,43 @@ The four attempts, each falsified by measurement rather than by argument:
    below, so the fence scan reported `201, 41628, 41629, 41630, 41631` — the
    last four being the decoys. A resolver following the union's list would have
    deleted the documentation.
-4. The asymmetric rule. Same fixture: `UNRESOLVED — 3 structural marker
-   line(s): 201, 204, 206`, with the decoys listed as `AMBIGUOUS, not counted
-   above … PRESENT in the merge stages, so somebody wrote them … Read them
-   before removing anything.`
+4. The asymmetric rule, with `_expand_hunks` pairing each opener with the
+   first LATER closer. That repelled (3) — same fixture answered `UNRESOLVED —
+   3 structural marker line(s): 201, 204, 206` with the decoys listed as
+   `AMBIGUOUS, not counted above` — **and reintroduced the same defect through
+   a different door**, which a third `ac-verifier` pass found on the final
+   commit. On a HALF-RESOLVED file (one hunk's closer deleted, its opener
+   left, hunks on both sides of 41623) the "first later closer" belongs to the
+   NEXT hunk, so the pairing spans the decoy block and swept all four in:
+   `UNRESOLVED — 9 structural marker line(s): 200, 202, 41626, 41627, 41628,
+   41629, 79588, 79590, 79592`. Reproduced here before fixing. **And the
+   second half was worse than the sweep**: `fence_missed` was computed from
+   the EXPANDED set rather than from the proven one, so the report then said
+   those four lines "are in NO merge stage, so they were in no side git
+   merged" — the exact opposite of true, since they are in all three. A
+   resolver trusting it deletes the documentation *and* is handed fabricated
+   evidence for doing so.
+5. Expansion bracketed properly and narrowed. A hunk counts as bracketed only
+   when its closer precedes the NEXT opener — a missing closer means the file
+   is malformed and the honest answer is to expand nothing rather than guess a
+   pairing — and only a line that IS the bare seven-character separator is
+   added, at most one per hunk. The decoy separator carries trailing text
+   (`======= theirs        120 lines`), so it cannot be swept in even if the
+   brackets were wrong. `fence_missed` now comes from the proven set alone.
+   Same half-resolved fixture: `UNRESOLVED — 5 structural marker line(s): 200,
+   202, 79588, 79590, 79592`, decoys back under `PROSE and were ignored`.
+
+**The guards overlap, and that nearly hid both of them.** On the first
+fixture written for (5), either guard alone blocks the sweep, so mutating
+either one alone left the suite GREEN — CLAUDE.md's "a guard whose outcome is
+redundant still needs a test" exactly. Two further fixtures now isolate them:
+a quoted bare `=======` between an orphaned opener and a later closer (only
+the bracketing guard rejects it) and labelled markers quoted inside a
+well-formed hunk (only the narrowness rejects those). **And the check written
+for the false-evidence half was itself a false pass** — it recomputed the
+invariant from the helpers instead of reading `conflict_report`'s output, so
+it passed with the defect in place, and that was caught only because the
+mutation stayed green. It now reads the sentence.
 
 The reason (3) is a better mistake than it looks, and worth recording: the
 argument was *valid*, and its premise ("a quoted marker outside a fence would
@@ -79788,11 +79832,18 @@ real file rather than a fixture — a genuine conflict built from `origin/main`
 (both sides appending at the gap-list anchor *and* rewording one shared
 sentence, so the base region is non-empty and the driver correctly refuses):
 
-      grep -c '^<<<<<<<'          2, first hit 41623 (37,661 lines early)
-      conflicts:locate            79284, 79286, 79288, 79290   exit 1
+      grep -c '^<<<<<<<'          2, first hit 41623 (37,872 lines early)
+      conflicts:locate            79495, 79501, 79507          exit 1
       after resolving by those    clean, and grep now says 1   exit 0
+      after git add (no stages)   clean, and warns they may be documentation
       decoys after resolving      41623, 41624, 41625, 41626   still there
       both sides' entries         both present, both rewordings kept
+      gap-list anchor count       1, before and after
+
+Re-measured against `origin/main` at `92fb3909` after the expansion change, on
+a fresh 79,587-line copy. Note the hunk here has THREE markers, not four —
+this merge produced no `|||||||` base section — which is itself a reason the
+locator names lines rather than assuming a shape.
 
 The last line is the criterion the whole ticket turns on: the documentation
 survives the guard.

@@ -138,11 +138,15 @@ place — but it is a different shape from the promise above.
 ## The hand-resolution path, and the decoy in it (H50, #1287)
 
 **This driver does NOT resolve every `history.md` conflict, and it is not
-supposed to.** The rule above is "base region empty", so a branch that appends
-an entry and then EDITS that entry — to correct something review caught, which
-is routine — breaks the precondition and git correctly leaves markers.
-Measured on PR #1283: commit 1 (a pure append) resolved through the driver;
-commit 3 (an edit to the same entry) conflicted and was resolved by hand.
+supposed to.** The rule above is "base region empty", which is a property of
+the conflict HUNK, not of what the branch did — so a branch that appends an
+entry and then edits it CAN still resolve cleanly, and usually does. Measured
+twice, both ways: editing an interior line of the branch's own entry printed
+`kept both` and exited 0; editing that entry's HEADING produced `1 hunk(s)
+touch existing text and were NOT auto-resolved` and exited 1. What reliably
+refuses is a genuinely two-sided change — both sides rewording one line.
+An earlier draft of this paragraph asserted that editing your own entry
+"breaks the precondition", which this branch's own rebase falsified.
 
 Hand-resolution then walks into a second trap. `history.md` quotes conflict
 markers as prose, so `grep -c '^<<<<<<<'` answers **1** on a CLEAN file and
@@ -882,10 +886,89 @@ def self_test() -> int:
           str(exp_lines))
     check("locate: and it flags them AMBIGUOUS rather than silently dropping them",
           any("AMBIGUOUS" in l for l in exp_lines), str(exp_lines))
+    fb_lines = conflict_report("fixture.md", exposed, None)[1]
     check("locate: with no stages it falls back to the fence scan, and says so",
-          any("decided by code fence alone" in l
-              for l in conflict_report("fixture.md", exposed, None)[1]),
-          str(conflict_report("fixture.md", exposed, None)[1]))
+          any("decided by code fence alone" in l for l in fb_lines), str(fb_lines))
+    check("locate: and the fallback path warns the lines may be documentation",
+          any("may be DOCUMENTATION" in l for l in fb_lines), str(fb_lines))
+
+    # A HALF-RESOLVED file: hunk 1's closer deleted, its opener left, with
+    # hunks on BOTH sides of the decoy block. `_expand_hunks` used to pair
+    # opener 1 with hunk 2's closer and sweep the decoys in — the ticket's own
+    # failure mode, arriving through a different door, found by `ac-verifier`
+    # on the final commit. The decoys MUST NOT be counted here.
+    two_hunks = decoy_only.replace(
+        "# History\n\n", "# History\n\n" + real_hunk, 1).replace(
+        OPEN_ITEMS, real_hunk.replace("branch", "other") + OPEN_ITEMS)
+    half = "\n".join(l for i, l in enumerate(two_hunks.splitlines())
+                      if not (l.startswith(">" * 7)
+                              and i == next(j for j, x in
+                                            enumerate(two_hunks.splitlines())
+                                            if x.startswith(">" * 7))))
+    half_stage = {l for l in decoy_only.splitlines()
+                  if l.startswith(MARKER_PREFIXES)}
+    half_fence, half_prose = marker_lines(half)
+    half_code, half_lines = conflict_report("fixture.md", half, half_stage)
+    decoy_rows = [n for n in half_prose if "ours" in half.splitlines()[n - 1]]
+    check("locate: the half-resolved fixture really is missing a closer",
+          half.count(">" * 7) < two_hunks.count(">" * 7),
+          f"{half.count('>' * 7)} vs {two_hunks.count('>' * 7)}")
+    check("locate: a half-resolved file does NOT sweep the decoys in",
+          half_code == 1 and not any(str(n) in half_lines[0] for n in decoy_rows),
+          f"decoy rows {decoy_rows} / {half_lines}")
+    check("locate: and it still names the real markers that remain",
+          "UNRESOLVED" in half_lines[0], str(half_lines))
+    check("locate: no provenance claim is made about a line in the stages",
+          all("in NO merge stage" not in l for l in half_lines)
+          or all(str(n) not in l for l in half_lines
+                 for n in decoy_rows if "in NO merge stage" in l),
+          str(half_lines))
+
+    # The two guards in `_expand_hunks` OVERLAP: on the fixture above either
+    # one alone blocks the sweep, so mutating either alone left the suite
+    # green. That is the "a guard whose outcome is redundant still needs a
+    # test" case from CLAUDE.md, and it was caught by mutating rather than by
+    # reading. Each guard now gets a fixture only IT can answer.
+
+    # (a) The next-opener guard, isolated: a quoted BARE `=======` sitting
+    #     between hunk 1's orphaned opener and hunk 2's closer. The separator
+    #     test cannot reject it — it IS a bare separator — so only the
+    #     bracketing guard keeps it out.
+    bare_between = half.replace(
+        OPEN_ITEMS, "```\nquoted, in prose:\n" + SEPARATOR + "\n```\n" + OPEN_ITEMS)
+    bare_n = next(i + 1 for i, l in enumerate(bare_between.splitlines())
+                  if l == SEPARATOR)
+    bb_stage = half_stage | {SEPARATOR}
+    bb_code, bb_lines = conflict_report("fixture.md", bare_between, bb_stage)
+    check("locate: the isolating fixture really does hold a quoted bare separator",
+          bare_between.splitlines()[bare_n - 1] == SEPARATOR
+          and bare_n > min(n for n in marker_lines(bare_between)[0]),
+          f"line {bare_n}")
+    check("locate: a bare separator between an orphaned opener and a later "
+          "closer is NOT swept in",
+          bb_code == 1 and str(bare_n) not in bb_lines[0], str(bb_lines))
+
+    # (b) The separator test, isolated: a WELL-FORMED hunk (so the bracketing
+    #     guard passes) whose own content quotes marker lines — the shape a
+    #     branch documenting a conflict actually has. Only the "exactly seven
+    #     `=`" test keeps those out of the structural list.
+    quoting = (decoy_only.replace("# History\n\n", "# History\n\n"
+               + "<" * 7 + " ours\n```\n" + "<" * 7 + " quoted in the entry\n"
+               + "|" * 7 + " quoted base\n" + "=" * 7 + " quoted theirs\n"
+               + ">" * 7 + " quoted branch\n```\n" + SEPARATOR + "\ntheirs text\n"
+               + ">" * 7 + " branch\n", 1))
+    q_stage = {l for l in quoting.splitlines() if l.startswith(MARKER_PREFIXES)
+               and "quoted" in l} | {l for l in decoy_only.splitlines()
+                                     if l.startswith(MARKER_PREFIXES)}
+    q_code, q_lines = conflict_report("fixture.md", quoting, q_stage)
+    quoted_rows = [i + 1 for i, l in enumerate(quoting.splitlines())
+                   if "quoted" in l and l.startswith(MARKER_PREFIXES)]
+    check("locate: the isolating fixture really does bracket a well-formed hunk",
+          len(quoted_rows) == 4, str(quoted_rows))
+    check("locate: labelled markers quoted INSIDE a well-formed hunk are not "
+          "swept in",
+          q_code == 1 and not any(str(n) in q_lines[0] for n in quoted_rows),
+          f"quoted rows {quoted_rows} / {q_lines}")
 
     # The FALSE-ALARM direction, which the first version of this cross-check
     # got wrong twice (both found by `ac-verifier`, the second by re-running
@@ -930,11 +1013,53 @@ def self_test() -> int:
           len(coll_prov) == len(coll_fence) - 1,
           f"provenance {coll_prov} / fence {coll_fence}")
     coll_code, coll_lines = conflict_report("fixture.md", collided, wide_stage)
-    check("locate: and the union still reports every structural marker",
+    check("locate: and _expand_hunks recovers it anyway",
           coll_code == 1 and f"{len(coll_fence)} structural" in coll_lines[0],
           str(coll_lines))
     check("locate: a collision does not discredit the list",
           not any("DISAGREE" in l for l in coll_lines), str(coll_lines))
+
+    # (c) `fence_missed` must be built from PROVEN lines only, never from the
+    #     expanded set — an expanded line is PRESENT in the stages, so saying
+    #     "in NO merge stage" about it asserts the opposite of the truth. This
+    #     is the invariant, asserted directly rather than through output text,
+    #     because the wrong version only shows up when the fence scan also
+    #     happens to read that line as prose.
+    #     The first version of this check RECOMPUTED the invariant from the
+    #     helpers instead of reading `conflict_report`'s output, so it passed
+    #     with the defect in place — the apparatus answered about data the
+    #     code was not using. Caught by the mutation staying green, which is
+    #     the only reason it was caught at all. It now reads the sentence.
+    #
+    #     The fixture: a well-formed hunk whose separator is a BARE `=======`
+    #     the branch also quotes (so provenance misses it and the expansion
+    #     supplies it) and which sits inside a fence opened within the hunk
+    #     (so the fence scan reads it as prose). That is the only arrangement
+    #     in which the wrong source for `fence_missed` becomes visible.
+    fenced_sep = ("# History\n\n" + "<" * 7 + " ours\n```\nours text\n"
+                  + SEPARATOR + "\ntheirs text\n```\n" + ">" * 7
+                  + " branch\n\n" + OPEN_ITEMS + "- gap\n")
+    #     Only the separator is in the stages — the branch quoted one. git
+    #     wrote the opener and the closer, so provenance seeds the brackets
+    #     and the expansion has to supply the separator between them.
+    fs_stage = {SEPARATOR}
+    fs_n = next(i + 1 for i, l in enumerate(fenced_sep.splitlines())
+                if l == SEPARATOR)
+    check("locate: the fixture really does hide the separator behind a fence",
+          fs_n not in marker_lines(fenced_sep)[0]
+          and fs_n in _expand_hunks(fenced_sep,
+                                    provenance_markers(fenced_sep, fs_stage)),
+          f"line {fs_n}: fenced={fs_n not in marker_lines(fenced_sep)[0]}")
+    fs_lines = conflict_report("fixture.md", fenced_sep, fs_stage)[1]
+    claimed = [n for l in fs_lines if "in NO merge stage" in l
+               for n in _expand_hunks(fenced_sep,
+                                      provenance_markers(fenced_sep, fs_stage))
+               if str(n) in l]
+    in_stages = [n for n in claimed
+                 if fenced_sep.splitlines()[n - 1] in fs_stage]
+    check("locate: no line the output says is in NO merge stage is in one",
+          not in_stages,
+          f"claimed {claimed}, of which {in_stages} ARE in the stages: {fs_lines}")
 
     # ---- 10. The apparatus can fail --------------------------------------
     # CLAUDE.md's rule: check that a check can go red. Every case above would
@@ -1483,17 +1608,32 @@ def check_shape() -> int:
 #      of the file and makes all four decoys read as STRUCTURE. A resolver
 #      following that deletes the documentation this ticket exists to protect.
 #
-# **This took three attempts and `ac-verifier` broke each one.** First: compare
-# the COUNT of fenced markers against stage 2 alone — which a branch quoting
-# markers in its own entry (the shape this ticket has) breaks, so a correctly
-# resolved file printed `clean`, then `CROSS-CHECK DISAGREES`, then exited 1.
-# Second: compare line texts across all three stages for EQUALITY — which the
-# `=======` collision breaks, discrediting a correct answer. Third: UNION the
-# two, on the argument that both under-report — which is false for the fence
-# half, reproduced on a copy of the real file: a parity shift above the decoys
-# makes the union report them. Only the asymmetric rule survives, and it
-# survives because provenance's soundness is a property of what git can write
-# rather than a claim about content.
+# **This took FIVE attempts and `ac-verifier` broke the first four**, each time
+# by measurement rather than by argument:
+#
+#   1. Compare the COUNT of fenced markers against stage 2 alone. A branch
+#      quoting markers in its own entry — the shape this ticket has — breaks
+#      it: a correctly resolved file printed `clean`, then
+#      `CROSS-CHECK DISAGREES`, then exited 1.
+#   2. Compare line texts across all three stages for EQUALITY. The `=======`
+#      collision breaks it, discrediting a correct answer.
+#   3. UNION the two, on the argument that both under-report. False for the
+#      fence half: a parity shift above the decoys makes the union report
+#      them, reproduced on a copy of the real file.
+#   4. The asymmetric rule, with `_expand_hunks` pairing each opener with the
+#      first LATER closer. On a HALF-RESOLVED file — one hunk's closer
+#      deleted, hunks on both sides of 41623 — that pairing spans the decoy
+#      block and sweeps all four in, with `fence_missed` then asserting they
+#      are in no merge stage when they are in all three. The same failure as
+#      (3), through a different door, found after (3) was already fixed.
+#   5. The asymmetric rule with expansion bracketed properly and narrowed to
+#      the bare separator. See `_expand_hunks`.
+#
+# What survives does so because provenance's soundness is a property of what
+# git can WRITE, not a claim about what the content looks like — and note that
+# (4) is the lesson about the expansion, not about provenance: every wrong
+# version failed in the same direction, by trusting a structural inference
+# that a malformed file invalidates.
 
 MARKER_PREFIXES = ("<" * 7, "|" * 7, "=" * 7, ">" * 7)
 
@@ -1555,28 +1695,58 @@ def provenance_markers(text: str, stage_markers: set[str]) -> list[int]:
             if l.startswith(MARKER_PREFIXES) and l not in stage_markers]
 
 
-def _expand_hunks(text: str, seeds: list[int]) -> list[int]:
-    """`seeds` plus any marker line INSIDE a hunk the seeds already bracket.
+#: git writes the separator with NOTHING after it, in both merge styles. That
+#: is the one marker a person can quote byte-identically by accident, so it is
+#: the one `_expand_hunks` may add — see its docstring.
+SEPARATOR = "=" * 7
 
-    Closes provenance's one blind spot without consulting a fence. A marker
-    git generated whose text happens to equal one somebody quoted — a bare
-    `=======` is the real case — is invisible to `provenance_markers`, but it
-    lies between an opener and a closer that are not, and a line between
-    `<<<<<<<` and `>>>>>>>` of a real hunk is part of that hunk by
-    construction. So this adds exactly the collisions and nothing else.
+
+def _expand_hunks(text: str, seeds: list[int]) -> list[int]:
+    """`seeds`, plus the BARE `=======` inside a hunk the seeds truly bracket.
+
+    Closes provenance's one measured blind spot. git writes the separator as
+    exactly seven `=` and nothing else, which is the only marker somebody can
+    quote byte-identically without meaning to; when a branch's entry quotes
+    one, `provenance_markers` cannot tell git's from theirs and misses git's.
+    A hunk's opener and closer carry labels (`<<<<<<< ours`, `>>>>>>> branch`)
+    so they collide far less readily, and a hunk has exactly one separator.
+
+    **It used to sweep every marker line between an opener and the first later
+    closer, and that was the ticket's own failure mode in a narrower case.**
+    On a HALF-RESOLVED file — hunk 1's closer deleted, its opener left — the
+    first later closer belongs to hunk 2, so everything between them came in,
+    including the four decoys at 41623-41626. The report then named the
+    documentation as structure, and `fence_missed` described it with
+    provenance language that was the exact opposite of true. Found by
+    `ac-verifier` on the final commit, after the union defect it resembles had
+    already been fixed; reproduced here as `locate: a half-resolved file`.
+
+    Two guards, because the sweep had two independent causes:
+
+    - A hunk is only `bracket`ed when its closer comes before the NEXT opener.
+      A missing closer, or a nested opener, means the file is malformed, and
+      the honest answer there is to expand nothing rather than to guess a
+      pairing.
+    - Only a line that IS the bare separator is added, and only the first per
+      hunk. A decoy separator carries trailing text (`======= theirs  120
+      lines`), so it can never be swept in even if the brackets were wrong.
     """
     lines = text.splitlines()
     seen = set(seeds)
-    opens = [n for n in seeds if lines[n - 1].startswith("<" * 7)]
-    closes = [n for n in seeds if lines[n - 1].startswith(">" * 7)]
+    opens = sorted(n for n in seeds if lines[n - 1].startswith("<" * 7))
+    closes = sorted(n for n in seeds if lines[n - 1].startswith(">" * 7))
     out = set(seeds)
     for o in opens:
-        after = [c for c in closes if c > o]
-        if not after:
+        close = next((c for c in closes if c > o), None)
+        if close is None:
             continue
-        for n in range(o + 1, min(after)):
-            if lines[n - 1].startswith(MARKER_PREFIXES) and n not in seen:
+        nxt = next((n for n in opens if n > o), None)
+        if nxt is not None and nxt < close:
+            continue
+        for n in range(o + 1, close):
+            if lines[n - 1] == SEPARATOR and n not in seen:
                 out.add(n)
+                break
     return sorted(out)
 
 
@@ -1617,11 +1787,21 @@ def conflict_report(rel: str, text: str,
     code = 0
 
     if stage_markers is not None:
-        by_provenance = _expand_hunks(text, provenance_markers(text, stage_markers))
+        # `proven` and `structural` are kept APART deliberately. Only `proven`
+        # is established by absence from the stages; the lines `_expand_hunks`
+        # adds are PRESENT in them (that is the collision it exists for), so a
+        # sentence claiming "in no merge stage" must be built from `proven`
+        # alone. It was built from the whole set, and on a half-resolved file
+        # that made the tool assert the opposite of the truth about the four
+        # decoys. `ac-verifier` found it; narrowing the expansion alone would
+        # have left the false sentence reachable.
+        proven = provenance_markers(text, stage_markers)
+        by_provenance = _expand_hunks(text, proven)
         structural = by_provenance
         ambiguous = sorted(set(by_fence) - set(structural))
-        fence_missed = sorted(set(structural) - set(by_fence))
+        fence_missed = sorted(set(proven) - set(by_fence))
     else:
+        proven = []
         by_provenance = []
         structural = by_fence
         ambiguous = []
@@ -1681,7 +1861,10 @@ def conflict_report(rel: str, text: str,
     else:
         out.append(
             "  decided by code fence alone — the path is not unmerged, so there "
-            "are no stages to check provenance against."
+            "are no stages to check provenance against. **Any line named above "
+            "may be DOCUMENTATION**: this file quotes conflict markers as "
+            "prose, and only the merge stages can tell those from git's. Read "
+            "each one before deleting it."
         )
     return code, out
 
