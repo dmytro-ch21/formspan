@@ -79680,6 +79680,55 @@ and an earlier `--from-file` flag was silently ignored without `--refresh`,
 reading exactly like a passing run. None of those were caught by `verify`, CI,
 or the self-test. All three are the same shape as the bug the ticket is about.
 
+### And then the wiring was worse than any of the nine
+
+**The `--from-scan` rework produced ZERO new parser findings** — four rounds and
+nine findings, then none, which is the measured outcome of removing the lexer
+rather than a prediction about it. But the same review round found something in
+`.github/workflows/ci.yml` more serious than any of the nine, and it was a
+defect in **where the gate was wired, not in what it computes**:
+
+**The new EOL gate sat immediately in front of the pre-existing
+`Container vulnerability scan (Trivy)` step, and GitHub Actions skips later
+steps when an earlier one fails.** So a failing EOL check switched the CVE scan
+off — in the exact state that most needs it. An end-of-life base is one whose
+vulnerabilities have become permanent and unreported; that is H49's entire
+finding. The guard's response to detecting it was to disable the enumeration of
+what it had just warned about, and on a `push` to `main` that is a cycle with no
+vulnerability scan at all.
+
+The job still goes red, so nothing merges — but **"the gate is red" and "the
+gate ran" are different facts**, which is the distinction this repo has a whole
+hard-rule section about. The sharper risk is the one the day's own history
+argues for: **nine defects were found in this script in a single day, and a
+tenth causing a spurious failure would have silently suppressed a working CVE
+gate** rather than merely being wrong on its own. So: **a new gate must never be
+able to disable an older one.** The build step now carries `id: docker_build`
+and the CVE scan runs on
+`if: ${{ !cancelled() && steps.docker_build.outcome == 'success' }}` — gated on
+there being an image to scan, not on what the EOL check concluded.
+
+**And checking the paths rather than assuming them found a live bug.** The
+`backend` job sets `defaults.run.working-directory: backend`, so the gate's
+`run: python3 scripts/check-base-image-eol.py ...` resolved under `backend/`,
+where that file does not exist: `python3: can't open file`. **A non-zero exit
+that proves nothing** — the precise apparatus failure this ticket is about,
+sitting inside the ticket's own fix, and indistinguishable from a working gate
+by exit code alone. It needed `working-directory: .`, which
+`check-api-tests.py` in the same job already carries for the same reason. Note
+`trivy-image.json` is written by a `uses:` step, which job defaults do not
+touch, so it lands at the workspace root and is read from there — the two paths
+needed opposite treatments, which is why "it resolves today" was not an answer.
+
+**A new failure mode came with reading another step's artefact**, and it is red:
+a missing report, invalid JSON, a truncated file, non-UTF-8 bytes, and a JSON
+document that is not an object all exit 1 with a message naming the cause
+(measured, five cases). Running the script with no report at all, or with
+`--from-file` but no `--refresh`, exits 2 rather than succeeding vacuously.
+
+`EXPECTED_CHECK_RUNS` is unchanged at 8 — verified rather than assumed, since a
+step-level `if:` changes no check-RUN count: the job is still one check run.
+
 ## Open items / known gaps as of this entry
 
 - **N167: stuck sync rows report nothing off the device.** No count, age or
