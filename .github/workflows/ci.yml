@@ -199,6 +199,20 @@ jobs:
       # step, which job defaults do not touch, so it lands at the workspace
       # root and is read from there. (`check-api-tests.py` above needs the same
       # line for the same reason.)
+      # THROWAWAY PROBE — not for merge. Rewrites the scanned branch to an EOL
+      # one so the gate below fails on purpose, to measure whether the CVE scan
+      # still runs afterwards. H51 (#1288).
+      - name: PROBE force an EOL branch into the report
+        working-directory: .
+        run: |
+          python3 -c "
+          import json
+          d = json.load(open('trivy-image.json'))
+          d['Metadata']['OS']['Name'] = '3.20.10'
+          json.dump(d, open('trivy-image.json', 'w'))
+          print('probe: rewrote Metadata.OS.Name to 3.20.10')
+          "
+
       - name: Base image is still a supported Alpine branch
         working-directory: .
         run: python3 scripts/check-base-image-eol.py --from-scan trivy-image.json
