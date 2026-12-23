@@ -885,6 +885,12 @@ habit gets abandoned. The check enforces the agreement, so a fenced example at
 column 0 fails it and tells you to indent. This branch tripped it while writing
 the entry describing the trap.
 
+**The same trap exists for CONFLICT MARKERS in this file, and it is worse
+because it fires while you are mid-resolution** — `grep -c '^<<<<<<<'` answers
+**1** on a clean `history.md` and **2** once there is one real conflict, with the
+DECOY first. See *Hand-resolving one: `history.md` has DECOY conflict markers*
+below, and run `pnpm run conflicts:locate` rather than a count.
+
 Skip the entry only for truly trivial changes (typo fixes, formatting) that don't represent a decision anyone would need to know about later.
 
 ### Appending conflicts less than it did — LOCALLY ONLY (N63, corrected by H18)
@@ -903,6 +909,90 @@ with markers, exactly as before. It never looks for a heading: the anchor is
 git's own, which is why the `## Open items` convention survives it structurally
 rather than by recognition.
 
+**"One case" is literal. Do not assume `append-only merge: … kept both` on the
+first try (H50, #1287).** The precondition is that the *conflict hunk's* base
+region is empty, and a branch that appends an entry and then **edits** that
+entry can break it — which is routine, because that is what correcting
+something review caught looks like. Measured on PR #1283: commit 1 (a pure
+append) resolved through the driver; commit 3 (an edit to the same entry) did
+not, and was resolved by hand.
+
+**It does not break it every time, and the difference is worth knowing before
+you plan around either answer.** A one-sided edit that does not overlap a
+region upstream also changed is merged cleanly and never reaches the driver's
+rule at all — measured 2026-12-22 on this very branch, whose second commit
+edits the entry its first commit added, and which rebased across two `main`
+movements with the driver reporting `both sides only appended; kept both` for
+both commits. What reliably refuses is a **genuinely two-sided** change: both
+sides rewording the same line, which is the shape a branch reaches once
+upstream has touched the region it is correcting. Verified against the real
+79k-line file the same day.
+
+So: the hand-resolution path is **normal when it happens, not a malfunction**,
+and keeping both sides of an *edit* is exactly what `merge=union` does wrong —
+see the rejection below. Read the next subsection before you resolve one.
+
+#### Hand-resolving one: `history.md` has DECOY conflict markers (H50, #1287)
+
+**`grep -c '^<<<<<<<' docs/decisions/history.md` answers 2 on a file with
+exactly ONE real conflict, and the first match is the wrong one.** Lines
+**41623–41626** of `history.md` are a diff3 hunk quoted at column 0 inside a
+code fence, in the N63 entry that documents this very trap. They are
+byte-identical on `origin/main` — permanent documentation, not damage — and
+they sit ~37,000 lines above where an appended entry conflicts. Verified
+2026-12-22 by resolving a real conflict in the real file: the raw grep's first
+hit was 41623, the conflict was at 79284.
+
+**This is structurally the same trap as `## Open items / known gaps as of this
+entry`** (8 occurrences once this section's own history entry lands, 1 of them
+the heading) and it has the same
+self-worsening property: every repair adds another decoy, because describing
+the trap means quoting the markers again. **Do not fix it by deleting the
+decoys** — CLAUDE.md's own rules depend on that prose existing.
+
+The remedy is the same shape as the `## Open items` one — *never anchor on the
+first match* — but **the tool is the primary answer and the grep is not**,
+because `tail -1` only happens to work for an appended entry and is wrong the
+moment a branch edits an older one:
+
+```bash
+pnpm run conflicts:locate          # or: python3 scripts/append-only-merge.py --locate-conflicts
+```
+
+**While the path is unmerged it decides by PROVENANCE**: a marker line whose
+text is absent from `git show :1:`/`:2:`/`:3:` cannot have been written by
+anybody, so git made it. That is sound in a way a fence scan is not — a
+conflict that alters a fence opener above line 41623 flips parity for the rest
+of the file and makes all four decoys read as *structure*, which is a resolver
+being told to delete the documentation. (Reproduced on a copy of the real file
+2026-12-22, and it is why an earlier version that UNIONed the two was wrong.)
+A fence-only hit is reported as `AMBIGUOUS` instead of counted. With no stages
+— a committed file, or after `git add` — it falls back to the fence scan and
+says so.
+
+It also names the prose markers it ignored and prints what the raw grep would
+have said, so the two never silently disagree. Exit 0 means resolved; exit 1
+means markers remain. **Run it instead of a count, and run it again after
+resolving.**
+
+Two things a grep gets wrong that it does not:
+
+- **diff3 emits `|||||||`.** A resolution that strips only `<<<<<<<`,
+  `=======` and `>>>>>>>` leaves the base section and its marker in the file.
+  Measured on a real resolution of H49's entry: three duplicate headings
+  survived exactly this way, and `grep -c '^<<<<<<<'` then answered **0**.
+- **A regex anchored on the first match resolves the DECOY.** The decoy block
+  is a well-formed diff3 hunk, so `re.search(r"^<{7}.*?^>{7}", text, re.S|re.M)`
+  matches *it*, splices 41623–41626, and leaves the real conflict untouched.
+  Reproduced live while writing this section.
+
+**Verify by counting, as always — but count with the tool.** `pnpm run
+check:doc-merge` now prints, in its *passing* output, how many marker lines it
+found inside code fences — **4** today. That is the decoy count, not the grep's
+answer (the grep matches only `<<<<<<<`, so it sees one of the four); it is
+there so the number comes from the tool rather than from this paragraph going
+stale. `pnpm run conflicts:locate` prints both figures side by side.
+
 **What you have to do: nothing, except `pnpm install` once.** The driver
 definition lives in `.git/config`, which is not versioned, and `postinstall`
 writes it. If it was never installed, git falls back to the built-in merge —
@@ -920,7 +1010,9 @@ run ZERO checks" section above exists for.
 So the honest statement is: **the driver fixes your `git rebase`; it does not
 fix the `refs/pull/N/merge` commit GitHub builds, and that is the one that
 decides whether CI runs.** Your rebase prints `append-only merge: … kept both`
-and succeeds; GitHub had no such option and was never wrong to refuse.
+and succeeds **for a pure append** — see "One case is literal" above for the
+edit-your-own-entry case, where it refuses and you resolve by hand; GitHub had
+no such option either way and was never wrong to refuse.
 
 **Measured twice, and the second time is worse than the first.** 2026-09-08 on
 #982: three forced rebases in one afternoon. 2026-09-11, across one session
@@ -954,12 +1046,47 @@ one, take the entries-directory option. #1081 already hit that number once.
 **The per-PR half of that trigger is counted now (L17, #1091).** `pnpm run
 ci:checks` records every (pull request, head commit) it sees `CONFLICTING` in
 `.git/vola-conflict-cycles.log` (git's common directory: every worktree shares
-it, nothing versions it) and prints `conflict cycle N`. At four distinct heads it
+it, nothing versions it) and prints `conflict cycle N`. At four episodes it
 prints **H18 REVISIT TRIGGER REACHED**; say so on the ticket rather than rebasing
 a fifth time. It never changes the exit code. **The weekly-average half is still
 honour-system**: a local log cannot see other sessions' pull requests. And the
-count is a floor that ignores cause: it counts only conflicts `ci:checks` is run
-against, and any conflict, not only `history.md`'s.
+count ignores cause: it counts any conflict, not only `history.md`'s.
+
+**THE NUMBER IS A FLOOR, NOT A COUNT — never read a low one as evidence (H50,
+#1287).** The log is written only when `ci:checks` itself observes
+`CONFLICTING`, and CLAUDE.md's own recipe tells you to rebase the *moment* you
+see a conflict — so the counter was biased against the well-handled case and
+toward branches that sat conflicting long enough to be polled. Measured: PR
+#1283 genuinely went `CONFLICTING` after #1285 merged, was rebased, and held
+**zero** rows; PR #1250, which sat, held three.
+
+`ci:checks` now also infers cycles **after the fact**, from the
+`labeled`/`unlabeled` `needs-rebase` events `.github/workflows/conflict-label.yml`
+leaves on the pull request's own timeline — one extra REST call, no credential,
+and GitHub keeps those events forever. Re-measured after the change: #1283 and
+#1290 both go **0 → 1**, #1250 goes **3 → 4** (its 2026-09-30 conflict was
+invisible before), and a pull request that never conflicted stays **0**. The
+two sources are *merged*, not added — **and the first attempt at that merge
+INFLATED**, pairing an observation with a window by containment, which
+double-counts the ordinary sequence (this script sees the conflict, the cron
+labels it minutes later, so the observation lands just *before* the window).
+Measured: #1247 and #1233 went 1 → 2 and #1185 went 3 → 4, firing this very
+trigger on a pull request with three cycles. The timeline is now cut into
+segments at each `unlabeled` event and each segment counted as
+`max(distinct new heads, 1 if labelled inside it)`.
+
+**What it cannot see, and the one way it can read HIGH.** Cannot see: a
+conflict created and rebased away inside one 30-minute cron window with nobody
+polling, which leaves no record on the server either; and several heads inside
+one unbroken label window that were separate episodes. Can read high: a label
+removed by hand and restored by the workflow while the pull request is still
+conflicting emits a real `unlabeled`, so one episode splits in two. And read
+the number as **episodes, not rebases** — two pushes during one unbroken
+conflict count two, by L17's distinct-heads definition, which is why the
+trigger note disclaims that reading rather than saying "at least". Past
+`MAX_EVENT_PAGES` × 100 timeline events the NEWEST labels are the ones
+dropped, because the endpoint is oldest-first; the note says so when the cap
+or a page failure is hit.
 
 **What did improve**: `pnpm run ci:checks` now names this cause in its
 zero-run message, so the next session reads the explanation instead of

@@ -174,6 +174,27 @@ lose the convenience, never correctness. Install it by hand with
 `python3 scripts/append-only-merge.py --install`, and see what it refuses with
 `python3 scripts/append-only-merge.py --self-test`.
 
+**When it does leave you markers, do not grep for them** — `history.md`
+documents merge conflicts, so it quotes conflict markers at column 0 inside
+code fences, and `grep -c '^<<<<<<<'` answers **1** on a clean file and **2**
+once there is one real conflict — with the DECOY first, ~37,000 lines from
+where an appended entry conflicts. Use:
+
+```bash
+pnpm run conflicts:locate      # exit 0 = resolved, 1 = markers remain
+```
+
+While the path is unmerged it decides by **provenance**, not by the code
+fences: a marker line whose text is absent from `git show :1:`/`:2:`/`:3:` was
+in no side git merged, so git wrote it. The fence scan only annotates, because
+a conflict that disturbs a fence above line 41623 can make the quoted markers
+read as structure — which would tell you to delete the documentation.
+
+It reports only markers outside code fences, names the quoted ones it ignored,
+and cross-checks its own framing against the git index while the file is
+unmerged. Run it again after resolving — including to catch the `|||||||` base
+marker diff3 emits, which a three-marker grep misses entirely.
+
 Deliberately **not** in it — each is slow or needs setup, and CI runs them:
 
 ```bash
