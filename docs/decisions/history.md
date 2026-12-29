@@ -80721,6 +80721,50 @@ at 8 and `EXPECTED_CHECK_RUNS` untouched, confirmed after the edit. Only the
 top level of `jobs:` counts — a `name:` under `steps:` is a step name and
 produces no check run.
 
+**Three defects in this change's own first version, two found by review and
+one by mutation, and they are the reason this entry is long.**
+
+**The reader matched ZERO scoped packages.** pnpm quotes every scoped key —
+`  '@babel/core@7.29.7':`, because a leading `@` is a reserved YAML indicator —
+and the first regex did not accept the quotes. Measured on the real lockfile:
+**1,929 specs found, 1,020 quoted keys silently skipped**, including every
+`@expo/*`, `@clerk/*` and `@babel/*`, which are precisely the namespaces this
+repo's advisories live in. The self-test passed throughout, because its fixture
+was written as `  @babel/core@7.0.0:` — the form assumed, not the form pnpm
+writes. *A stub built from an assumption cannot falsify that assumption*, for
+the third time in one day. After the fix: 1,522 specs, 557 of them scoped; the
+drop in total is peer-suffixed duplicates (`'@babel/core@7.29.7(supports-color@8.1.1)'`)
+correctly collapsing to one spec.
+
+**The advisory reader failed OPEN.** It asked `"advisories" not in
+proc.stdout` — a text search — and pnpm's own registry-failure messages carry
+the `/security/advisories/bulk` endpoint URL in them, so a network error would
+have satisfied that test and parsed as a clean tree. A security gate that reads
+an error as a pass is worse than no gate, because it reports success.
+
+**And the test for that fix was true by construction.** The self-test
+reimplemented the validation inline instead of calling it, so disabling the
+real check left the suite green — a guard tested by a copy of itself. Pulling
+it into `group()` and calling that exposed a second gap immediately: with the
+`error` branch disabled the suite was *still* green, because the only error
+fixture had no `advisories` key and was caught by the next branch instead. Two
+guards, one fixture, and the mutation walked through the gap between them. It
+took a fixture carrying **both** an error and a well-formed advisories map to
+isolate it. Three attempts at one mutation before it killed.
+
+**A measured limitation, stated rather than buried.** `pnpm audit` reports on
+the resolved dependency graph, not on every lockfile line. Injecting a
+`joi@17.11.0` entry by hand — no importer, fabricated integrity — and running
+the gate end to end produced *"1 package added, none carrying a high or
+critical advisory"*: the diff correctly identified `joi`, and the lookup found
+nothing because `pnpm audit` had never heard of it. On the real #1275 branch
+`joi` was genuinely installed under `eas-cli`, so the lookup would have fired.
+The diff half is exact; the lookup half inherits `pnpm audit`'s view. Keying
+directly against an advisory database would remove that narrowing — OSV's
+`querybatch` was tried and is unreachable from this environment
+(`CERTIFICATE_VERIFY_FAILED`), so it is recorded as the obvious improvement
+rather than claimed as done.
+
 **What this does not fix.** `main` still has no `required_status_checks`
 (verified via the API), so a red dependency review — in CI or locally — still
 blocks nothing mechanically; it needs somebody to look. And the 60 pre-existing
