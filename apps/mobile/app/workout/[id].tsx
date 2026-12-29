@@ -64,6 +64,7 @@ import { useModules } from '@/lib/ModulesProvider';
 import { fromDisplayWeight, toDisplayWeight, weightUnit } from '@/lib/units';
 import { useUnits } from '@/lib/useUnits';
 import { PressableScale } from '@/components/ui/PressableScale';
+import { MODAL_ORIENTATIONS } from '@/lib/modalOrientations';
 
 export default function WorkoutDetailScreen() {
   const accent = useAccent();
@@ -1141,7 +1142,7 @@ function ExercisePicker({
   useEffect(() => () => abortRef.current?.abort(), []);
 
   return (
-    <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
+    <Modal supportedOrientations={MODAL_ORIENTATIONS} visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
       <View style={styles.sheet}>
         <View style={styles.sheetHead}>
           <PressableScale onPress={onClose} accessibilityRole="button" hitSlop={12}>

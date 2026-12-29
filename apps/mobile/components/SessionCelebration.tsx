@@ -26,6 +26,7 @@ import { RECORD_LABEL } from '@/lib/records';
 import { ShareCardHost, ShareSessionButton, useSessionShare } from '@/components/SessionShare';
 import { playSound } from '@/lib/sounds';
 import { PressableScale } from '@/components/ui/PressableScale';
+import { MODAL_ORIENTATIONS } from '@/lib/modalOrientations';
 
 /**
  * The card a finished session ends on.
@@ -406,7 +407,7 @@ export function SessionCelebration({
   }, [carried]);
 
   return (
-    <Modal transparent animationType="fade" onRequestClose={onDismiss} visible>
+    <Modal supportedOrientations={MODAL_ORIENTATIONS} transparent animationType="fade" onRequestClose={onDismiss} visible>
       <View style={styles.scrim} testID={testID}>
         <View style={styles.card}>
           <RNView style={styles.crest}>

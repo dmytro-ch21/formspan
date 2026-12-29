@@ -5,6 +5,7 @@ import { Text, View } from '@/components/Themed';
 import { vola } from '@/constants/Colors';
 import { useAccent } from '@/lib/AccentProvider';
 import { PressableScale } from '@/components/ui/PressableScale';
+import { MODAL_ORIENTATIONS } from '@/lib/modalOrientations';
 
 /**
  * "What time did it actually end?" — the correction N487/#848 adds to BJJ's
@@ -133,7 +134,7 @@ export function EndTimeCorrection({
         <Text style={[styles.rowHint, { color: accent.ink }]}>Correct</Text>
       </PressableScale>
 
-      <Modal
+      <Modal supportedOrientations={MODAL_ORIENTATIONS}
         visible={open}
         animationType="slide"
         presentationStyle="pageSheet"

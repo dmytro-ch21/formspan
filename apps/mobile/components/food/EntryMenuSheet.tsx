@@ -44,6 +44,7 @@ import { vola } from '@/constants/Colors';
 import { Spacing } from '@/constants/Spacing';
 import { Typography } from '@/constants/Typography';
 import { withAlpha } from '@/lib/palette';
+import { MODAL_ORIENTATIONS } from '@/lib/modalOrientations';
 
 export function EntryMenuSheet({
   open,
@@ -74,7 +75,7 @@ export function EntryMenuSheet({
   const shareDisabled = shareReason !== null;
 
   return (
-    <Modal visible={open} transparent animationType="slide" onRequestClose={onClose}>
+    <Modal supportedOrientations={MODAL_ORIENTATIONS} visible={open} transparent animationType="slide" onRequestClose={onClose}>
       <Pressable
         style={styles.backdrop}
         onPress={onClose}
