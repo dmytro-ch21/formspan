@@ -89,7 +89,12 @@ export function useRestLockAlert(timer: Countdown | null, userId: string | null 
     // native call, because nothing can be armed while the app is active.
     // Deliberately not guarded here as well: a second guard with the same
     // outcome is one no test can tell apart from dead code.
-    reconcileRef.current(AppState.currentState);
+    // RN 0.88 (SDK 58) types `currentState` as nullable: the platform has no
+    // answer before the first state event. Anything that is not exactly
+    // 'background' or 'inactive' is not away (`isAway`), so an unknown state
+    // cancels rather than arms — the same default the unreadable-preference
+    // branch below already takes. A spurious alert is worse than a missed one.
+    reconcileRef.current(AppState.currentState ?? 'unknown');
   }, [timer]);
 
   useEffect(() => {

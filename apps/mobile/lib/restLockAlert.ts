@@ -205,9 +205,17 @@ export function writeRestLockAlertEnabled(userID: string, on: boolean): Promise<
  */
 export async function ensureRestAlertChannel(): Promise<void> {
   if (Platform.OS !== 'android') return;
+  // NOTE on the two `eslint-disable` lines below: AndroidImportance and
+  // AndroidNotificationVisibility ARE exported from expo-notifications'
+  // root (build/index.d.ts line 35, `export * from
+  // './NotificationChannelManager.types'`), and tsc resolves both. The
+  // import/namespace resolver cannot follow an `export *` chain through
+  // .d.ts files, so it reports them missing. Measured on 58.1.12: typecheck
+  // clean, lint red. Do not rename the symbols to satisfy it.
   await Notifications.setNotificationChannelAsync(REST_ALERT_CHANNEL, {
     name: 'Rest timer',
     description: 'Tells you a rest is over while VOLA is not on screen.',
+    // eslint-disable-next-line import/namespace
     importance: Notifications.AndroidImportance.HIGH,
     // `sound` deliberately ABSENT. Read in `AndroidXNotificationsChannelManager
     // .createSoundUriFromArguments`: no key means the system default sound, a
@@ -215,6 +223,7 @@ export async function ensureRestAlertChannel(): Promise<void> {
     // `'default'` would ask for a resource named "default" that does not exist.
     enableVibrate: true,
     vibrationPattern: [0, 250, 150, 250],
+    // eslint-disable-next-line import/namespace
     lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
     showBadge: false,
     bypassDnd: false,
