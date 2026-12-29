@@ -10,6 +10,23 @@
  */
 
 /*
+  H43 (#1262) — the date-bomb detector, off unless asked for.
+
+  FIRST in this file, before anything else requires a module: a dependency that
+  captures `Date` at import time must capture the shifted one, and `jest.setup.js`
+  is the last code that runs before the test file itself is loaded — which is
+  also where collection-time fixtures (a `const` in a `describe` body) are
+  evaluated, the shape H47 found.
+
+  With `VOLA_CLOCK_SHIFT_DAYS` unset this call patches NOTHING, so an ordinary
+  `pnpm run test:mobile` is unchanged. `lib/__tests__/support/clockShift.ts`
+  says why it replaces only the `Date` constructor and never installs a fake
+  timer — #1262's first attempt did the latter and its own +0 control arm
+  failed 9 files.
+*/
+require('./lib/__tests__/support/clockShift').installClockShift();
+
+/*
   F47 (#1057) — RNTL's automatic cleanup is switched off, and done below instead,
   INSIDE `act`.
 

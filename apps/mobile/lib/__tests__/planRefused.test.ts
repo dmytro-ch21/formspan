@@ -69,6 +69,47 @@ jest.mock('../plansApi', () => ({
 
 const U = 'u1';
 const getToken = async () => 'token';
+
+/**
+ * H43 (#1262) — the frozen instant this file's fixtures are read against.
+ *
+ * Every plan day below is an absolute 2026-08-01..08, and the push loop stamps
+ * what it writes from the device clock: `deleted_at` on a tombstone, and the
+ * `created_at` a pulled server copy is reconciled against. So the fixtures and
+ * the writes are compared against each other, and nothing but the calendar kept
+ * them in the order these assertions assume.
+ *
+ * **Be precise about the direction, because it decides whether this was urgent:
+ * six tests here fail with the clock BEHIND the fixtures, and none with it
+ * ahead.** Measured on the H43 clock-shift arm against the unfrozen file: 18/18
+ * at +37 and +400 days, 6 failures at −400. Time only moves one way, so this
+ * was never going to go off by itself. It is frozen because freezing is cheap
+ * and it takes the file out of #1262's candidate set for good, not because it
+ * was about to bite.
+ *
+ * Four days after the newest fixture, matching `healthConnectSync.test.ts` and
+ * `biometricSync.test.ts`: every seeded plan is in the recent past of the
+ * frozen instant, which is the relationship the assertions below assume and
+ * the one an unfrozen clock silently stopped providing.
+ */
+const FROZEN_NOW = new Date('2026-08-12T12:00:00.000Z');
+
+/**
+ * Neither this file nor `plan.ts` uses a timer, so faking them costs nothing —
+ * the `doNotFake` list is `planSync.test.ts`'s, kept identical because the
+ * awaited work is the same real-SQLite fixture and it resolves through
+ * microtasks.
+ */
+beforeEach(() => {
+  jest.useFakeTimers({ doNotFake: ['nextTick', 'queueMicrotask'] });
+  jest.setSystemTime(FROZEN_NOW);
+  // Asserted, not assumed: a future jest that changed the fakeable-API list
+  // would otherwise un-freeze this file silently.
+  expect('clock' in Date).toBe(true);
+});
+afterEach(() => {
+  jest.useRealTimers();
+});
 const REFUSED = 'unknown sport';
 const REFUSED_DELETE = 'plan is managed by your coach';
 

@@ -42,6 +42,39 @@ jest.mock('../apiRequest', () => ({ apiRequest: (...a: unknown[]) => mockApi(...
 
 const token = async () => 'tok';
 
+/**
+ * H43 (#1262) — the frozen instant this file's fixtures are read against.
+ *
+ * The saved-food fixtures carry absolute `created_at`s on 2026-09-01..08, while
+ * `saveFoodLocally` stamps a food saved ON THIS PHONE from the device clock —
+ * so "by recent puts a food just saved on this phone first" is an assertion
+ * about the ORDER of those two, and nothing kept them in that order but the
+ * calendar. Measured on the H43 clock-shift arm: that test fails once the clock
+ * sits before the fixtures. Freezing pins the relationship instead.
+ *
+ * Four days after the newest fixture, matching `healthConnectSync.test.ts`, so
+ * every seeded food is in the recent past of the frozen instant.
+ *
+ * Note it is NOT the same thing as `NOW` further down: that one is the instant
+ * the `recentlySharedFoods` tests PASS IN as an argument, which is why that
+ * window was never clock-dependent in the first place and is left alone. This
+ * constant is the device clock the push/save path stamps from.
+ */
+const FROZEN_NOW = new Date('2026-09-12T12:00:00.000Z');
+
+/**
+ * Nothing here uses a timer; the `doNotFake` list is `planSync.test.ts`'s,
+ * kept identical because the awaited work is the same real-SQLite fixture.
+ */
+beforeEach(() => {
+  jest.useFakeTimers({ doNotFake: ['nextTick', 'queueMicrotask'] });
+  jest.setSystemTime(FROZEN_NOW);
+  expect('clock' in Date).toBe(true);
+});
+afterEach(() => {
+  jest.useRealTimers();
+});
+
 /** What `GET /nutrition/foods` answers, per test. */
 let serverFoods: Food[] = [];
 
