@@ -390,18 +390,26 @@ def evaluate(expected: list[str], runs: list[dict]) -> tuple[int, list[str]]:
             "",
             REMEDY,
             "",
-            "And the usual cause of THAT, in this repo, is `docs/decisions/history.md`. "
-            "Every ticket appends to it by hard rule, so two PRs open across one "
-            "merge cycle append at the same anchor and conflict. `.gitattributes` "
-            "routes it through `scripts/append-only-merge.py`, which resolves that "
-            "case cleanly — but the driver is DEFINED in `.git/config`, which is not "
+            "The usual cause of THAT used to be `docs/decisions/history.md`, which "
+            "every ticket appended to. H58 (#1306) froze that file on 2026-12-29 and "
+            "moved new entries to one file each under `docs/decisions/entries/`, so "
+            "two branches writing entries now write two different paths and there is "
+            "nothing for the server-side merge to refuse. "
+            "`docs/testing/functional-scenarios.md` still appends and still "
+            "conflicts, and so does any file two branches happen to touch. "
+            "`.gitattributes` routes the append-only documents through "
+            "`scripts/append-only-merge.py`, which resolves the same-anchor case "
+            "cleanly — but the driver is DEFINED in `.git/config`, which is not "
             "versioned and never reaches GitHub, so the server-side merge cannot run "
             "it and falls back to the built-in one. Your rebase will say "
             "`append-only merge: ... kept both` and succeed; GitHub had no such "
-            "option. Nothing is wrong with the branch. Rebase and push, and expect "
-            "to repeat it once per concurrent merge.",
+            "option. Nothing is wrong with the branch. Rebase and push, and "
+            "expect to repeat it once per concurrent merge that touches a file "
+            "your branch also touches.",
             "",
-            "See docs/decisions/history.md (N65, H18) and issues #368 and #983.",
+            "See CLAUDE.md's \"CI can run ZERO checks\" and \"Keep the history log "
+            "current\" sections, the H58 entry in docs/decisions/entries/, and "
+            "issues #368, #983 and #1306.",
         ]
         return EXIT_NOT_CHECKED, out
 
@@ -577,10 +585,13 @@ def cycle_note(pr: str, cycles: int, log: Path) -> str:
             f"H18 REVISIT TRIGGER REACHED: PR #{pr} has now gone CONFLICTING at "
             f"{cycles} distinct heads, i.e. {cycles} rebase cycles, against a "
             f"threshold of {REBASE_CYCLE_THRESHOLD}. H18 (#983) recorded that at "
-            f"this point the history.md conflict cost is no longer accepted and "
-            f"the entries-directory option should be taken — see CLAUDE.md, "
-            f"\"Appending conflicts less than it did\". Say so on the ticket; do "
-            f"not just rebase again. (Counted in {log}.)"
+            f"this point the conflict cost is no longer accepted. For "
+            f"`history.md` that has already happened: H58 (#1306) froze it and "
+            f"moved new entries to `docs/decisions/entries/`. If this count is "
+            f"climbing on something else — `docs/testing/functional-scenarios.md` "
+            f"is the next most likely — the same option is available for it. See "
+            f"CLAUDE.md, \"The append conflict, and why the directory ended it\". "
+            f"Say so on the ticket; do not just rebase again. (Counted in {log}.)"
         )
     return (
         f"conflict cycle {cycles} for PR #{pr} (H18's revisit threshold is "
@@ -885,6 +896,12 @@ def self_test() -> int:
          "the server-side merge cannot run"),
         ("zero runs states the recurrence", FIVE, [], EXIT_NOT_CHECKED,
          "once per concurrent merge"),
+        # H58 (#1306) froze `history.md`; the zero-runs message named it as the
+        # standing cause and would otherwise have gone on saying so. Asserted
+        # here so the message and the repo cannot drift apart silently — the
+        # same floor `EXPECTED_CHECK_RUNS` puts on the check count.
+        ("zero runs names the entries directory, not an append to history.md",
+         FIVE, [], EXIT_NOT_CHECKED, "docs/decisions/entries/"),
         ("four of five", FIVE, [_run(n) for n in FIVE[:-1]], EXIT_NOT_CHECKED, "MISSING"),
         (
             "one failed",

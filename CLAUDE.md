@@ -2,7 +2,7 @@
 
 VOLA is a unified training and nutrition platform for BJJ athletes who also strength train and track nutrition — one athlete profile and calendar connecting BJJ, strength training, and nutrition, with deterministic, explainable cross-sport recommendations.
 
-**Start here for full context:** [docs/decisions/history.md](docs/decisions/history.md) — chronological narrative of what's been built and why. `docs/architecture/*.md` hold the current-state detail this file only summarizes.
+**Start here for full context:** the project narrative, in two halves — [docs/decisions/history.md](docs/decisions/history.md) (every entry up to 2026-12-29, **frozen**) and [docs/decisions/entries/](docs/decisions/entries/) (everything since, one file per entry). Read or grep both at once: `cat docs/decisions/history.md docs/decisions/entries/*.md | less`, `grep -rn 'PATTERN' docs/decisions/history.md docs/decisions/entries/`. New entries go in the directory and **never** in the frozen file — see "Keep the history log current". `docs/architecture/*.md` hold the current-state detail this file only summarizes.
 
 ## Repo map
 
@@ -15,7 +15,7 @@ VOLA is a unified training and nutrition platform for BJJ athletes who also stre
 - `docs/testing/functional-scenarios.md` — recommended functional test scenarios per feature, meant to be translated into `tests/functional/` (or mobile's equivalent). A living doc, not `tests/functional/` itself — safe to update even when the test suite's own shape is uncertain.
 - `contracts/public.openapi.yaml` — hand-maintained OpenAPI spec (not generated).
 - `railway/*.toml` — per-service Railway config. **Only exists for services with real code behind them** — don't create a config for a service that has no binary/app yet.
-- `docs/architecture/` — current-state docs (deployment, API conventions, per-app architecture in `apps.md`). `docs/decisions/history.md` — the project narrative.
+- `docs/architecture/` — current-state docs (deployment, API conventions, per-app architecture in `apps.md`). `docs/decisions/history.md` + `docs/decisions/entries/` — the project narrative, frozen file plus one-file-per-entry directory (H58).
 - `assets/brand/` — the VOLA brand kit, and the **source of truth** for brand identity: logos, app-icon and splash masters, 25 UI icons, and `design-tokens.json`. All SVG — the rasters in `apps/mobile/assets/images/` were *exported* from these by hand, and there is no generator script, so edit the SVG and re-export, never the PNG. `pnpm run check:brand-rasters` (in `verify` and CI) holds that: each raster's bytes are pinned, and each must still depict its master within a measured tolerance. `scripts/brand-rasters.json` lists every raster, its master, and the re-export steps. UI icons use `currentColor`, so recolour via CSS/props rather than by forking the file.
 
 ## Which platform gets a feature (hard rule)
@@ -505,11 +505,13 @@ It costs nothing when CI is healthy and it is the fix when it is not. Note the
 trap in the shape of it: a long-lived branch is *fine* until `main` happens to
 touch a line it also touches, and then it goes quiet — so the branches this
 bites are the ones that have been open longest and had the most pushed to them.
-`docs/decisions/history.md`, `docs/testing/functional-scenarios.md` and
-`package.json`'s `verify` line are the files every task edits, which is why this
-recurs. (`docs/TASKS.md` was a fourth until 2026-08-20 archived it — and it was
-the one that wedged the branch in #368, so moving the open list to Issues
-removes one source of this, not the mechanism.)
+`docs/testing/functional-scenarios.md` and `package.json`'s `verify` line are
+the files every task edits, which is why this recurs. (`docs/decisions/history.md`
+was the worst of them until H58 froze it on 2026-12-29 and moved new entries to
+one file each under `docs/decisions/entries/` — see "Keep the history log
+current". `docs/TASKS.md` was a fourth until 2026-08-20 archived it, and it was
+the one that wedged the branch in #368. Each removal takes away one source of
+this, never the mechanism.)
 
 Measured, both directions, on one throwaway PR with the same one-line diff and
 only the base changed: conflicting head → **0** check runs, `mergeable:
@@ -660,8 +662,9 @@ gh pr list    --state open --limit 100 --json title -q '.[].title'
 Take the highest number for that prefix and add one. **Never fill a gap below
 it** — a gap records an id that was allocated and abandoned, not free space.
 
-**Detail belongs in `docs/decisions/history.md`.** An issue is an index entry
-with acceptance criteria, not a narrative.
+**Detail belongs in the history narrative** — a new file under
+`docs/decisions/entries/`, never the frozen `docs/decisions/history.md`. An
+issue is an index entry with acceptance criteria, not a narrative.
 
 **The `T` section of `docs/TASKS.md` is still live and still load-bearing.** Those
 are traps — changes that compile, pass their tests, and are wrong. They are not
@@ -883,147 +886,175 @@ evidence** there.
 
 ## Keep the history log current (hard rule)
 
-[docs/decisions/history.md](docs/decisions/history.md) is a living document, not a one-time snapshot. Whenever a PR lands (or right before merging one) that represents a material decision or a notable chunk of work — a new module, a new convention, an infrastructure change, a bug found and fixed, a provider/tooling choice — **append a dated entry** to it in the same style as the existing entries: what was decided/built, why, and any open questions or gaps it leaves behind. Do this as part of finishing the work, not as an afterthought someone has to remember to ask for.
+The project narrative lives in two halves, and **new entries only ever go in
+the second one**:
 
-**Append immediately BEFORE the trailing `## Open items / known gaps as of this
-entry` heading — never after it.** The file ends with that heading and its
-bullet list, and branches have anchored on both sides of it: insert before and
-the heading keeps its list, insert after and the heading is stranded on the
-newest entry while its list drifts below, reading as though those gaps belong
-to whatever landed under it. Two branches doing different things merge into
-exactly that, and it has been repaired **four** times. One side, always: before.
+- **[docs/decisions/history.md](docs/decisions/history.md)** — every entry up
+  to 2026-12-29, ~80,000 lines of it. **FROZEN as of 2026-12-29 (H58, #1306).
+  Do not append to it, ever.** (No entry count is written here on purpose: a
+  numeral in prose lags the thing it describes, exactly as the check-run count
+  did twice. `pnpm run check:doc-merge` prints the live figure.) Nothing in it has moved, so every `history.md:NNNNN`
+  reference in the issue corpus still resolves.
+- **[docs/decisions/entries/](docs/decisions/entries/)** — everything after
+  that, **one file per entry**. `docs/decisions/entries/README.md` carries the
+  naming scheme, the entry template and the reading recipes.
 
-**And the reason it keeps recurring is that FINDING the heading is the hard
-part, which this rule never said.** The file contains **five** occurrences of
-that string and **only the last is a heading** — the other four are prose,
-inside entries describing this very repair. So each repair adds another decoy,
-and the trap gets measurably worse every time somebody falls into it.
+Whenever a PR lands (or right before merging one) that represents a material
+decision or a notable chunk of work — a new module, a new convention, an
+infrastructure change, a bug found and fixed, a provider/tooling choice —
+**write a dated entry as a new file**, in the same style as the existing ones:
+what was decided/built, why, and any open questions or gaps it leaves behind.
+Do this as part of finishing the work, not as an afterthought someone has to
+remember to ask for.
 
-An insert anchored on *a* match, or on the *first* match, therefore lands in the
-middle of the file with near-certainty. Measured 2026-08-21 on `origin/main`:
-matches at lines 16330, 16625, 17040, 37450 and 37937, of which 37937 is the
-heading. A branch that anchored on 16330 cut an eight-year-old sentence in half,
-left a spurious column-0 `## Open items` heading parsing as real at line ~16453,
-and put a 2026-08-21 entry twenty-one thousand lines above the 2026-08-20 ones.
-Nothing failed; `verify` was green and all six CI checks passed, because no check
-reads this file's structure.
-
-So: **anchor on the LAST occurrence.** `s.rindex(heading)` in Python, `grep -n
-... | tail -1` in shell — never `index`, never a bare regex `search`, never the
-first hit of an editor's find. And **verify by counting, not by reading the
-diff**, which looks correct either way:
-
-```bash
-grep -c '^## Open items / known gaps as of this entry' docs/decisions/history.md   # must be 1
+```
+docs/decisions/entries/YYYY-MM-DD-<ticket-id>-<slug>.md
+docs/decisions/entries/2026-12-29-h58-new-entries-move-to-a-directory.md
 ```
 
-**That count is now a check rather than a habit** — `pnpm run check:doc-merge`,
-in `verify` and in CI. It asserts exactly one line *is* the heading and that it
-is the **last** `## ` heading in the file, which is the invariant this section
-has described for four repairs and nothing ever read. Verified by reproducing
-the historical defect, which it reports at line 16331 against the 16330
-measured above. It also refuses an **unterminated** code fence, because that
-blanks the rest of the file to a fence-aware reader and a stranded entry below
-one was invisible. And it refuses a **dated entry heading at any level but
-`## `** (H26): at `###` an entry parses as a subsection of the one above it, so
-an outline files it under a different ticket — F45 landed that way under N167,
-and fifteen older entries had too, because nothing read heading levels.
+Date first, so a plain glob sorts chronologically; ticket id next, lowercase,
+so `ls` is readable. The heading inside is `## YYYY-MM-DD — <ID> (#<n>): …`,
+one per file, exactly the form `history.md` used — so the two halves
+concatenate into one document with one outline. `pnpm run check:doc-merge`
+asserts the filename parses, that its date matches the heading's date, that
+there is exactly one dated heading in the file and it is at `## ` (H26 — at
+`###` an entry parses as a subsection of the one above it), that no code fence
+is left open, and that no entry opens a second `## Open items …` list.
 
-**When you quote this heading inside a code fence, indent it.** The check skips
-fenced blocks, so an example costs it nothing — but the `grep` above does not
-know what a fence is, and a column-0 heading inside one moves its answer from 1
-to 2. That is the recipe reporting a defect that is not there, which is how a
-habit gets abandoned. The check enforces the agreement, so a fenced example at
-column 0 fails it and tells you to indent. This branch tripped it while writing
-the entry describing the trap.
+**Reading the whole narrative is now two paths, not one, and that is the cost
+this change paid.** The recipes:
 
-Skip the entry only for truly trivial changes (typo fixes, formatting) that don't represent a decision anyone would need to know about later.
+```bash
+cat docs/decisions/history.md docs/decisions/entries/*.md | less
+grep -rn 'PATTERN' docs/decisions/history.md docs/decisions/entries/
+```
 
-### Appending conflicts less than it did — LOCALLY ONLY (N63, corrected by H18)
+Skip the entry only for truly trivial changes (typo fixes, formatting) that
+don't represent a decision anyone would need to know about later.
 
-**This file used to guarantee a conflict between any two open PRs.** 17 of 20
-commits on 20 Aug touched it, 9 of 10 on 26 Aug — so a PR open across one merge
-cycle conflicted with all the rest, and a conflicting PR gets **zero check
-runs**, which reads exactly like nothing failing.
+### What the freeze retired, and the one trap that outlived it
 
-`.gitattributes` now routes `docs/decisions/history.md` and
-`docs/testing/functional-scenarios.md` through `scripts/append-only-merge.py`.
-It resolves **one** case — both sides inserted at the same anchor and neither
-changed or deleted anything, so git's diff3 base region is empty and
-concatenation is the only loss-free answer — and leaves every other conflict
-with markers, exactly as before. It never looks for a heading: the anchor is
-git's own, which is why the `## Open items` convention survives it structurally
-rather than by recognition.
+**The `## Open items / known gaps as of this entry` anchor dance is over.** For
+four repairs this section explained how to insert *before the last occurrence*
+of that heading — `s.rindex` in Python, `grep -n … | tail -1` in shell, never
+`index`, never the first hit of an editor's find — because the file holds seven
+copies of the string and only the last is a heading, every repair having added
+a decoy by describing the trap. An entry in its own file has no anchor to find
+and no decoy to be fooled by. **That is the single biggest thing H58 bought,
+and it is worth more than the conflict it was aimed at.**
 
-**What you have to do: nothing, except `pnpm install` once.** The driver
-definition lives in `.git/config`, which is not versioned, and `postinstall`
-writes it. If it was never installed, git falls back to the built-in merge —
-you get today's conflict, never a wrong resolution. One install covers every
-worktree.
+The gap list froze with the file, which its own wording already scoped: it is
+the list *as of* the last entry written before the freeze. **Record what your
+change leaves open in your own entry's prose**, where it stays attached to the
+reasoning that produced it.
 
-**And that unversioned `.git/config` is exactly why this fixes only HALF the
-problem — H18 (#983).** GitHub never sees `.git/config`, so **the server-side
-merge cannot run the driver at all** and falls back to the built-in one. The
-consequence is the thing this section's old heading denied: **a PR that appends
-to `history.md` still goes `CONFLICTING` the moment another appending PR merges
-first, and a conflicting PR gets ZERO CHECK RUNS** — the trap the whole "CI can
-run ZERO checks" section above exists for.
+**The trap that outlived the freeze.** `history.md` still contains literal
+conflict markers in its prose — lines 41623-41626, the N63 entry quoting a real
+diff3 hunk, one marker of each of the four kinds — so
+`grep -c '^<<<<<<<' docs/decisions/history.md` answers **1** on a perfectly
+clean file, and the same for `|||||||`, `=======` and `>>>>>>>`. (Measured
+2026-12-29, both on this branch and at `origin/main`. A brief circulating that
+day said 2; it is 1 per kind, 4 lines in total.) `check:doc-merge` does not
+report them because they sit inside a code fence and it is fence-aware; a raw
+`grep` is not. So if you ever hand-resolve anything in that file, count markers
+*after* line 41626 rather than across the whole file. H50 (#1287) is the ticket
+on that.
 
-So the honest statement is: **the driver fixes your `git rebase`; it does not
-fix the `refs/pull/N/merge` commit GitHub builds, and that is the one that
-decides whether CI runs.** Your rebase prints `append-only merge: … kept both`
-and succeeds; GitHub had no such option and was never wrong to refuse.
+**And `check:doc-merge` asserts the frozen file holds exactly as many entries
+as it does at the merge base with `origin/main`** — i.e. that your branch added
+none. An entry appended in the *old, correct* place (above the gap list, at
+`## `, fences closed) satisfies every other assertion the check makes; this is
+the only one that notices. It is derived from the merge base rather than pinned
+as a constant, for the reason written out in `check-tasks-integrity.py`'s
+`baseline_ref`: a branch merely BEHIND `main` has added nothing, and a pinned
+number would need a hand edit every time `main` appends.
 
-**Measured twice, and the second time is worse than the first.** 2026-09-08 on
-#982: three forced rebases in one afternoon. 2026-09-11, across one session
-landing six PRs: **#1081 (H17) needed FOUR rebase cycles** — N170, H23 and F41
-each landed underneath it mid-CI — and #1085 (F46) and #1086 (F42) needed one
-each. Every one was `mergeable=CONFLICTING`, `mergeStateStatus=DIRTY`, 0 check
-runs, and every one resolved locally on the first try. The cost is one rebase
-plus one full `verify` plus one full CI cycle **per concurrent merge**, and at
-eight parallel agents the busiest windows cost more than the work.
+**It also pins two line anchors** — `history.md:17866` (cited by #537) and
+`:55733` (cited by #869) — because the entry count is blind to the worse edit: a
+line inserted near the TOP shifts every `history.md:NNNNN` reference below it
+and changes no count at all.
 
-**The decision, recorded rather than left implicit: this is ACCEPTED, not
-fixed.** Three alternatives were considered and rejected:
+**If you are on a branch cut before the freeze and it appends to `history.md`,
+that check will go red, by design.** Move the entry into its own file under
+`docs/decisions/entries/`; the finding says so and names the directory. This is
+the same accepted disruption as N149's migration-numbering change — a
+concurrent session mid-task is reading the old rule, and the cost is stated
+rather than hidden.
 
-- *Per-entry files under `docs/decisions/entries/`, assembled on read.* Kills
-  the one property the file is for — this file's own first line sends every
-  new reader to `history.md` for "full context", and a `grep` across one
-  narrative is how the traps in it are actually found. It also breaks every
-  `history.md:NNNNN` line anchor in the issue corpus.
-- *An entries directory for NEW entries only, freezing the existing file.*
-  Genuinely closes the conflict, and is the option to take if the cost grows.
-  Rejected for now because it splits the narrative in two permanently to solve
-  a problem that costs minutes, and `check:doc-merge`'s invariants would need
-  rewriting for a shape nobody has read yet.
-- *A merge queue.* Would serialise the rebases rather than remove them, and is
-  a repository-settings change — the board owner's call, not a session's.
+### The append conflict, and why the directory ended it (N63 → H18 → H58)
 
-**The trigger for revisiting is written down so it is not a vibe:** if a single
-PR needs **four or more** rebase cycles again, or a week's PRs average more than
-one, take the entries-directory option. #1081 already hit that number once.
+**Appending to one file guaranteed a conflict between any two open PRs.** 17 of
+20 commits on 20 Aug touched `history.md`, 9 of 10 on 26 Aug — so a PR open
+across one merge cycle conflicted with all the rest, and **a conflicting PR
+gets zero check runs**, which reads exactly like nothing failing. That is the
+"CI can run ZERO checks" section above, arriving on schedule, every day.
 
-**The per-PR half of that trigger is counted now (L17, #1091).** `pnpm run
-ci:checks` records every (pull request, head commit) it sees `CONFLICTING` in
-`.git/vola-conflict-cycles.log` (git's common directory: every worktree shares
-it, nothing versions it) and prints `conflict cycle N`. At four distinct heads it
-prints **H18 REVISIT TRIGGER REACHED**; say so on the ticket rather than rebasing
-a fifth time. It never changes the exit code. **The weekly-average half is still
-honour-system**: a local log cannot see other sessions' pull requests. And the
-count is a floor that ignores cause: it counts only conflicts `ci:checks` is run
-against, and any conflict, not only `history.md`'s.
+`.gitattributes` routes `history.md` and `docs/testing/functional-scenarios.md`
+through `scripts/append-only-merge.py`. It resolves **one** case — both sides
+inserted at the same anchor and neither changed or deleted anything, so git's
+diff3 base region is empty and concatenation is the only loss-free answer — and
+leaves every other conflict with markers. You have to do nothing except
+`pnpm install` once: the driver definition lives in `.git/config`, which is not
+versioned, and `postinstall` writes it. If it was never installed, git falls
+back to the built-in merge — you get the conflict, never a wrong resolution.
 
-**What did improve**: `pnpm run ci:checks` now names this cause in its
-zero-run message, so the next session reads the explanation instead of
-re-deriving it.
+**And that unversioned `.git/config` is why the driver only ever fixed half the
+problem.** GitHub never sees it, so the server-side merge that builds
+`refs/pull/N/merge` cannot run the driver. Your `git rebase` printed
+`append-only merge: … kept both` and succeeded; GitHub had no such option and
+was never wrong to refuse. H18 (#983) named that and accepted the cost, with a
+written trigger for revisiting:
 
-**Do not swap it for `merge=union`.** That is the obvious answer for an
+> if a single PR needs four or more rebase cycles again, or a week's PRs
+> average more than one, take the entries-directory option.
+
+**Both halves fired on 2026-12-29 and the repo owner approved the move.**
+`main` moved four times in 25 minutes (#1185, #1247, #1250, #1300);
+`.git/vola-conflict-cycles.log` recorded four distinct conflicting heads for
+#1299 alone, #1297 was rebased four times in the same window and #1301 recorded
+three — six PRs and well over a dozen rebase-plus-CI cycles in one day, every
+one `mergeable=CONFLICTING` / `mergeStateStatus=DIRTY` with zero check runs.
+
+**One file per entry removes the conflict instead of resolving it**, and it
+does so server-side, because two branches writing entries write two different
+paths. **Measured, not argued**: `--self-test` builds two branches off one
+base, one entry each, **with the driver removed from `.git/config`** so the
+merge is the one GitHub performs, merges them sequentially with no rebase, and
+asserts git reports nothing unmerged and both entries survive byte for byte.
+The control in the same case appends both entries to one document instead and
+still conflicts — without it the case would prove nothing about the change.
+
+The one thing git does still conflict on in the directory is **two branches
+choosing the same filename**, which needs two entries for the same ticket on
+the same day. Git reports it as an add/add conflict, visibly, and the fix is to
+rename one. A merge driver must **not** resolve it by concatenation: two
+entries in one file is itself a finding.
+
+**`docs/testing/functional-scenarios.md` still appends, and still conflicts.**
+It is the other document every user-facing ticket edits, the driver still
+carries it locally, and GitHub still cannot. If it starts costing what
+`history.md` cost, the same move is available; nothing here presumes it will
+not be needed. The driver's live-file self-test case now walks both attributed
+documents rather than `history.md` alone — pointed at a frozen file it would
+have decayed into a permanent silent `skip`, which is the "a watcher whose
+subject ceased to exist" shape from *Verify that a check can fail*.
+
+**Do not swap the driver for `merge=union`.** That is the obvious answer for an
 append-only file and it silently keeps both sides of an edit to the same line,
 and silently reverts a deletion the other side reworded. Both cases run against
 git's real union driver in `--self-test`.
 
+**L17's conflict-cycle counter is unchanged and still useful.** `pnpm run
+ci:checks` records every (pull request, head commit) it sees `CONFLICTING` in
+`.git/vola-conflict-cycles.log` (git's common directory: every worktree shares
+it, nothing versions it) and prints `conflict cycle N`; at four distinct heads
+it prints **H18 REVISIT TRIGGER REACHED**. It counts any conflict, not only
+this one, and the weekly-average half is still honour-system because a local
+log cannot see other sessions' pull requests. H58 removed the dominant term,
+not the counter.
+
 `package.json`'s `verify` chain is the other file every task edits. It is one
-line, so it is not append-shaped and this does nothing for it —
+line, so it is not append-shaped and none of this does anything for it —
 `check-verify-chain.py` is still what notices a dropped link.
 
 ## Keep functional test scenarios current (hard rule)
@@ -1189,8 +1220,8 @@ re-derives and re-forgets independently.
 Instead, run **`python3 scripts/scratchpad_path.py <purpose> --root
 $SCRATCHPAD_ROOT`** (substituting the actual scratchpad root you were given)
 before staging anything you would be upset to lose to a collision — a PR body
-draft, a `history.md`/`functional-scenarios.md` insert staged before editing
-the real file, anything more than a few seconds' work to redo. It prints a
+draft, a history-entry or `functional-scenarios.md` insert staged before
+editing the real file, anything more than a few seconds' work to redo. It prints a
 path namespaced by the current git branch, creating that subdirectory if
 needed, and does not touch the file itself. Because this repo's own worktree
 convention already gives every concurrent unit of work its own branch (see
@@ -1358,7 +1389,7 @@ every spawn. The entries below are the ones general enough to stay here.
 
 ## Where to look for more
 
-- [docs/decisions/history.md](docs/decisions/history.md) — full chronological narrative
+- [docs/decisions/history.md](docs/decisions/history.md) + [docs/decisions/entries/](docs/decisions/entries/) — the full chronological narrative, frozen file then one file per entry. `cat docs/decisions/history.md docs/decisions/entries/*.md` reads both; `docs/decisions/entries/README.md` holds the naming scheme
 - [docs/architecture/apps.md](docs/architecture/apps.md) — per-app architecture detail (Clerk auth flows, ownership models, the `llm` platform package) that the repo map above only summarizes
 - [docs/architecture/deployment.md](docs/architecture/deployment.md) — environments, Railway topology, migrations
 - [docs/architecture/repo-identity.md](docs/architecture/repo-identity.md) — which repository and board the tooling acts on, where those names live (`.vola-agent/policy.json` → `board`), and why each remaining literal stays

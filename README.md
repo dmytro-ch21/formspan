@@ -2,7 +2,7 @@
 
 VOLA is a unified training and nutrition platform for BJJ athletes who also strength train and track nutrition — one athlete profile and calendar connecting BJJ, strength training, and nutrition, with deterministic, explainable cross-sport recommendations.
 
-- [docs/decisions/history.md](docs/decisions/history.md) — chronological project history: what's been built, why, and what's still open. Start here if you're new to this repo.
+- [docs/decisions/history.md](docs/decisions/history.md) + [docs/decisions/entries/](docs/decisions/entries/) — chronological project history: what's been built, why, and what's still open. Start here if you're new to this repo. The file holds every entry up to 2026-12-29 and is frozen; everything since is one file per entry in the directory (H58). Read both at once with `cat docs/decisions/history.md docs/decisions/entries/*.md`, grep both with `grep -rn 'PATTERN' docs/decisions/history.md docs/decisions/entries/`.
 - [docs/testing/functional-scenarios.md](docs/testing/functional-scenarios.md) — recommended functional test scenarios per feature.
 - [docs/architecture/deployment.md](docs/architecture/deployment.md) — dev/staging/production environment setup.
 - [docs/architecture/api-conventions.md](docs/architecture/api-conventions.md) — REST/OpenAPI conventions.
