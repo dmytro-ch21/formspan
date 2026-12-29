@@ -1,0 +1,168 @@
+name: Vulnerability watch
+
+# H48 (#1282). `govulncheck` runs on `push` and `pull_request` only, so when
+# `main` goes quiet nothing re-asks it — and the Go standard library keeps
+# shipping advisories underneath it. Measured: `main` was green on 2026-09-30
+# with both govulncheck steps included, and 83 days later the SAME commit had
+# 16 reachable stdlib vulnerabilities in `backend/` and 15 in `engine/`. The
+# failure was latent, on no dashboard, and the next push to `main` would have
+# inherited it and been blamed for it.
+#
+# Four things worth knowing at THIS level; the full reasoning, the decision
+# table and the exit-code measurement are in `scripts/vuln-watch.py`:
+#
+# 1. **This adds no check to any pull request.** It never triggers on
+#    `pull_request`, so `scripts/check-ci-checks.py`'s derived expected set and
+#    `EXPECTED_CHECK_RUNS` are unchanged — exactly as `codeql.yml` and
+#    `conflict-label.yml` are. Nothing here can block a merge, which is
+#    deliberate: this is a dated FINDING, not a gate on somebody's diff.
+#    `scripts/vuln-watch.py --self-test` asserts the absent trigger, so an
+#    edit adding one fails there rather than silently moving the bar.
+#
+# 2. **The answer lands on an issue, not in the Actions tab.** A red scheduled
+#    run nobody is subscribed to is the same silence in a new costume. The
+#    report step maintains ONE `vuln-watch`-labelled tracking issue: opened on
+#    findings, re-commented only when the finding set changes, closed by a
+#    later clean scan. The healthy path writes nothing at all.
+#
+# 3. **A schedule cannot prove itself alive.** If this never fires, none of it
+#    runs to say so — so the detector lives in `ci.yml`'s `Scripts (Python)`
+#    job, which runs on every pull request and every push to `main`:
+#    `python3 scripts/vuln-watch.py --freshness` fails when the newest
+#    successful `schedule` run OF THIS WORKFLOW ON `main` is over ten days
+#    old. A hand dispatch deliberately does NOT clear it — that proves the
+#    machinery, not the cron — and, for the same clock to work, a run that
+#    finds advisories still concludes `success` and carries a `::warning::`
+#    instead (the tracking issue is the signal). Both of those were defects
+#    in the first version of this file; see the H48 history entry. Measured
+#    first, though: this
+#    repo's weekly CodeQL cron fired 15 weeks running straight through the
+#    same 83-day quiet stretch with no gap over 8 days, so a `schedule:`
+#    trigger is a working mechanism here, not an assumption.
+#
+# 4. **`setup-go` reads the go directive, and that is the point.**
+#    `go-version-file: backend/go.mod` means an aged directive genuinely ages
+#    the toolchain being scanned, which is what makes this able to fail at all
+#    — see the mutation recorded in docs/decisions/history.md's H48 entry.
+
+on:
+  schedule:
+    # Thursday 05:23 UTC. Weekly is enough — Go stdlib advisory batches are
+    # roughly monthly. Off Monday (Dependabot), off Wednesday 06:00 (CodeQL),
+    # off 04:00 (content-snapshot) and off the top of the hour, where
+    # scheduled runs queue longest.
+    - cron: "23 5 * * 4"
+  workflow_dispatch:
+
+# Least privilege. `issues: write` is what the report step needs to open,
+# label, comment on and close the tracking issue; `contents: read` is the
+# checkout. Explicitly NOT `contents: write` — nothing here commits, and the
+# self-test asserts that absence so a later edit cannot quietly grant it.
+permissions:
+  contents: read
+  issues: write
+
+# One scan at a time. A manual dispatch landing on top of a scheduled run
+# would otherwise have both deciding against the same issue state.
+concurrency:
+  group: vuln-watch
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    name: Scan for reachable advisories
+    runs-on: ubuntu-latest
+    # Default branch only. A `schedule` run is always on the default branch,
+    # so this constrains exactly one thing: `workflow_dispatch`, which runs
+    # whatever ref it is handed — and would therefore run THAT branch's
+    # `scripts/vuln-watch.py` with this job's `issues: write` token, writing
+    # or closing the shared tracking issue from unreviewed code. Dispatching
+    # needs repository write access, so this is not a stranger's attack
+    # surface; it is a collaborator or an agent doing something that looks
+    # harmless. `refs/heads/main` is spelled out rather than derived, matching
+    # every other workflow here (`ci.yml`, `conflict-label.yml`, `codeql.yml`
+    # all say `branches: [main]`), because a derived value that comes back
+    # empty would skip this job silently — and a silently skipped watchdog is
+    # the failure this whole ticket is about. `run_report` refuses to write
+    # off the default branch as well, so removing this gate alone does not
+    # re-open the hole.
+    if: github.ref == 'refs/heads/main'
+    # Every job in this repo is bounded; GitHub's default is six hours. Two
+    # govulncheck runs plus a module download is a few minutes.
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # Nothing here pushes; do not leave the token in git config.
+          persist-credentials: false
+
+      # FIRST, and gating: if the decision logic or the parser is broken, not
+      # writing is the safe direction — the worst outcome is today's silence,
+      # not a wrong issue on everyone's notifications. Stdlib-only, no
+      # setup-python, like its siblings.
+      - name: The decision still decides (self-test)
+        run: python3 scripts/vuln-watch.py --self-test
+
+      - uses: actions/setup-go@v7
+        with:
+          # Deliberately the directive, not a literal: this is what ties the
+          # scanned toolchain to what the repo declares (and what lets an
+          # aged directive be caught here at all).
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+
+      # Both scan steps capture rather than fail, so the report step sees BOTH
+      # modules even when the first has findings. The pin matches
+      # `package.json`'s `check:govulncheck-api` / `-engine` and `ci.yml`'s own
+      # steps — the self-test asserts that parity, because a bump that misses
+      # this file would leave the scheduled scan asking an older tool.
+      #
+      # `exit=$?` is govulncheck's status as `go run` reports it, which is 1 on
+      # findings, NOT 3 — measured. The script keys on the transcript, not on
+      # the number, for exactly that reason.
+      - name: Scan backend/
+        id: backend
+        working-directory: backend
+        run: |
+          set +e
+          go run golang.org/x/vuln/cmd/govulncheck@v1.7.0 ./... \
+            > "$RUNNER_TEMP/backend.txt" 2>&1
+          echo "exit=$?" >> "$GITHUB_OUTPUT"
+          cat "$RUNNER_TEMP/backend.txt"
+          exit 0
+
+      # engine/ is a second, separate Go module with its own go.sum — see
+      # `ci.yml`'s engine steps for why it lives outside backend/ — so it needs
+      # its own scan or half the question goes unasked.
+      - name: Scan engine/
+        id: engine
+        working-directory: engine
+        run: |
+          set +e
+          go run golang.org/x/vuln/cmd/govulncheck@v1.7.0 ./... \
+            > "$RUNNER_TEMP/engine.txt" 2>&1
+          echo "exit=$?" >> "$GITHUB_OUTPUT"
+          cat "$RUNNER_TEMP/engine.txt"
+          exit 0
+
+      # Deliberately NOT `if: always()`. The two scan steps cannot fail (they
+      # capture and `exit 0`), so the only way to arrive here after a failure
+      # is a broken self-test or a broken toolchain setup — and in both of
+      # those the transcripts do not exist, so reporting would be guessing.
+      # The self-test above stays gating, which is the whole reason it is
+      # first.
+      #
+      # No pipe, no grep: the script's exit status IS the step's. A finding
+      # exits 0 — the tracking issue is the signal and a `::warning::` marks
+      # the run — because the freshness clock in `ci.yml` counts SUCCESSFUL
+      # scheduled runs, so making a found advisory red would make a working
+      # scan read as a stopped schedule. Do not "restore" exit 1 here. Only
+      # a scan that could not RUN exits non-zero.
+      - name: Report findings to the tracking issue
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          python3 scripts/vuln-watch.py --report \
+            --result "backend=$RUNNER_TEMP/backend.txt:${{ steps.backend.outputs.exit }}" \
+            --result "engine=$RUNNER_TEMP/engine.txt:${{ steps.engine.outputs.exit }}"

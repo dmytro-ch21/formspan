@@ -24,12 +24,44 @@ import (
 	"time"
 )
 
-// DefaultSandboxImage is used when Sandbox.Image is empty. It carries the
-// same Go toolchain version this module itself builds with (see go.mod) and
-// git, needed by gates like the clean-tree check. It does NOT carry
-// pnpm/node/python — gates that need those need a richer image, which is a
-// choice for whoever configures Sandbox.Image, not something this package
-// hardcodes.
+// DefaultSandboxImage is used when Sandbox.Image is empty. It carries a Go
+// toolchain and git, needed by gates like the clean-tree check. It does NOT
+// carry pnpm/node/python — gates that need those need a richer image, which
+// is a choice for whoever configures Sandbox.Image, not something this
+// package hardcodes.
+//
+// H48 (#1282). This comment used to claim the image carried "the same Go
+// toolchain version this module itself builds with (see go.mod)". **It does
+// not, and nothing checks that it does.** `1.26-bookworm` is a FLOATING minor
+// tag: it equals the `go` directive only when freshly pulled, and a cached
+// copy drifts behind every patch release.
+//
+// Worse than drift, and the part that makes this a trap rather than an
+// inaccuracy: the official `golang` images set `GOTOOLCHAIN=local`, so an
+// older image does not quietly download the pinned toolchain — it REFUSES
+// outright. Measured 2026-12-22 against the copy cached on this host:
+//
+//	$ docker run --rm golang:1.26-bookworm go version
+//	go version go1.26.7 linux/arm64
+//	$ # in a module whose go.mod says `go 1.26.12`:
+//	go: go.mod requires go >= 1.26.12 (running go 1.26.7; GOTOOLCHAIN=local)
+//
+// Both this module and backend/ declare go 1.26.12, so that cached image can
+// build neither. It is not an egress problem — `proxy.golang.org` is on
+// DefaultAllowedHosts (see egress.go) and a toolchain download would be
+// permitted; the image declines to attempt one.
+//
+// Today's blast radius is small: nothing outside this package's own tests
+// calls RunSandboxed. The honest statement is therefore that this image is a
+// REASONABLE DEFAULT whose toolchain is not pinned to ours and is not
+// verified anywhere, not that the two agree. Whoever first runs a real Go
+// gate through here should either pin the exact patch (and own bumping it) or
+// have the gate assert its own toolchain before trusting a green result.
+//
+// And a dated limit worth writing down rather than rediscovering: Go 1.26
+// stops receiving patches once 1.28 ships. After that neither this floating
+// tag nor a patch bump to the directive helps, and moving to 1.27 is a
+// separate piece of work.
 const DefaultSandboxImage = "golang:1.26-bookworm"
 
 // Sandbox configures one sandboxed run. The zero value is valid — Image
