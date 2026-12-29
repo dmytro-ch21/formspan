@@ -110,6 +110,51 @@ jest.mock('../biometric', () => {
 const USER = 'user_bio_1';
 const getToken = async () => 'test-token';
 
+/**
+ * H43 (#1262) — the frozen instant this file's fixtures are read against.
+ *
+ * Every absolute fixture below sits on 2026-09-01, and the code under test
+ * asks two today-relative questions about them: `SESSION_BACKFILL_FLOOR_DAYS`
+ * ("is this session recent enough to be worth enriching") and
+ * `RETRY_WINDOW_DAYS` ("has the orchestrator given up on it yet"). Unfrozen,
+ * both answers change by the calendar — so this file passed the day it was
+ * written and stopped discriminating as 2026-09-01 receded. Measured on the
+ * H43 clock-shift arm against `origin/main` e0664ac3: green today, **1 test
+ * failing with the clock 37 days forward and 13 with it 400 days forward**,
+ * with no commit anywhere near this file. That is the same class H42 (#1261)
+ * and H47 (#1281) each found after it had already turned `main` red.
+ *
+ * Four days after the fixtures, matching `healthConnectSync.test.ts`: inside
+ * the backfill floor, inside the retry window, and far enough out that the
+ * "ended an hour ago" and "five hours old" sessions below are unambiguously
+ * in the past.
+ */
+const FROZEN_NOW = new Date('2026-09-05T12:00:00.000Z');
+
+/**
+ * `minutes` before the frozen instant. Used by the two `describe`-level
+ * fixtures below, and NOT by anything inside an `it` — a `Date.now()` in a test
+ * body already reads the frozen clock.
+ */
+const beforeNow = (minutes: number) => new Date(FROZEN_NOW.getTime() - minutes * 60_000);
+
+/**
+ * Neither this file nor `biometricSync.ts` uses a timer, so faking them costs
+ * nothing here — the `doNotFake` list is `planSync.test.ts`'s and
+ * `healthConnectSync.test.ts`'s, kept identical because the awaited work is the
+ * same real-SQLite fixture and it resolves through microtasks.
+ */
+beforeEach(() => {
+  jest.useFakeTimers({ doNotFake: ['nextTick', 'queueMicrotask'] });
+  jest.setSystemTime(FROZEN_NOW);
+  // Asserted, not assumed: a future jest that changes the fakeable-API list
+  // would otherwise silently un-freeze this file and restore the drift.
+  expect('clock' in Date).toBe(true);
+});
+afterEach(() => {
+  jest.useRealTimers();
+});
+
 function hrSample(overrides: Partial<HealthKitQuantitySample> = {}): HealthKitQuantitySample {
   return {
     uuid: 'sample-1',
@@ -252,9 +297,10 @@ describe('syncBiometricEnrichment — session heart-rate windows', () => {
     // next pass moments later was refused for 12 hours. That is the
     // athlete-visible bug — the data had long since landed in Apple Health
     // and the screen stayed empty all day. A recent session, not the fixed
-    // 2026-09-01 default other tests here use, because RETRY_WINDOW_DAYS
-    // is checked against REAL `Date.now()` (this test does not mock the
-    // clock).
+    // 2026-09-01 default other tests here use, because RETRY_WINDOW_DAYS is
+    // what this test is about. `Date.now()` here is the FROZEN clock (H43) —
+    // it was the real one until #1262, which is why "an hour ago" drifted
+    // months away from the 2026-09-01 fixtures as the calendar moved.
     const recentEnd = new Date(Date.now() - 60 * 60 * 1000);
     const recentStart = new Date(recentEnd.getTime() - 30 * 60 * 1000);
     mockHRSamples = [];
@@ -528,7 +574,14 @@ describe('syncBiometricEnrichment — wide-window HR fit fallback (N522/#934)', 
  */
 describe('syncBiometricEnrichment — a thin result never becomes final (W19/#985)', () => {
   // Recent, so RETRY_WINDOW_DAYS is never what decides anything below.
-  const sessionEnd = new Date(Date.now() - 3 * 60 * 60 * 1000);
+  //
+  // H43: `beforeNow`, NOT `Date.now()`. A `const` in a `describe` body is
+  // evaluated at COLLECTION time, before any `beforeEach` has frozen anything
+  // — so this read the real clock while the code under test read the frozen
+  // one, putting a "three-hour-old" session months in the FUTURE and into the
+  // wrong retry tier. H47 (#1281) hit exactly this shape, and it is invisible
+  // to #1262's scan: there is no absolute date literal here to find.
+  const sessionEnd = beforeNow(3 * 60);
   const sessionStart = new Date(sessionEnd.getTime() - 90 * 60_000);
   const startISO = sessionStart.toISOString();
   const endISO = sessionEnd.toISOString();
@@ -970,7 +1023,10 @@ describe('syncBiometricEnrichment — VO2max', () => {
 describe('enrichSessionNow — W18/#957, the "Sync heart rate" button', () => {
   // An hourly-tier session (five hours old): the pass refuses a second
   // attempt moments after the first; the button must not.
-  const end = new Date(Date.now() - 5 * 60 * 60 * 1000);
+  //
+  // H43: `beforeNow` for the collection-time reason given on `sessionEnd`
+  // above — a `describe`-level `Date.now()` runs before the clock is frozen.
+  const end = beforeNow(5 * 60);
   const start = new Date(end.getTime() - 30 * 60 * 1000);
   const enrichable = (id: string) => ({ id, started_at: start.toISOString(), ended_at: end.toISOString() });
 

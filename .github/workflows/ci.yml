@@ -793,3 +793,23 @@ jobs:
 
       - name: Test
         run: pnpm run test:mobile
+
+      # H43 (#1262). A test whose fixture dates age out of a today-relative
+      # window passes the day it is written and fails months later with NO
+      # commit anywhere near it — three have been found that way, each after it
+      # had already turned `main` red (H42/#1261, H47/#1281). Review reads a
+      # diff, and for this class there is no diff, so nothing here could see it.
+      #
+      # This runs the suite again with the clock 400 days FORWARD and reports
+      # any suite that fails there but passes at +0 — i.e. the question asked
+      # directly instead of inferred from the presence of a date literal, which
+      # #1262's own scan showed is ~92% false positives.
+      #
+      # Not a new job: it is a step in this one, so `EXPECTED_CHECK_RUNS` in
+      # scripts/check-ci-checks.py is unchanged. The step costs one extra mobile
+      # suite run; its per-suite control arm costs nothing while the finding set
+      # is empty, which is the normal case. `--self-test` runs first and
+      # includes the wiring assertion — an uninstalled shim would make every arm
+      # identical and this step permanently, silently green.
+      - name: Tests that depend on what day it is (clock shift)
+        run: pnpm run check:test-clock

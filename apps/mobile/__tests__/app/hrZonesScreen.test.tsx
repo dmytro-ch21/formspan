@@ -46,8 +46,63 @@ jest.mock('expo-router', () => {
   };
 });
 
+/**
+ * H43 (#1262) — the frozen instant, and why only `Date` is faked.
+ *
+ * `app/hr-zones.tsx` passes its own `new Date()` into `hrMaxDerivationLines`,
+ * which formats `measured_at` RELATIVE to it: under seven days it says
+ * "today"/"yesterday"/"N days ago", and only beyond that does it render the
+ * "20 August 2026" form the test below matches. So the assertion holds only
+ * while the suite runs more than a week AFTER the 2026-08-20 fixture.
+ *
+ * **Which, going forward, it always will** — once a week past the fixture the
+ * assertion holds for ever, and the H43 clock-shift arm measured this failing
+ * only with the clock moved BACKWARDS, to before the fixture. Frozen as
+ * hygiene, to take the file out of #1262's candidate set, not because it was
+ * going to break. What the backwards arm did turn up is a real product
+ * oddity, left alone here as out of scope: `formatMeasuredAt` guards
+ * `days < 7` with no lower bound, so a `measured_at` in the FUTURE — device
+ * clock skew, which `biometricSync.ts` already worries about — renders as
+ * "-435 days ago".
+ *
+ * `doNotFake` lists every fakeable API EXCEPT `Date`, which is the whole
+ * mechanism: this is a component test, and RNTL's `waitFor` polls on a real
+ * `setTimeout`. Faking timers here would hang it to the 15s timeout — which is
+ * exactly the shape that made #1262's first audit attempt unreadable, nine
+ * files failing in its own +0 control arm because the harness installed fake
+ * timers globally.
+ */
+const FROZEN_NOW = new Date('2026-09-05T12:00:00.000Z');
+
 beforeEach(() => {
   jest.clearAllMocks();
+  jest.useFakeTimers({
+    doNotFake: [
+      'cancelAnimationFrame',
+      'cancelIdleCallback',
+      'clearImmediate',
+      'clearInterval',
+      'clearTimeout',
+      'hrtime',
+      'nextTick',
+      'performance',
+      'queueMicrotask',
+      'requestAnimationFrame',
+      'requestIdleCallback',
+      'setImmediate',
+      'setInterval',
+      'setTimeout',
+    ],
+  });
+  jest.setSystemTime(FROZEN_NOW);
+  // Asserted, not assumed, in BOTH directions: `Date` is faked, and
+  // `setTimeout` is NOT — a future jest that renamed a fakeable API would
+  // otherwise either un-freeze the clock or silently break `waitFor`.
+  expect('clock' in Date).toBe(true);
+  expect('clock' in setTimeout).toBe(false);
+});
+afterEach(() => {
+  jest.useRealTimers();
 });
 
 describe('an observed maximum', () => {

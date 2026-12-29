@@ -81006,6 +81006,381 @@ job's new failure, and H44 will look as though it did not work. Recorded on
   boundary, and it should be revisited the first time a screen actually branches
   on height.
 
+## 2026-12-29 — H43 (#1262): asking 404 mobile suites what day it is, and what the answer says about the 100-file scan
+
+**The class, restated once.** A mobile test with an absolute date fixture, no
+frozen clock, and a dependency that reads the clock itself passes the day it is
+written and fails months later. Three had been found that way before this,
+each *after* it had already turned `main` red: `planSync` and
+`nutritionTrendScreen` (H42, #1261) and `healthConnectSync` (H47, #1281). The
+commit that breaks one does not exist, so review — which reads diffs — is
+structurally blind to it, and so was every gate in this repo.
+
+#1262 attached a scan of 100 candidates: mobile test files with (a) absolute
+date literals, (b) no frozen clock, and (c) at least one import of a module
+that reads the clock. The ticket was explicit that this is a candidate list
+and that triage was the work. It is, and the triage is most of what this
+entry records.
+
+### What was built: a clock-shift arm with a control arm that passes
+
+`apps/mobile/lib/__tests__/support/clockShift.ts`, called from
+`jest.setup.js`, replaces the `Date` **constructor** — the zero-argument form
+and `Date.now()` — when `VOLA_CLOCK_SHIFT_DAYS` is set, and installs nothing at
+all when it is not. `scripts/check-test-clock.py` (`pnpm run check:test-clock`,
+in `verify` and as a step in CI's `Mobile (Expo)` job) runs the suite with the
+clock moved and reports any suite that fails there but passes at `+0`.
+
+**It touches no timer API, and that is the whole design.** #1262 records a
+previous attempt that installed fake timers globally in a `beforeEach`: its
+`+0` control arm failed **9 files on its own**, so the harness was perturbing
+the suite rather than measuring it and the shifted arm could prove nothing.
+The ticket's instruction to anyone retrying was to keep the control arm. Here
+is this one, measured on `origin/main` b3c774ed with the four freezes below in
+place, full mobile suite, three arms:
+
+| arm | suites | tests |
+|---|---|---|
+| no env var at all (the suite as it ships) | 404 passed / 404 | 6562 passed / 6562 |
+| `VOLA_CLOCK_SHIFT_DAYS=0` — **the control** | 404 passed / 404 | 6562 passed / 6562 |
+| `VOLA_CLOCK_SHIFT_DAYS=400` | 403 passed, 1 failed | 6561 passed, 1 failed |
+
+The control arm is byte-identical to the unshifted suite — not "nearly", the
+same 404 and the same 6562. That is the measurement that makes everything
+below worth reading, and it is the one the previous attempt could not produce.
+
+Three properties follow from patching only the constructor, and each is load-
+bearing for the triage:
+
+- **An explicit date is untouched.** `new Date('2026-08-18T09:00:00Z')` and
+  `new Date(1760000000000)` construct what they always did. So a test that
+  passes explicit dates into a pure function — the case the ticket said the
+  scan could not distinguish — is simply unaffected.
+- **An already-frozen suite is immune.** `jest.setSystemTime(FROZEN_NOW)` sets
+  an absolute instant, so the repo's existing freeze idiom reports the same
+  answer at any shift.
+- **The ordinary suite is unchanged.** With the variable unset the module
+  returns before patching anything.
+
+`lib/__tests__/clockShift.test.ts` pins the shim itself, in the suite `verify`
+already runs. Mutation-checked, each restored and re-run green: dropping the
+offset from the constructor → 1 failure; dropping it from `Date.now()` → 2;
+ignoring the explicit-argument branch so every construction becomes "now" → 2,
+including the test that says explicit dates are left alone; and deleting
+`jest.config.js`'s `fakeTimers.now` half → the canary, at +400 only.
+One attempt was a **no-op** — it rearranged the branch without changing
+behaviour and passed, which read as "not load-bearing" until the file was
+diffed. That is the shape CLAUDE.md's "Verify that a check can fail" section
+names, met three times in this ticket; the other two are below and are worse.
+
+### The apparatus was wrong first, and it manufactured five findings
+
+The first full arm ran `npx jest` directly and reported **5 failing suites /
+22 failing tests on pristine `origin/main`** — `trackerModel`,
+`trackerTapLabels`, `trackerCard`, `trackerTapList` and `sessionBodyweight`.
+Read as date bombs that had already detonated, which is exactly what #1262's
+own comment thread had reported two of them as.
+
+They are not date bombs. `apps/mobile/package.json`'s `test` script pins
+`TZ=America/Los_Angeles`; those suites assert local clock times; dropping the
+pin is what failed them. Re-run the way the repo runs it, `main` is green —
+every suite passing, as the table above shows.
+
+**So the two measurements in #1262's comments ("5 suites, 31 tests", then "1
+suite, 10 tests a few hours later") are very likely this, not aging fixtures.**
+The four tracker suites named there are precisely the TZ-sensitive ones, and
+the fifth, `healthConnectSync`, was a genuine bomb that H47 has since fixed.
+The comment's conclusion — that the four are "time-of-day sensitive, they flip
+within a single day" — has a simpler explanation that fits every observation:
+whether the run went through `pnpm test` or a bare `jest`. Recorded because
+that comment also tells whoever picks up H44 to expect those 31 failures, and
+they should expect none.
+
+`check-test-clock.py` now **reads the zone out of `package.json`'s `test`
+script** rather than restating it, and refuses to run if that script stops
+pinning one. A harness that restates it would drift the day somebody changes
+it, and the failure would look like findings again.
+
+### The triage: 100 candidates, and where the risk actually was
+
+Every one of the 100 ran in all six arms (`-400`, `0`, `+150`, `+400`,
+`+1000`, `+4000` days):
+
+| | files |
+|---|---|
+| already frozen (H42/H47's work) | 3 |
+| **clock-dependent — 4 frozen here, 1 exempt** | **5** |
+| invariant from −400 to +4000 days | 92 |
+
+Four were fixed and one (`stuckRows`) is exempt for a structural reason given
+below — **not five fixed**, which is what the first draft of this entry said in
+six places and what `ac-verifier` caught.
+
+Five more suites reacted to the first arm and are not on the list at all —
+the four tracker suites and `sessionBodyweight` — but those were the TZ artefact
+described above, not findings, so this is **not** evidence that the scan missed
+anything. On the measurement that stands, the scan's error is in one direction
+only: it is ~92% false positives and no false negatives were demonstrated.
+
+**The scan's criterion (c) is what makes it ~92% false positives, and the
+mechanism is specific.** It counts any `new Date()`/`Date.now()` anywhere in an
+imported module, whatever that read is for. Two of `bodyCache.ts`'s three are
+**default parameter values** (`fetchedAt: string = new Date().toISOString()`,
+lines 109 and 152) that a caller passing a stamp never reaches; the third (line
+258, in `refreshBody`'s body) is a real read, and is the one the discrimination
+probe below turns red. `weekReview.ts` and `dayPanel.ts` contain **no clock read
+whatsoever** and qualified transitively — `weekReview` through `plan.ts` and
+`sessions.ts`, `dayPanel` through those plus `bodyCache`, `foodLog`, `nutrition`
+and `steps`. `anthropometry.ts` and `vo2MaxSource.ts` have no clock read either
+and **never qualified at all**: neither test file is on the 100-file list, as
+the next paragraph says.
+
+That matters because those are the files the ticket named as its priorities.
+Measured, all six of its "heaviest":
+
+| file | absolute date literals | freezes the clock | fails in any of 6 arms |
+|---|---|---|---|
+| `anthropometry.test.ts` | 69 | no | none |
+| `bodyCache.test.ts` | 68 | no | none |
+| `schema.test.ts` | 66 | no | none |
+| `vo2MaxSource.test.ts` | 61 | no | none |
+| `weekReview.test.ts` | 63 | no | none |
+| `dayPanel.test.ts` | 62 | no | none |
+
+**The literal count is not a risk signal.** It is a count of how explicit a
+test is about its fixtures, which is the opposite property.
+
+Note also that `anthropometry`, `schema` and `vo2MaxSource` are **named in the
+ticket body as "Heaviest" but do not appear in the ticket's own attached
+100-file list.** The body and the comment disagree; the comment is the list
+that was actually produced.
+
+### "Does it still discriminate?" asked rather than assumed
+
+Clock-invariance proves a suite cannot *fail* by the calendar. It does not
+prove the suite still *discriminates* — H42's silent case passed after its
+fixture aged out, because an out-of-window row survives regardless of the
+logic under test. The shift arm is blind to that by construction: a vacuous
+test stays vacuous at any shift.
+
+So the question was put to the named heavy hitter with a real clock read.
+Replacing all three of `bodyCache.ts`'s `new Date().toISOString()` defaults
+with a fixed `1999-01-01` stamp turns `refreshBody — the only writer › keeps
+what a successful fetch returned, and hands the caller the same answer` red.
+Restored, re-run, green. So `bodyCache`'s clock path **is** under test, it
+**does** still discriminate, and it is nonetheless invariant from −400 to
++4000 days. That is what "legitimately passes explicit dates" looks like when
+it is measured instead of asserted, and it is the ticket's own first category.
+
+### The four frozen, and the mutation that proves each
+
+Each freezes the clock with the idiom `healthConnectSync.test.ts` established
+— one named `FROZEN_NOW`, `jest.useFakeTimers({ doNotFake: ['nextTick',
+'queueMicrotask'] })`, `jest.setSystemTime(FROZEN_NOW)`, and an assertion that
+`Date` really was faked.
+
+- **`biometricSync.test.ts`** — the one genuine lit fuse. Fixtures on
+  2026-09-01 against `SESSION_BACKFILL_FLOOR_DAYS` (180) and
+  `RETRY_WINDOW_DAYS` (3): green today, **1 test failing at +37 days and 13 at
+  +400**. Two of its fixtures were computed as `Date.now() - N hours` **inside
+  `describe` bodies** — collection time, before any `beforeEach` can freeze
+  anything — which is H47's shape and is invisible to the scan, there being no
+  date literal to find. Both now derive from `FROZEN_NOW`.
+- **`planRefused.test.ts`**, **`foodProvenance.test.ts`**,
+  **`hrZonesScreen.test.tsx`** — clock-dependent, but only under a *backwards*
+  shift. Frozen as hygiene; see the honest note below on what that is worth.
+
+`hrZonesScreen` is a component test, so it fakes **`Date` only** —
+`doNotFake` lists every other fakeable API — because RNTL's `waitFor` polls on
+a real `setTimeout` and faking it hangs the test to the 15s timeout. That is
+the same mistake the failed audit made, one file down.
+
+Mutation checks, all four, each restored from git and **re-run** green rather
+than grepped:
+
+| mutation | result |
+|---|---|
+| `biometricSync` `FROZEN_NOW` − 1 year | 3 fail |
+| `biometricSync` `RETRY_WINDOW_DAYS` 3 → 0 | 3 fail |
+| `biometricSync` `SESSION_BACKFILL_FLOOR_DAYS` 180 → 1 | 14 fail |
+| `planRefused` `FROZEN_NOW` − 1 year | 6 fail |
+| `foodProvenance` `FROZEN_NOW` − 1 year | 1 fail |
+| `hrZonesScreen` `FROZEN_NOW` − 1 year | 1 fail |
+| `hrMax.ts`'s `days < 7` relative-wording threshold widened | 1 fail |
+| `foodLog.ts`'s `stamp()` → a fixed 1999 instant | 1 fail |
+
+The three anchor mutations red **exactly** the tests the `-400` arm had
+flagged, test for test — 6, 1 and 1. Two independent instruments agreeing on
+the same set is the reason to believe either.
+
+**Criterion 3 asks for the LOGIC broken, not the fixture anchor, and the first
+version of this table did not distinguish them** — `ac-verifier` separated them
+and was right to. Three of the four frozen files now have a mutation of
+production logic: `biometricSync` (both windows), `hrZonesScreen`
+(`hrMax.ts`'s threshold) and `foodProvenance` (`foodLog.ts`'s `stamp()`, which
+is where the "just saved on this phone" ordering comes from). **`planRefused`
+has none.** Two mutations of `plan.ts`'s `pullWindow` were tried and both
+stayed green, so it is carried by its anchor mutation alone, and that is
+recorded rather than glossed.
+
+One mutation came back green and is worth recording: `RETRY_WINDOW_DAYS` 3 →
+**3000**. Widening a window cannot fail a test whose fixtures are four days
+old, and the narrowing direction (3 → 0) fails 3. Not a general rule — a test
+asserting EXCLUSION fails when a window widens — but in this file the generous
+direction proves nothing and reads as "not covered".
+
+### What review found, and the two it was right about
+
+Three defects in the harness itself, all found by `frontend-reviewer` and
+`ac-verifier` after it was already reporting clean results. Recorded because
+each was a way the gate could have claimed coverage it did not have.
+
+**The shim did not reach `jest.useFakeTimers()`, and 9 suites use it without
+setting a time.** `@jest/fake-timers` seeds its clock from `Date.now()` in the
+OUTER Node realm, which a setup-file shim never touches. Measured: at +400 a
+test read `2028-02-02` before a `useFakeTimers()` call, `2026-12-29` — the real
+date — inside it, and `2028-02-02` after. A probe date bomb written in that
+shape **passed the +400 arm**: a demonstrated false negative. Fixed by
+`jest.config.js` setting `fakeTimers.now` to the same shifted instant; the CLI
+`--fakeTimers` flag was tried and does not apply. Re-run with it, those 9 suites
+are green at +400, so nothing was hiding in them. The two halves live in two
+files and a `.js` config cannot `require` the `.ts` that parses the variable, so
+nothing structural keeps them in step — `clockShift.test.ts`'s canary does it
+behaviourally, asserting that `Date.now()` does not jump across a
+`useFakeTimers()` boundary. Deleting the config half fails it at +400 by
+exactly 34,560,000,000 ms and leaves it green at +0, which is what a canary is
+for.
+
+**A `Proxy` was the obvious fix for two smaller gaps and broke the control arm:
+3 suites, 35 tests.** The shim started as `class ShiftedDate extends Date`,
+which cannot be called without `new` and is not in the prototype chain of a
+natively-built date. A `Proxy` fixes both — and trapping `get` for `now` makes
+`jest.spyOn(Date, 'now')` hand back the trap instead of the spy, so
+`.mockReturnValue(...)` dies with "is not a function".
+`useRestLockAlert.test.tsx`, `shareInbox.test.ts` and `shareBell.test.tsx` all
+spy on `Date.now` in a `beforeEach`, and a suite that pins the clock itself is
+precisely the group this audit must leave alone. **That is #1262's original
+failure reproduced in a new costume**, and the only reason it is a paragraph
+rather than a merged defect is that the control arm was re-run after the
+change instead of being assumed to still hold. The shipped shape is a plain
+function borrowing `Date.prototype`, with `now` as an own writable property:
+spyable, callable without `new`, and `instanceof` in both directions. Control
+arm back to 404 / 6562 / 0 (402 / 6522 when it was measured, one rebase ago).
+
+**Two ways the gate could read green while measuring nothing.** A
+*commented-out* `installClockShift()` call satisfied the wiring assertion — the
+check now strips `//` lines, and the self-test pins that exact string. And a
+suite that flaked once in the full-suite run and passed in the small `+0` re-run
+would have been reported as "depends on the calendar", because the control run
+has far less contention than the full one (this repo's measured
+oversubscription flake, `jest.config.js`'s own comment and issue #409). The
+failing set is now re-run **at the shift** before the `+0` arm, so only a suite
+red in both shifted runs is a candidate.
+
+### Forward only, and the category the ticket does not have
+
+The gate shifts the clock **forward**, because the calendar does. A suite that
+fails only under a *backwards* shift has its fixtures in its own past and "now"
+in its future — a state time never reaches. Three of the four frozen here are
+that case, and none of them was ever going to bite; they were frozen because
+it is cheap and it removes them from the candidate set permanently, not
+because they were at risk. Said plainly so the count is not read as four
+averted failures. It is one.
+
+### `stuckRows.test.ts`: the exemption, and why it is structural
+
+One suite fails every shifted arm and is exempt in
+`check-test-clock.py`'s `SHIM_BLIND_SUITES`. `stuck_since` is stamped by a
+SQLite trigger calling `strftime('%Y-%m-%dT%H:%M:%fZ', 'now')` (`lib/db.ts`),
+so the stamp comes from inside the database engine while the test's bound comes
+from JS `Date.now()`. Neither this shim nor `jest.setSystemTime` can move both.
+
+**Not asserted — measured, and the first draft of this entry got the number
+wrong.** A freeze scoped to that `describe` block fails **1** of the suite's 23
+tests — the stamp assertion itself. A FILE-level freeze fails **2**: that one,
+plus a timeout in an unrelated block that needs real timers to flush a buffered
+report. The draft said "2 … to that describe block", conflating the two. Freezing it would make a mismatch permanent that is currently
+impossible, and the assertion it carries ("the stamp is the clock at the
+transition") holds at any date. An exemption needs a reason of at least 60
+characters, and a **stale** exemption — one whose suite passes the shifted arm
+— fails the check with instructions to delete the line.
+
+### Why not an ESLint rule, which the ticket proposed
+
+Rejected, and the measurement above is the argument:
+
+1. **It bans the wrong thing.** 92 of the 100 are invariant across 4,400 days
+   of clock movement, and the six the ticket named carry 61–69 literals each
+   while reacting to nothing. A rule on literals would need a ~100-entry
+   allowlist that no one could shrink by reading, which is the "exemption list
+   as the place findings go to be forgotten" shape.
+2. **It cannot see a shape that bites, and the first draft of this entry
+   overstated that into a falsehood `ac-verifier` caught.** The draft said the
+   rule "would have missed every instance of this class that has ever gone off
+   in this repo". It is the opposite: H42's `planSync` and
+   `nutritionTrendScreen`, H47's `healthConnectSync` and `biometricSync`'s own
+   13 failures are all absolute date literals in unfrozen files, so the rule
+   would have flagged every one of them — along with 92 files that are fine.
+   What the rule genuinely cannot see is the `Date.now() - N` fixture in a
+   `describe` body, which has no literal to find. That shape is not a bomb on
+   its own; it becomes wrong the moment somebody freezes the file, which is
+   exactly what H47 hit and what `biometricSync` needed here. So a literal rule
+   would push people toward freezing and then be blind to the defect freezing
+   introduces.
+3. **No headroom.** `check-lint-ratchet.mjs` caps this app's warnings per rule
+   at the live count; a hundred new findings is not a thing that can be landed
+   behind it.
+
+### Can the gate fail, and can it pass
+
+Both, demonstrated live on this branch rather than argued:
+
+- **Exit 1 (a finding).** `git checkout`-ing `biometricSync.test.ts` back to
+  its `origin/main` state and running the gate: `FAIL — 1 suite(s) depend on
+  the calendar`, naming 13 tests.
+- **Exit 2 (cannot measure).** Removing `setSystemTime` while leaving the
+  anchored fixtures: red in both arms, so the gate declines to call it a date
+  finding and says the branch does not pass. This is the state the failed audit
+  was in for 9 files and could not name.
+- **Exit 0.** The current branch.
+- **The vacuity trap.** An *uninstalled* shim would make every arm identical
+  and the gate permanently, silently green. `--self-test` asserts the
+  `installClockShift()` call is still in `jest.setup.js`, and carries a
+  positive control: it points the same check at a tree where the call is
+  missing and fails if that is accepted.
+
+The release gesture is "freeze the clock", which is not hypothetical — H42,
+H47 and this ticket have each performed it, so this is not the dead-on-arrival
+shape N456 found when it measured that 0 of 415 acceptance checkboxes in this
+repo had ever been ticked.
+
+### What this does not fix, and what is left
+
+- **The silent case has no detector.** A test that already stopped
+  discriminating passes at every shift. Mutation is the only instrument, and
+  it does not scale to 404 suites. One spot check (`bodyCache`) is evidence
+  about one file.
+- **A fixed forward shift has a horizon.** `+400` days catches any window
+  shorter than that; `--shift 4000` was run here and found nothing more, but
+  the gate's default cannot catch a window longer than its shift.
+- **The counts in this entry are perishable, and that is the ticket's own
+  point.** The number of aged-out suites is a function of the date it is
+  measured on. What is not perishable is the invariant now being enforced:
+  no suite's answer may depend on the day it runs.
+- **The exemption is per SUITE, not per test.** A genuine date bomb added to
+  `stuckRows.test.ts` would be hidden by it. Both reviewers raised this; the
+  tighter fix either exempts by test name or reads the test's bounds from
+  SQLite itself (`SELECT strftime(...,'now')`), which would probably remove the
+  need for an exemption at all. Neither was attempted here.
+- **`apps/mobile`'s `test:watch` script does not pin `TZ`** while `test` does,
+  so watching a suite locally runs it in a different zone from CI. Not touched
+  here; it is the next instance of the trap this ticket spent its first hour on.
+- **A `measured_at` in the future renders as "-435 days ago"** —
+  `hrMax.ts`'s `formatMeasuredAt` guards `days < 7` without a lower bound, and
+  device clock skew is a real source of future stamps (`biometricSync.ts`
+  already worries about it). Found by the backwards arm, left alone as out of
+  scope, and worth a ticket.
+
 ## Open items / known gaps as of this entry
 
 - **N167: stuck sync rows report nothing off the device.** No count, age or

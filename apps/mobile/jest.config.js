@@ -116,4 +116,50 @@ if (process.env.CI && process.env.CI !== 'false') {
   config.maxWorkers = 2;
 }
 
+/*
+  H43 (#1262) — the HALF of the clock shift that cannot live in `jest.setup.js`.
+
+  `lib/__tests__/support/clockShift.ts` replaces the `Date` constructor inside
+  each test realm. That is enough for every suite that reads the clock
+  directly, and for the 2026-09-01-style fixtures the audit was built to find.
+  It is NOT enough for a suite that calls `jest.useFakeTimers()` without also
+  calling `jest.setSystemTime(...)`.
+
+  **Measured by review on this branch, not assumed.** At
+  `VOLA_CLOCK_SHIFT_DAYS=400`, a test read `2028-02-02` before and after a
+  `useFakeTimers()` call and `2026-12-29` — the real date — in between. Cause:
+  `@jest/fake-timers` seeds its clock from `Date.now()` in the OUTER Node realm,
+  which the setup-file shim never touches. A probe date bomb written in that
+  shape passed the +400 arm, so it was a demonstrated false negative: 9 of the
+  28 suites that fake timers here never set a system time.
+
+  `fakeTimers.now` is the one lever that reaches it, and it is a CONFIG value —
+  the CLI `--fakeTimers` flag was tried and did not apply.
+
+  Two consequences worth stating, because both are costs:
+
+  - This is a SECOND place the environment variable is parsed, and a config file
+    cannot `require` the TypeScript module that parses it the first time. So the
+    two could drift. `lib/__tests__/clockShift.test.ts`'s canary is what
+    actually holds them together: it asserts, inside whatever arm is running,
+    that `Date.now()` does not jump across a `useFakeTimers()` boundary. Drop
+    this block and that test fails at any non-zero shift.
+  - At a shift of 0 this pins a `useFakeTimers()` install to the RUN's start
+    rather than to the install moment — seconds to a minute apart. That is a
+    real perturbation of the control arm, which is exactly the mistake #1262's
+    first attempt made, so it was measured rather than argued: the full suite at
+    `VOLA_CLOCK_SHIFT_DAYS=0` is 402 suites / 6520 tests / 0 failures, identical
+    to the suite with no variable set at all.
+*/
+const clockShiftRaw = process.env.VOLA_CLOCK_SHIFT_DAYS;
+if (clockShiftRaw !== undefined && clockShiftRaw.trim() !== '') {
+  const days = Number(clockShiftRaw);
+  if (!Number.isFinite(days)) {
+    // Loud rather than ignored: a typo that silently became a no-op would
+    // report every suite green and read as "no date bombs".
+    throw new Error(`VOLA_CLOCK_SHIFT_DAYS=${clockShiftRaw} is not a number.`);
+  }
+  config.fakeTimers = { now: Date.now() + days * 86_400_000 };
+}
+
 module.exports = config;
