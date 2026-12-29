@@ -279,13 +279,13 @@ describe('hrMaxResolvedFrom — the three-way answer', () => {
 
   it('any other failure is "could not ask" — never reported as a missing date of birth', () => {
     expect(hrMaxResolvedFrom({ ok: false, err: new Error('network request failed') })).toBe(null);
-    expect(hrMaxResolvedFrom({ ok: false, err: new OfflineError('offline') })).toBe(null);
+    expect(hrMaxResolvedFrom({ ok: false, err: new OfflineError() })).toBe(null);
     expect(hrMaxResolvedFrom({ ok: false, err: new ApiError('boom', 'internal', 500) })).toBe(null);
   });
 
   it('feeds hrAbsenceState so offline still reads as checking, not as no date of birth', () => {
     const now = new Date('2026-09-05T12:00:00.000Z');
-    const offline = hrMaxResolvedFrom({ ok: false, err: new OfflineError('offline') });
+    const offline = hrMaxResolvedFrom({ ok: false, err: new OfflineError() });
     expect(hrAbsenceState({ syncOn: true, endedAt: endedHoursAgo(1), now, hrMaxResolved: offline })).toBe('checking');
   });
 });
