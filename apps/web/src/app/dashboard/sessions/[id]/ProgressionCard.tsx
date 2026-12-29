@@ -82,7 +82,8 @@ const PHASE: Record<SuggestionCode, Phase> = {
 };
 
 /**
- * The pips, low → high. `reached` is how far the *weakest* working set got,
+ * The pips, low → high. `reached` is how far the weakest working set AT THE
+ * TOP WEIGHT got (N450 scoped it to that cohort),
  * which is the number the rule gates on — showing the best set instead would
  * explain the wrong thing, since a session opening at 10 and ending at 6 is
  * exactly the case where the load doesn't move.
@@ -92,6 +93,25 @@ const PHASE: Record<SuggestionCode, Phase> = {
  * matches mobile's; at 12 this branch was unreachable, since no goal produces
  * a range that wide, and endurance rendered as nine dots.
  */
+// lastSpreadLine says what the rep-range track is measuring, in words.
+//
+// All three forms lead with "last:" so none of them can read as an
+// instruction when it sits beside a target, and all three name the weight,
+// because the card's headline shows target_weight_kg — a different number on
+// add_load and deload. See the comment at the call site for the review
+// findings behind each clause.
+function lastSpreadLine(s: Suggestion, units: UnitSystem): string {
+  const at =
+    s.last_weight_kg != null ? ` at ${formatWeight(s.last_weight_kg, units)}` : "";
+  if (s.last_min_reps !== s.last_max_reps) {
+    return `last: ${s.last_min_reps}–${s.last_max_reps} reps across ${s.working_sets} sets${at}`;
+  }
+  if (s.working_sets === 1) {
+    return `last: 1 set of ${s.last_min_reps}${at}`;
+  }
+  return `last: ${s.working_sets} sets of ${s.last_min_reps}${at}`;
+}
+
 function RepRangeTrack({
   low,
   high,
@@ -271,9 +291,19 @@ export default function ProgressionCard({
                   the position is measuring. */}
               {s.last_min_reps != null && s.last_max_reps != null && (
                 <span className="text-xs tabular-nums text-text-muted">
-                  {s.last_min_reps === s.last_max_reps
-                    ? `all sets at ${s.last_min_reps}`
-                    : `last: ${s.last_min_reps}–${s.last_max_reps} across ${s.working_sets} sets`}
+                  {/* Names the weight, and counts the sets. Since N450 the
+                      spread and working_sets describe only the sets
+                      performed at last_weight_kg, so the old "all sets at
+                      3" was true of that cohort and false of the session
+                      the athlete is looking at — the reported squat logged
+                      four sets, three of them at 12 reps. Two further
+                      traps frontend review caught in the first fix: "at
+                      this weight" is ambiguous beside a headline showing
+                      target_weight_kg (they differ on add_load and
+                      deload), and "on every set" is wrong when
+                      working_sets is 1, which is the reported case
+                      exactly. So: name the weight, and say how many. */}
+                  {lastSpreadLine(s, units)}
                 </span>
               )}
             </div>

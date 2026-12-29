@@ -2844,7 +2844,8 @@ const PROGRESSION_PHASE: Record<SuggestionCode, { label: string; color: string }
 /**
  * Where the lift sits in its rep range, as dots.
  *
- * `reached` is the *weakest* working set, which is what the rule gates on —
+ * `reached` is the weakest working set AT THE TOP WEIGHT (N450 scoped it to
+ * that cohort), which is what the rule gates on —
  * a session opening at 10 and ending at 6 is exactly the case where load
  * doesn't move, and filling to the best set would explain the wrong thing.
  *
@@ -2872,7 +2873,7 @@ function RepRangePips({
         style={styles.hintRangeText}
         accessibilityLabel={
           reached != null
-            ? `Reached ${reached} of a ${low} to ${high} rep range`
+            ? `Reached ${reached} of a ${low} to ${high} rep range at your top weight`
             : `Rep range ${low} to ${high}`
         }
       >
@@ -2887,7 +2888,7 @@ function RepRangePips({
       accessible
       accessibilityLabel={
         reached != null
-          ? `Reached ${reached} of a ${low} to ${high} rep range`
+          ? `Reached ${reached} of a ${low} to ${high} rep range at your top weight`
           : `Rep range ${low} to ${high}`
       }
     >

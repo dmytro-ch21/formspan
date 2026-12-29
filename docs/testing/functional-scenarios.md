@@ -1048,8 +1048,9 @@ operator-controlled feature flag seeded disabled. Reported bug: `repSpread`
 computed a rep range across every set at ANY weight in a session, so a squat
 session with sets of 12 at 228 and a single top set of 3 at 335 came back as
 "335 × 8" — a set never performed. Every scenario below assumes
-`new_recommendation_engine` is **on**; with it off, the endpoint must behave
-exactly as the section above describes, unchanged.
+`new_recommendation_engine` is **on**; with it off, the endpoint behaves as
+the section above describes **except** for the cohort scenarios N450 has
+since fixed in the live engine too — see the N450 section below.
 
 **The golden scenario, and it anchors everything else**
 - The reported session (12 reps at one weight, fewer reps at a heavier top
@@ -1144,6 +1145,68 @@ exactly as the section above describes, unchanged.
   to test.
 
 ---
+
+### N450 (#753), part 1 — the same cohort fix, in the engine with the flag OFF
+
+Domain: `GET /v1/sessions/suggestions` with `new_recommendation_engine`
+**disabled**, which is every caller today (the flag is seeded disabled and has
+never been enabled). The cross-weight recombination above is fixed in v1's
+`Progress` as well; nothing else about v2 is.
+
+**The golden scenario, on the flag-off path**
+- The reported session (three sets of 12 at 228, one top set of 3 at 335, one
+  finished session) must never come back as 335 paired with 8, with the flag
+  off, with the flag source erroring, or with no flag source configured at
+  all. Test each of the three, and test each with no effort on the top set,
+  with reserve-showing effort, with one rep in reserve, with a conflicting
+  RIR/RPE pair, and with the session older than four weeks — every branch the
+  shape can reach, not the one a single fixture lands on.
+- A test that pins WHICH ENGINE ran cannot use a fixture both engines answer
+  the same way. Since this change they agree on the reported session, so the
+  discriminator is an UNFINISHED session: only v2 refuses it as history. Two
+  separate handler tests had silently stopped testing anything on this.
+- Three sessions of the reported shape must deload (a lower weight), not
+  repeat at 335.
+- `last_min_reps`, `last_max_reps` and `working_sets` must all describe the
+  sets performed at `last_weight_kg` — so the card's "last: N–M across K
+  sets" phrase describes one coherent group. The reported session reads
+  `3–3`, `working_sets: 1`.
+
+**Reps at another weight, effort anywhere — the asymmetry**
+- A light ramp set's rep count must not prevent a load increase earned by the
+  sets at the working weight.
+- A set taken to failure at ANY weight must still veto a load increase. In
+  particular: a top set with reserve followed by lighter sets taken to
+  failure (an athlete dropping the weight because the bar got heavy) must
+  come back as "repeat", never "add weight".
+- Reserve recorded below target at a lighter weight must still hold the load.
+- Effort logged ONLY at a lighter weight must read as "no effort recorded"
+  for the working weight, not as evidence about it.
+- `hit_target_effort` stays session-wide; only the rep-derived fields narrow.
+
+**The decision record**
+- A v1 decision's stored record must count only the sets the engine used, and
+  must list the rest under `different_weight_than_anchor` — including the
+  effort-coverage reading, which must not be computed from an excluded set.
+- The ruleset version must differ from the one stored before this change.
+
+**The stall counter**
+- Three sessions at the same working weight with no rep gained must count as
+  three, even when the older sessions also contain a lighter ramp set and the
+  newest does not. Before N450 this counted as one, and the deload never
+  fired.
+
+**Still NOT fixed with the flag off, and a client must not assume otherwise**
+- There is no `abstain` and no `effort_conflict` on the flag-off path: a set
+  carrying a contradictory RIR/RPE pair still lets RIR win silently.
+- A rep count BELOW the rep range's floor is still clamped UP to it, on both
+  sides of the flag. A top set of 3 at 335 yields 335 × 5 under the general
+  goal, 335 × 12 under endurance, and — with the flag on and a configured item
+  range of 8–12 — **335 × 8 literally**. A scenario asserting "never 335 × 8"
+  as a bare output check will therefore fail against v2-with-a-protocol and is
+  not the invariant to write; the invariant that holds is that reps performed
+  at one weight cannot influence a target at another. See the N450 history
+  entry; the floor clamp needs its own ticket.
 
 ## Rest timer (`apps/mobile` only)
 

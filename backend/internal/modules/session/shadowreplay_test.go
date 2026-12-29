@@ -81,9 +81,18 @@ func TestCompareEngines_AbstentionDivergence_V2AbstainsWhereV1Progresses(t *test
 func TestCompareEngines_CodeDiffers_BackoffSetPullsV1BelowTheRange(t *testing.T) {
 	day := 24 * time.Hour
 
+	// N450: the backoff set sits at the SAME weight as the straight sets.
+	// It used to be 90kg, and that made this fixture stop demonstrating what
+	// its name says the moment v1 gained a same-weight cohort filter — the
+	// 90kg set was excluded from v1 by WEIGHT, so both engines agreed and
+	// the test went red. Putting it at 100 isolates the thing that is
+	// genuinely still v2-only: the SET-ROLE filter (item 2). This is the
+	// same correction progression_v2_test.go's own
+	// TestProgressV2_StraightSetsOnly_SameWeightBackoffStillExcluded records
+	// for the same reason.
 	straight1 := set(10, 100, ptrInt(2), nil)
 	straight2 := set(10, 100, ptrInt(2), nil)
-	backoff := set(6, 90, nil, nil)
+	backoff := set(6, 100, nil, nil)
 	backoff.SetType = SetTypeBackoff
 
 	v1In := progIn("hypertrophy", sess(2*day, testNow, straight1, straight2, backoff))

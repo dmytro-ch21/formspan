@@ -25,11 +25,27 @@ import (
 // item that existed before this ticket — sees byte-identical suggestions.
 //
 // Gated behind the `new_recommendation_engine` feature flag (see
-// featureflag.Repository.Enabled and Handler.Suggestions) — Progress above,
-// and every function it calls, is UNCHANGED and stays exactly as buggy as it
-// has always been for anyone not on the flag. Nothing in this file may be
-// called from Progress, and nothing in Progress may be changed to call this
-// file: the two are deliberately parallel, not layered.
+// featureflag.Repository.Enabled and Handler.Suggestions). Nothing in this
+// file may be called from Progress, and nothing in Progress may be changed to
+// call this file: the two are deliberately parallel, not layered.
+//
+// **This paragraph used to say Progress "stays exactly as buggy as it has
+// always been for anyone not on the flag", and N450 ended that** — because
+// the premise under it expired. Freezing v1 was a staged-rollout safety
+// property: v2 would be validated and the flag flipped, so the frozen engine
+// was a short-lived rollback target. Four months on, the flag has never been
+// enabled (it is seeded FALSE in migration 000002 and nothing has written to
+// it), and flipping it is blocked on a product call about RIR/RPE
+// calibration (#940, open and unassigned — see #753's 2026-09-08 shadow-
+// replay comment). So "unchanged v1" had stopped meaning "a safe rollback
+// target" and started meaning "every athlete keeps being told to perform a
+// set nobody performed, indefinitely". The cross-weight recombination is
+// therefore fixed in Progress too; see the N450 note inside it.
+//
+// What remains true, and is the part worth keeping: v1 is still a separate
+// engine from this one, and the other six phase-1 items (straight-sets-only,
+// finished-sessions-only, required effort, effort_conflict, abstain,
+// per-unit rounding) are still v2-only and still gated.
 //
 // # What was actually wrong
 //
@@ -41,6 +57,11 @@ import (
 // into the rep range and handed back as a literal instruction to load 335
 // for 8 — a set that was never performed at that weight. See N473/#812 and
 // its parent #753 for the reported session this reproduces.
+//
+// N450 has since fixed that ONE finding in Progress as well (see the note
+// inside it), so the paragraph above is now a description of what v1 did
+// until N450 rather than of what it does. Everything else below is still
+// v2-only.
 //
 // The root cause is a COHORT problem: the rule compares reps across sets
 // that are not comparable — different weights, and (a related bug) different
@@ -278,7 +299,10 @@ func ProgressV2(in ProgressionInput, now time.Time) (p Plan) {
 		p.TargetWeightKg = &next
 		p.TargetReps = &reps
 		p.Code = ProgressAddLoad
-		p.Reason = "Every set hit " + itoa(rng.High) + " with something left. " +
+		// "at this weight" — same correction as v1's (N450). v2 has always
+		// reasoned over a same-weight cohort, so the unqualified wording was
+		// never accurate here.
+		p.Reason = "Every set at this weight hit " + itoa(rng.High) + " with something left. " +
 			"Add weight and drop back to " + itoa(rng.Low) + " reps."
 		return p
 

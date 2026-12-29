@@ -157,6 +157,62 @@ func TestBuildDecisionRecord_V1ExplainsExclusionsTheSameWay(t *testing.T) {
 	}
 }
 
+// TestBuildDecisionRecord_V1RecordsTheAnchorWeightNarrowing is N450's
+// correction to this file. The anchor-weight narrowing used to be applied
+// here for v2 only, because v1 genuinely did not narrow — once it did, the
+// recorder wrote v1 rows claiming to include sets the engine had ignored.
+//
+// Measured before the fix, on exactly this fixture: `included 1, excluded {},
+// coverage partial` — the 60kg set neither counted nor listed as excluded,
+// and `partial` read off a set that was not in evidence at all. These rows
+// are the record of WHY an athlete was told something, so a wrong one is
+// worse than an absent one.
+func TestBuildDecisionRecord_V1RecordsTheAnchorWeightNarrowing(t *testing.T) {
+	now := time.Now()
+	rir0 := 0
+	lighter := set(12, 60, &rir0, nil) // real work, a different weight
+	top := set(3, 100, nil, nil)       // the anchor, no effort recorded
+
+	s := sess(2*24*time.Hour, now, lighter, top)
+	in := ProgressionInput{
+		ExerciseID: "bench-press", LoadType: "weight_reps", MovementPattern: "horizontal_push",
+		Recent: []SessionEffort{s},
+	}
+	plan := Progress(in, now)
+
+	rec := BuildDecisionRecord("u1", "bench-press", nil, false, in, plan)
+	if rec.IncludedSetCount != 1 {
+		t.Errorf("IncludedSetCount = %d, want 1 (only the 100kg set)", rec.IncludedSetCount)
+	}
+	if got := rec.ExcludedSetSummary["different_weight_than_anchor"]; got != 1 {
+		t.Errorf(`ExcludedSetSummary["different_weight_than_anchor"] = %d, want 1 — `+
+			`the 60kg set is excluded by v1 now, and the record has to say so `+
+			`(map: %v)`, got, rec.ExcludedSetSummary)
+	}
+	// The effort reading has to come from the sets the engine used. The only
+	// set in evidence carries no effort at all, so this is "none", not the
+	// "partial" that reading the 60kg set's RIR 0 alongside it would give.
+	if rec.EffortCoverage == nil {
+		t.Fatal("EffortCoverage not recorded")
+	}
+	if *rec.EffortCoverage != EffortCoverageNone {
+		t.Errorf("EffortCoverage = %q, want %q — anything else is read from a set "+
+			"the engine ignored", *rec.EffortCoverage, EffortCoverageNone)
+	}
+}
+
+// TestDecisionRulesetVersion_MovedWhenV1Did pins the one thing the version
+// marker is for: it has to move when either engine's branches start producing
+// a different Target* from the same history. N450 changed v1's, so a record
+// written now is not comparable to one written under "1".
+func TestDecisionRulesetVersion_MovedWhenV1Did(t *testing.T) {
+	if decisionRulesetVersion == "1" {
+		t.Fatal(`decisionRulesetVersion is still "1" — N450 changed v1's branches, ` +
+			`so the same history now yields a different Target* than every row ` +
+			`already stored under "1"`)
+	}
+}
+
 // TestBuildDecisionRecord_CapturesTheResolvedProtocol pins that v2's
 // four-level protocol resolution (protocol.go's ResolvedProtocol) round-trips
 // into the record field-for-field, and that v1 — which never resolves one —

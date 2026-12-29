@@ -586,14 +586,18 @@ func goldenSquatFixture(finished bool) ProgressionInput {
 	}
 }
 
-// TestSuggestionsHandler_FlagOffKeepsV1PathUnchanged is N473/#812's own
-// wiring requirement made concrete: with the flag off (including a nil
-// FlagSource — see NewHandler's doc comment), the endpoint must still
-// reproduce the ORIGINAL reported bug byte-for-byte, because that is exactly
-// what "unaffected for anyone not on the flag" promises. If this ever goes
-// green with a different weight/reps pair, either v1 changed (forbidden) or
-// something upstream of it did.
-func TestSuggestionsHandler_FlagOffKeepsV1PathUnchanged(t *testing.T) {
+// TestSuggestionsHandler_FlagOffNeverInventsTheSetEither is N450's wiring
+// requirement, and it replaces a test that asserted the opposite.
+//
+// It used to be TestSuggestionsHandler_FlagOffKeepsV1PathUnchanged, which
+// required the endpoint to reproduce the reported bug byte-for-byte with the
+// flag off — correct while "unaffected for anyone not on the flag" was a
+// staged-rollout promise. The flag was never enabled (#940 blocks it), so
+// the flag-off path IS the live product, and "unaffected" had become
+// "indefinitely wrong". The wire path now has to clear the golden invariant
+// on BOTH sides of the flag, which is what this and its FlagOn twin below
+// together assert.
+func TestSuggestionsHandler_FlagOffNeverInventsTheSetEither(t *testing.T) {
 	repo := &suggestionsFakeRepo{
 		efforts: map[string]ProgressionInput{"back-squat": goldenSquatFixture(true)},
 		bestRMs: map[string]float64{},
@@ -613,9 +617,17 @@ func TestSuggestionsHandler_FlagOffKeepsV1PathUnchanged(t *testing.T) {
 		t.Fatalf("body did not decode: %v — %s", err, rec.Body.String())
 	}
 	s := body.Suggestions[0]
-	if s.TargetWeightKg == nil || !nearlyEqual(*s.TargetWeightKg, lb335Kg) || s.TargetReps == nil || *s.TargetReps != 8 {
-		t.Fatalf("expected the unchanged v1 bug (335-equivalent x 8) with the flag off, "+
-			"got weight=%v reps=%v", s.TargetWeightKg, s.TargetReps)
+	if s.TargetWeightKg == nil || s.TargetReps == nil {
+		t.Fatalf("expected a prescription on the flag-off path, got weight=%v reps=%v",
+			s.TargetWeightKg, s.TargetReps)
+	}
+	if nearlyEqual(*s.TargetWeightKg, lb335Kg) && *s.TargetReps == 8 {
+		t.Fatalf("GOLDEN TEST VIOLATION on the flag-OFF path — 335 x 8 reached the " +
+			"wire, recombined from 12 reps performed at 228")
+	}
+	if s.LastMinReps == nil || *s.LastMinReps != 3 || s.LastMaxReps == nil || *s.LastMaxReps != 3 {
+		t.Errorf("evidence spread = %v..%v, want 3..3 (only the 335 set) — 228's reps "+
+			"reached the wire", s.LastMinReps, s.LastMaxReps)
 	}
 }
 
@@ -646,9 +658,43 @@ func TestSuggestionsHandler_FlagOnUsesV2AndNeverInventsTheSet(t *testing.T) {
 		t.Fatalf("body did not decode: %v — %s", err, rec.Body.String())
 	}
 	s := body.Suggestions[0]
-	if s.TargetWeightKg != nil && nearlyEqual(*s.TargetWeightKg, lb335Kg) && s.TargetReps != nil && *s.TargetReps == 8 {
+	if s.TargetWeightKg == nil || s.TargetReps == nil {
+		t.Fatalf("expected a prescription with the flag on, got weight=%v reps=%v (code %s)",
+			s.TargetWeightKg, s.TargetReps, s.Code)
+	}
+	if nearlyEqual(*s.TargetWeightKg, lb335Kg) && *s.TargetReps == 8 {
 		t.Fatalf("GOLDEN TEST VIOLATION over the wire: got 335-equivalent x 8 with the "+
 			"flag on. code=%s reason=%q", s.Code, s.Reason)
+	}
+
+	// And it has to be V2 that produced it. Since N450 both engines clear the
+	// golden invariant on the finished fixture, so the assertions above can no
+	// longer tell which one ran — ac-verifier proved that by swapping
+	// ProgressV2 for Progress in the handler and watching this test pass. An
+	// UNFINISHED session is the discriminator: v2 refuses it as history and
+	// returns no target at all, v1 does not read Finished and prescribes from
+	// it. (Same correction as TestSuggestionsHandler_FlagSourceErrorStaysOnV1,
+	// arrived at from the opposite side of the flag.)
+	unfinished := &suggestionsFakeRepo{
+		efforts: map[string]ProgressionInput{"back-squat": goldenSquatFixture(false)},
+		bestRMs: map[string]float64{},
+	}
+	h2 := NewHandler(unfinished, &fakeFlagSource{enabled: true}, nil)
+	req2 := httptest.NewRequest(http.MethodGet,
+		"/v1/sessions/suggestions?exercise_ids=back-squat", nil)
+	req2 = signedInSession(req2, "user-1")
+	rec2 := httptest.NewRecorder()
+	h2.Suggestions(rec2, req2)
+
+	var body2 struct {
+		Suggestions []Suggestion `json:"suggestions"`
+	}
+	if err := json.Unmarshal(rec2.Body.Bytes(), &body2); err != nil {
+		t.Fatalf("body did not decode: %v — %s", err, rec2.Body.String())
+	}
+	if got := body2.Suggestions[0]; got.TargetWeightKg != nil {
+		t.Fatalf("an unfinished session must not become its own history with the flag "+
+			"on, got weight=%v (code %s) — that is v1 running", got.TargetWeightKg, got.Code)
 	}
 }
 
@@ -730,8 +776,14 @@ func TestSuggestionsHandler_RecordsADecisionPerExercise(t *testing.T) {
 // silently switch a request onto the new engine either — it stays on the
 // already-shipped v1 path, same as a nil FlagSource does.
 func TestSuggestionsHandler_FlagSourceErrorStaysOnV1(t *testing.T) {
+	// An UNFINISHED session, and that is the whole discriminator: v1 does not
+	// read Finished at all and prescribes from it, v2 refuses it as history
+	// and returns no target. With the finished fixture both engines answer
+	// identically here, so the assertion below could not fail — backend
+	// review proved that by making newEngineEnabled return true on a read
+	// error and watching the package stay green.
 	repo := &suggestionsFakeRepo{
-		efforts: map[string]ProgressionInput{"back-squat": goldenSquatFixture(true)},
+		efforts: map[string]ProgressionInput{"back-squat": goldenSquatFixture(false)},
 		bestRMs: map[string]float64{},
 	}
 	h := NewHandler(repo, &fakeFlagSource{errOnRead: errors.New("connection reset")}, nil)
@@ -753,9 +805,13 @@ func TestSuggestionsHandler_FlagSourceErrorStaysOnV1(t *testing.T) {
 		t.Fatalf("body did not decode: %v — %s", err, rec.Body.String())
 	}
 	s := body.Suggestions[0]
-	if s.TargetWeightKg == nil || !nearlyEqual(*s.TargetWeightKg, lb335Kg) || s.TargetReps == nil || *s.TargetReps != 8 {
-		t.Fatalf("a flag read error must fail safe onto v1, got weight=%v reps=%v",
-			s.TargetWeightKg, s.TargetReps)
+	if s.TargetWeightKg == nil || s.TargetReps == nil {
+		t.Fatalf("a flag read error must fail safe onto v1, which prescribes from an "+
+			"unfinished session; got weight=%v reps=%v (code %s) — that is v2",
+			s.TargetWeightKg, s.TargetReps, s.Code)
+	}
+	if nearlyEqual(*s.TargetWeightKg, lb335Kg) && *s.TargetReps == 8 {
+		t.Fatalf("GOLDEN TEST VIOLATION on the flag-error fallback path — 335 x 8")
 	}
 }
 

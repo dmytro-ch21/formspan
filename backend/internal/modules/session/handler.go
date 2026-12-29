@@ -22,7 +22,10 @@ import (
 // newRecommendationEngineFlag gates ProgressV2 (progression_v2.go, N473/#812)
 // — the flag itself is seeded disabled (featureflag/postgres_test.go pins
 // that default), so a Handler built with a nil FlagSource, or one backed by
-// an unseeded key, always takes the existing v1 Progress path unchanged.
+// an unseeded key, always takes the v1 Progress path. Note that v1 is no
+// longer the UNFIXED path it was: N450 fixed the cross-weight recombination
+// in Progress too, precisely because this flag has never been enabled. The
+// flag still gates everything else v2 does.
 const newRecommendationEngineFlag = "new_recommendation_engine"
 
 // FlagSource is the one feature-flag operation this package needs — not
@@ -612,8 +615,10 @@ func (h *Handler) Suggestions(w http.ResponseWriter, r *http.Request) {
 	// backend review, N473/#812. Resolved once per request, not once per
 	// exercise: it's one global flag (see FlagSource/newEngineEnabled's doc
 	// comments), not a per-exercise decision. Disabled — including a nil
-	// h.flags — means every exercise in this response takes the unchanged v1
-	// path, reading from the unchanged v1 query.
+	// h.flags — means every exercise in this response takes the v1 path,
+	// reading from the v1 query. ("Unchanged" until N450, which fixed v1's
+	// cross-weight recombination because this flag has never been enabled;
+	// the query is untouched.)
 	v2 := h.newEngineEnabled(r.Context())
 
 	var efforts map[string]ProgressionInput

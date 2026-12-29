@@ -128,9 +128,30 @@ func TestProgress_TopSetEvidenceIsOneRealSet(t *testing.T) {
 	if *p.LastRIR != 1 {
 		t.Errorf("effort must come from the top set (1 RIR), got %v", *p.LastRIR)
 	}
-	// The spread is a separate, session-level fact and still reports both ends.
-	if *p.LastMinReps != 5 || *p.LastMaxReps != 10 {
-		t.Errorf("spread should be 5–10, got %v–%v", *p.LastMinReps, *p.LastMaxReps)
+	// N450: the spread describes the sets performed AT the top weight, so a
+	// back-off set's 10 reps is no longer part of it. This assertion used to
+	// read 5–10 — "a separate, session-level fact" — and that separation was
+	// precisely the defect: LastMinReps/LastMaxReps is what TargetReps is
+	// derived from, so a session-level spread paired with the top set's
+	// weight is the invented set this test's own opening comment already
+	// warned about, applied one field over. The spread and LastWeightKg now
+	// describe the same sets, exactly as LastReps and LastWeightKg already
+	// did.
+	if *p.LastMinReps != 5 || *p.LastMaxReps != 5 {
+		t.Errorf("spread should be 5–5 — the 100kg set alone, since that is the "+
+			"weight the prescription is about — got %v–%v", *p.LastMinReps, *p.LastMaxReps)
+	}
+	if p.WorkingSets != 1 {
+		t.Errorf("WorkingSets should be 1 (only the 100kg set), got %d", p.WorkingSets)
+	}
+	// And the pair the engine actually hands back must be one that happened:
+	// 100 was performed for 5, never for 10.
+	if p.TargetWeightKg == nil || *p.TargetWeightKg != 100 {
+		t.Fatalf("target weight should be 100, got %v", p.TargetWeightKg)
+	}
+	if p.TargetReps != nil && *p.TargetReps > 6 {
+		t.Errorf("target reps %v is built from the 80kg set's rep count, not the 100kg "+
+			"set's — the invented-set bug", *p.TargetReps)
 	}
 }
 
@@ -993,5 +1014,258 @@ func TestProgress_DualModeRepsExerciseGetsNoRepTarget(t *testing.T) {
 	}
 	if p.TargetWeightKg != nil {
 		t.Errorf("got TargetWeightKg=%v, want nil for an unweighted movement", *p.TargetWeightKg)
+	}
+}
+
+// A lighter ramp set in an older session must not hide a real stall — N450's
+// other half, in stalledSessionsAt rather than in Progress itself.
+//
+// The stall counter tracks "the reps that held up at THIS load", walking
+// backwards and stopping when an older session shows FEWER of them (which
+// means reps were gained since, so the plateau ended there). It read that
+// floor from every working set in the session at any weight, so a 3-rep ramp
+// set at 60kg became the floor for a session whose 100kg sets all did 5 —
+// and the next session back, with no such ramp set, then read as "fewer reps
+// at this load" and broke the run. Three genuinely identical sessions at
+// 100kg came back as SessionsAtLoad = 1, and the deload the athlete was owed
+// never fired.
+//
+// Measured on this fixture before the fix: SessionsAtLoad = 1, code
+// add_reps. After: 3, code deload.
+func TestProgress_ALighterRampSetDoesNotHideAStallAtTheWorkingWeight(t *testing.T) {
+	day := 24 * time.Hour
+	rir2 := 2
+	// Identical 100kg work in all three sessions. The two older ones also
+	// carry a light 3-rep ramp set, which is the only thing that differs.
+	ramped := func(ago time.Duration) SessionEffort {
+		return sess(ago, testNow,
+			set(3, 60, nil, nil),
+			set(5, 100, &rir2, nil),
+			set(5, 100, &rir2, nil),
+		)
+	}
+	p := Progress(progIn("",
+		sess(day, testNow, set(5, 100, &rir2, nil), set(5, 100, &rir2, nil)),
+		ramped(8*day),
+		ramped(15*day),
+	), testNow)
+
+	if p.SessionsAtLoad != 3 {
+		t.Fatalf("SessionsAtLoad = %d, want 3 — a 60kg ramp set broke the run at "+
+			"100kg, which is a comparison between two different weights", p.SessionsAtLoad)
+	}
+	if p.Code != ProgressDeload {
+		t.Fatalf("code = %q, want %q — three sessions at 100kg without gaining a rep "+
+			"is the plateau a deload exists for", p.Code, ProgressDeload)
+	}
+}
+
+// Reps recorded at ANOTHER weight do not speak for this one — and effort
+// recorded anywhere still does. N450's cohort fix is deliberately asymmetric
+// and this is where that asymmetry is pinned; see readyForLoadV1's doc
+// comment for the measurement behind it.
+//
+// Each sub-case is a mutation target: swap the named call's slice and exactly
+// that case goes red.
+func TestProgress_RepsAtAnotherWeightDoNotGateThisWeight(t *testing.T) {
+	day := 24 * time.Hour
+	rir1, rir2 := 1, 2
+
+	// Two sets of 8 at 100kg with reserve — the top of the general 5-8 range,
+	// cleanly earning a load increase on their own evidence.
+	topWork := []Set{set(8, 100, &rir2, nil), set(8, 100, &rir2, nil)}
+
+	cases := []struct {
+		name string
+		// stripTopEffort removes RIR/RPE from the 100kg sets, so the only
+		// effort anywhere in the session sits at 60kg. An explicit field
+		// rather than a string compared against `gate`: that dispatch was
+		// here first and silently stopped firing the moment `gate`'s wording
+		// changed, which turned a real assertion into a vacuous one.
+		lighter        Set
+		stripTopEffort bool
+		wantCode       SuggestionCode
+		wantHitEffort  bool
+		gate           string
+	}{
+		{
+			// The reps half narrows. Before N450 a 3-rep ramp set held the
+			// rep range open forever and load could never move.
+			name:          "a light ramp set's rep count must not block the load increase",
+			lighter:       set(3, 60, nil, nil),
+			wantCode:      ProgressAddLoad,
+			wantHitEffort: true,
+			gate:          "readyForLoadV1's rep half (atWeight)",
+		},
+		{
+			// The effort half does NOT narrow. One rep in reserve is below
+			// target but not failure, so only allSetsHadReserve can see it —
+			// tookToFailure cannot, which is what makes this the isolating
+			// case for the effort half rather than for the failure veto.
+			name:          "reserve below target at a lighter weight still holds the load",
+			lighter:       set(10, 60, &rir1, nil),
+			wantCode:      ProgressHold,
+			wantHitEffort: false,
+			gate:          "readyForLoadV1's effort half (all) / HitTargetEffort",
+		},
+		{
+			name:           "effort logged only at a lighter weight is not effort here",
+			lighter:        set(5, 60, &rir2, nil),
+			stripTopEffort: true,
+			wantCode:       SuggestRepeatUnknownEffort,
+			wantHitEffort:  true,
+			gate:           "anyEffortRecorded (atWeight)",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			sets := append([]Set{tc.lighter}, func() []Set {
+				// A fresh copy per sub-case: the third case strips effort
+				// from the 100kg sets, and a shared backing array would
+				// leak that into the others.
+				out := make([]Set, len(topWork))
+				copy(out, topWork)
+				if tc.stripTopEffort {
+					for i := range out {
+						out[i].RIR, out[i].RPE = nil, nil
+					}
+				}
+				return out
+			}()...)
+
+			p := Progress(progIn("", sess(day, testNow, sets...)), testNow)
+			if p.Code != tc.wantCode {
+				t.Fatalf("code = %q, want %q — %s is reading the wrong slice "+
+					"(reason: %q)", p.Code, tc.wantCode, tc.gate, p.Reason)
+			}
+			if p.LastWeightKg == nil || *p.LastWeightKg != 100 {
+				t.Errorf("LastWeightKg = %v, want 100", p.LastWeightKg)
+			}
+			if p.WorkingSets != 2 {
+				t.Errorf("WorkingSets = %d, want 2 (the 60kg set is not part of the "+
+					"spread this is a count for)", p.WorkingSets)
+			}
+			if p.HitTargetEffort != tc.wantHitEffort {
+				t.Errorf("HitTargetEffort = %v, want %v (%s)", p.HitTargetEffort,
+					tc.wantHitEffort, tc.gate)
+			}
+			// Whatever the branch, the pair handed back has to be a pair that
+			// happened: 100kg was performed for 8, never for 12 or for 3.
+			if p.TargetReps != nil && *p.TargetReps > 8 {
+				t.Errorf("target reps %d exceeds anything performed at 100kg", *p.TargetReps)
+			}
+		})
+	}
+}
+
+// Dropping the weight because the bar got heavy must still veto a load
+// increase — the case backend review caught when N450's first draft narrowed
+// the effort gates along with the rep spread.
+//
+// The athlete opens with a set at the top of the range with reserve, then
+// drops to a lighter weight twice and fails both. The lighter sets are not
+// a ramp (a ramp comes BEFORE the top set and is not taken to failure); they
+// are fatigue. Narrowing tookToFailure to the 100kg cohort made this
+// add_load at 102.5 for 5, under the reason "Every set hit 8 with something
+// left" — a reason that was not true and a weight increase the session did
+// not support.
+//
+// Mutation target: tookToFailure(sets) -> tookToFailure(atWeight).
+func TestProgress_AWeightDroppedToFailureStillVetoesALoadIncrease(t *testing.T) {
+	day := 24 * time.Hour
+	rir0, rir2 := 0, 2
+	p := Progress(progIn("", sess(day, testNow,
+		set(8, 100, &rir2, nil),
+		set(5, 95, &rir0, nil),
+		set(3, 95, &rir0, nil),
+	)), testNow)
+
+	if p.Code != SuggestRepeatHard {
+		t.Fatalf("code = %q, want %q — two sets dropped to failure after the top "+
+			"set is not a session that earned weight (reason: %q)",
+			p.Code, SuggestRepeatHard, p.Reason)
+	}
+	if p.TargetWeightKg == nil || *p.TargetWeightKg != 100 {
+		t.Errorf("target weight = %v, want 100 (repeat, do not add)", p.TargetWeightKg)
+	}
+	// And the repeat is a set that happened: 8 reps at 100.
+	if p.TargetReps == nil || *p.TargetReps != 8 {
+		t.Errorf("target reps = %v, want 8 — the reps actually performed at 100kg",
+			p.TargetReps)
+	}
+}
+
+// A stall counter reaching three must not deload a session that earned a load
+// increase — the deload gate reads the same split readiness as the switch
+// below it, and nothing covered that until backend review mutated it and
+// found the suite green.
+//
+// Three identical sessions at 100kg, each also carrying a light ramp set, is
+// SessionsAtLoad = 3 (the ramp set no longer breaks the run — see the
+// ramp-set test above) AND a session at the top of the range with reserve. The
+// second fact outranks the first: this is double progression working, not a
+// plateau. With the deload gate reading every set at any weight, the ramp
+// set's 3 reps make it read as "not ready for load", and the athlete is
+// deloaded every third session for logging their warm-up.
+//
+// Mutation target: readyForLoadV1(atWeight, sets, rng) -> (sets, sets, rng)
+// in the deload gate specifically.
+func TestProgress_AStallAtThreeDoesNotDeloadASessionThatEarnedLoad(t *testing.T) {
+	day := 24 * time.Hour
+	rir2 := 2
+	earned := func(ago time.Duration) SessionEffort {
+		return sess(ago, testNow,
+			set(3, 60, nil, nil),
+			set(8, 100, &rir2, nil),
+			set(8, 100, &rir2, nil),
+		)
+	}
+	p := Progress(progIn("", earned(day), earned(8*day), earned(15*day)), testNow)
+
+	if p.SessionsAtLoad != 3 {
+		t.Fatalf("SessionsAtLoad = %d, want 3 (the fixture this test is about)",
+			p.SessionsAtLoad)
+	}
+	if p.Code != ProgressAddLoad {
+		t.Fatalf("code = %q, want %q — every set at 100kg hit the top of the range "+
+			"with reserve, which is progression, not a plateau (reason: %q)",
+			p.Code, ProgressAddLoad, p.Reason)
+	}
+}
+
+// Float noise in a stored weight must not break the stall run — the other
+// half of N450's stall fix, and the one that is invisible without it.
+//
+// stalledSessionsAt walks back while each session's top weight IS this
+// weight, and it compared with an exact `!=` while the cohort filter one line
+// below tolerated noise. Two different answers to "is this the same weight"
+// in adjacent lines: the filter would include a set the walk had already
+// decided was a different load.
+//
+// Weights reach this engine as float8 kilograms, and an athlete training in
+// pounds has every one of them arrive through a conversion — which is why
+// ProgressV2 has used an epsilon on both comparisons since N473. The 1e-9
+// here is synthetic in MAGNITUDE (nothing loadable differs by that much); the
+// mechanism is the one v2's epsilon already exists for, and 1e-9 is the
+// smallest thing that distinguishes the two implementations.
+func TestProgress_FloatNoiseInAStoredWeightDoesNotBreakTheStallRun(t *testing.T) {
+	day := 24 * time.Hour
+	rir2 := 2
+	at := func(ago time.Duration, kg float64) SessionEffort {
+		return sess(ago, testNow, set(5, kg, &rir2, nil), set(5, kg, &rir2, nil))
+	}
+	p := Progress(progIn("",
+		at(day, 100),
+		at(8*day, 100+1e-9),
+		at(15*day, 100+2e-9),
+	), testNow)
+
+	if p.SessionsAtLoad != 3 {
+		t.Fatalf("SessionsAtLoad = %d, want 3 — a 1e-9 difference is not a different "+
+			"weight, and the cohort filter on the next line already agrees",
+			p.SessionsAtLoad)
+	}
+	if p.Code != ProgressDeload {
+		t.Errorf("code = %q, want %q (reason: %q)", p.Code, ProgressDeload, p.Reason)
 	}
 }

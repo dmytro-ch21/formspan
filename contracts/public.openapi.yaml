@@ -4529,7 +4529,11 @@ components:
         trust. Note that `last_weight_kg`, `last_reps`, `last_rir` and
         `last_rpe` all describe the **same single top set** and are only
         meaningful together; `last_min_reps` / `last_max_reps` are the spread
-        across every working set and belong to the session, not to any one set.
+        across the sets performed AT `last_weight_kg`, and `working_sets` is
+        how many of those there were. N450 narrowed those last three from
+        "every working set in the session": a rep count achieved at a lighter
+        weight, clamped into the rep range and paired with the top set's
+        weight, is a prescription for a set that was never performed.
 
         Branch on `code`; `reason` is prose and is not part of the contract.
 
@@ -4674,17 +4678,29 @@ components:
           type: integer
           nullable: true
           description: >
-            Fewest reps on any working set last session. **This is what gates
-            progression**, not the best set: a session opening at 10 and ending
-            at 6 is not a 10-rep session, and adding load to it is how a lifter
-            stalls inside a fortnight.
+            Fewest reps on any set performed AT `last_weight_kg` last session.
+            **This is what gates progression**, not the best set: a session
+            opening at 10 and ending at 6 is not a 10-rep session, and adding
+            load to it is how a lifter stalls inside a fortnight.
+
+
+            Scoped to `last_weight_kg` by N450. It used to span every working
+            set at any weight, which let a rep count from a lighter set be
+            handed back attached to the heaviest one.
         last_max_reps: { type: integer, nullable: true }
         working_sets:
           type: integer
           description: >
-            How many sets were performed last session — warm-ups, uncompleted
-            sets and DROPS all excluded, matching every other set count in the
-            API. A drop is part of the set it came off, so it adds none.
+            How many sets were performed AT `last_weight_kg` last session —
+            warm-ups, uncompleted sets and DROPS all excluded, matching every
+            other set count in the API. A drop is part of the set it came off,
+            so it adds none.
+
+
+            This is the count `last_min_reps`/`last_max_reps` is a spread
+            across, which is why N450 scoped both together: clients render
+            them as one phrase ("last: 8-10 across 3 sets"), so a count drawn
+            from a wider slice than the spread contradicts itself.
         sessions_at_load:
           type: integer
           description: >
@@ -4699,7 +4715,13 @@ components:
             fresh attempt rather than a continuing plateau.
         hit_target_effort:
           type: boolean
-          description: Every working set finished at or above 2 reps in reserve.
+          description: >
+            Every working set in the evidence session that reported effort
+            finished at or above 2 reps in reserve. Deliberately session-wide
+            rather than scoped to `last_weight_kg`, unlike the three fields
+            above it: a hard set at any weight is evidence the session was
+            hard, and N450 narrowed only the rep-derived fields for that
+            reason.
         estimated_1rm_kg:
           type: number
           nullable: true
@@ -4819,7 +4841,7 @@ components:
         reason:
           type: string
           description: Human-readable, cites the evidence. Never pattern-match on it.
-          example: Every set hit 10 with something left. Add weight and drop back to 6 reps.
+          example: Every set at this weight hit 10 with something left. Add weight and drop back to 6 reps.
         in_session_signal:
           type: object
           nullable: true

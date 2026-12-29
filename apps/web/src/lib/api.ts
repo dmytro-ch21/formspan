@@ -553,8 +553,12 @@ export type RepRange = { low: number; high: number };
  *
  * `last_weight_kg`, `last_reps`, `last_rir` and `last_rpe` all describe the
  * same single top set and are only meaningful together. `last_min_reps` /
- * `last_max_reps` are the spread across every working set, which belongs to
- * the session rather than to any one set.
+ * `last_max_reps` are the spread across the sets performed AT
+ * `last_weight_kg`, and `working_sets` is how many of those there were — so
+ * "last: 8-10 across 3 sets" describes one coherent group of sets. N450
+ * narrowed all three from "every working set in the session"; before that a
+ * rep count from a lighter set could be clamped into the rep range and
+ * handed back paired with the top set's weight, which is a set nobody did.
  */
 export type Suggestion = {
   exercise_id: string;
