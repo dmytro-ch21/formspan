@@ -25516,3 +25516,14 @@ and an iPad run will pass them vacuously.
   (`lib/__tests__/horizontalInsets.test.ts`) is file-level: it holds that the
   padding is declared and that no new `<Modal>` arrives unexamined, not that any
   particular element clears the bar.
+
+### Back in the iPhone Duo side bar (N586, #1280)
+
+- **Happy path** — on a folded Duo, open Library, Your day, Your target, Phase
+  and a roadmap: Back is in the right-hand column, there is no second Back at the
+  top left, it returns to the previous screen, and the title and share bell are
+  drawn whole and the bell opens Sharing.
+- **Edge case** — unfold while one of those screens is open, and fold again:
+  there is exactly one Back control throughout.
+- **Unchanged** — on a phone that does not move bars to the side, each of those
+  screens keeps its own Back at the top left.

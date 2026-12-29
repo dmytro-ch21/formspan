@@ -1,4 +1,4 @@
-import { useFocusEffect, useRouter } from 'expo-router';
+import { useFocusEffect, useRouter, Stack } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -62,6 +62,7 @@ import {
 import { useAuthToken } from '@/lib/useAuthToken';
 import { PRESS_OPACITY } from '@/constants/Motion';
 import { MODAL_ORIENTATIONS } from '@/lib/modalOrientations';
+import { useRailBack } from '@/lib/useRailBack';
 
 /**
  * The Library — **one** library.
@@ -316,6 +317,7 @@ export default function LibraryScreen() {
   const techniqueSportOff = moduleOffWithCatalog(modules, 'techniques');
   const { userId } = useAuth();
   const router = useRouter();
+  const railBack = useRailBack('Library');
   // N484 — this screen's ONLY back control. `headerShown: false` (see
   // `_layout.tsx`'s `library` Stack.Screen entry) removes React Navigation's
   // native header, and `ScreenHeader` was built for TAB screens: it has no
@@ -943,26 +945,29 @@ export default function LibraryScreen() {
           real boundary, and it draws the rule itself (F21/#497). Two rules
           would be the stacked-seams pattern ScreenHeader exists to have
           removed, so this stays `false`. */}
+      <Stack.Screen options={railBack.screenOptions} />
       <ScreenHeader
         title="Library"
         contentScrollsUnder={false}
         leading={
-          // Inside `ScreenHeader`'s own measured `titleWrap` (its `leading`
-          // slot, N484), not an overlay positioned against `insets.top` —
-          // that was the first version of this fix, and it sat on top of
-          // the title text rather than making room for it, because nothing
-          // told `wordmarkFits` the left edge had grown. Being part of the
-          // MEASURED box fixes that for free.
-          <Pressable
-            onPress={goBack}
-            style={({ pressed }) => [styles.backButton, pressed && styles.backButtonPressed]}
-            hitSlop={{ top: 8, bottom: 8, left: 8, right: 4 }}
-            accessibilityRole="button"
-            accessibilityLabel="Back"
-            testID="library-back"
-          >
-            <Icon name="back" size={20} color={vola.text} />
-          </Pressable>
+          railBack.inRail ? undefined : (
+            // Inside `ScreenHeader`'s own measured `titleWrap` (its `leading`
+            // slot, N484), not an overlay positioned against `insets.top` —
+            // that was the first version of this fix, and it sat on top of
+            // the title text rather than making room for it, because nothing
+            // told `wordmarkFits` the left edge had grown. Being part of the
+            // MEASURED box fixes that for free.
+            <Pressable
+              onPress={goBack}
+              style={({ pressed }) => [styles.backButton, pressed && styles.backButtonPressed]}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 4 }}
+              accessibilityRole="button"
+              accessibilityLabel="Back"
+              testID="library-back"
+            >
+              <Icon name="back" size={20} color={vola.text} />
+            </Pressable>
+          )
         }
       />
 

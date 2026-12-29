@@ -77,7 +77,7 @@
  */
 
 import { useAuth } from '@clerk/clerk-expo';
-import { useFocusEffect, useRouter } from 'expo-router';
+import { useFocusEffect, useRouter, Stack } from 'expo-router';
 import { PRESS_OPACITY } from '@/constants/Motion';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, Pressable, StyleSheet, View } from 'react-native';
@@ -128,6 +128,7 @@ import { useUnits } from '@/lib/useUnits';
 import { draftFrom, refusalOrWeather, type ManualTargetInput } from '@/lib/manualTarget';
 import { profileGap, todayString, type Target } from '@/lib/nutrition';
 import { planOutcomeOf } from '@/lib/useWeightTrend';
+import { useRailBack } from '@/lib/useRailBack';
 import {
   fetchAdjustment,
   listTargets,
@@ -260,6 +261,7 @@ function derivationFailureMessage(err: unknown): string {
 
 export default function TargetScreen() {
   const router = useRouter();
+  const railBack = useRailBack('Your target');
   // N504 — this screen's ONLY back control, now that it lives outside
   // `(tabs)/` (see `lib/tabs.ts`'s top-of-file comment for why: a native tab
   // with no button cannot be navigated to, so this moved from an `href: null`
@@ -1081,22 +1083,25 @@ export default function TargetScreen() {
 
   return (
     <View style={styles.screen}>
+      <Stack.Screen options={railBack.screenOptions} />
       <ScreenHeader
         title="Your target"
         leading={
-          // Inside `ScreenHeader`'s own measured `titleWrap` (its `leading`
-          // slot, N484) rather than an overlay — see `app/library.tsx`'s
-          // identical comment for why that matters for `wordmarkFits`.
-          <Pressable
-            onPress={goBack}
-            style={({ pressed }) => [styles.backButton, pressed && styles.backButtonPressed]}
-            hitSlop={{ top: 8, bottom: 8, left: 8, right: 4 }}
-            accessibilityRole="button"
-            accessibilityLabel="Back"
-            testID="goals-back"
-          >
-            <Icon name="back" size={20} color={vola.text} />
-          </Pressable>
+          railBack.inRail ? undefined : (
+            // Inside `ScreenHeader`'s own measured `titleWrap` (its `leading`
+            // slot, N484) rather than an overlay — see `app/library.tsx`'s
+            // identical comment for why that matters for `wordmarkFits`.
+            <Pressable
+              onPress={goBack}
+              style={({ pressed }) => [styles.backButton, pressed && styles.backButtonPressed]}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 4 }}
+              accessibilityRole="button"
+              accessibilityLabel="Back"
+              testID="goals-back"
+            >
+              <Icon name="back" size={20} color={vola.text} />
+            </Pressable>
+          )
         }
       />
 

@@ -48,12 +48,14 @@ import { dayString } from '@/lib/calendar';
 import { formatWeight, fromDisplayWeight, weightUnit, weightUnitName } from '@/lib/units';
 import { useAuthToken } from '@/lib/useAuthToken';
 import { useUnits } from '@/lib/useUnits';
+import { useRailBack } from '@/lib/useRailBack';
 import { PRESS_OPACITY } from '@/constants/Motion';
 
 const KINDS: PhaseKind[] = ['cut', 'lean_bulk', 'recomposition', 'maintenance', 'making_weight'];
 
 export default function PhaseScreen() {
   const router = useRouter();
+  const railBack = useRailBack('Phase');
   const accent = useAccent();
   const getToken = useAuthToken();
   const { units, unitsReady } = useUnits();
@@ -167,20 +169,22 @@ export default function PhaseScreen() {
       {/* headerShown: false — same fix as library.tsx (N484): this screen
           draws its own ScreenHeader, and without suppressing the native
           stack header too, both stack, reading as a dead gap at the top. */}
-      <Stack.Screen options={{ title: 'Phase', headerShown: false }} />
+      <Stack.Screen options={railBack.screenOptions} />
       <ScreenHeader
         title="Phase"
         leading={
-          <Pressable
-            onPress={goBack}
-            style={({ pressed }) => [styles.backButton, pressed && styles.backButtonPressed]}
-            hitSlop={{ top: 8, bottom: 8, left: 8, right: 4 }}
-            accessibilityRole="button"
-            accessibilityLabel="Back"
-            testID="phase-back"
-          >
-            <Icon name="back" size={20} color={vola.text} />
-          </Pressable>
+          railBack.inRail ? undefined : (
+            <Pressable
+              onPress={goBack}
+              style={({ pressed }) => [styles.backButton, pressed && styles.backButtonPressed]}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 4 }}
+              accessibilityRole="button"
+              accessibilityLabel="Back"
+              testID="phase-back"
+            >
+              <Icon name="back" size={20} color={vola.text} />
+            </Pressable>
+          )
         }
       />
 
