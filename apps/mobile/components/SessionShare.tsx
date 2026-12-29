@@ -18,6 +18,7 @@ import { vola } from '@/constants/Colors';
 import { Radius, Spacing } from '@/constants/Spacing';
 import { Typography } from '@/constants/Typography';
 import { useAccent } from '@/lib/AccentProvider';
+import type { ViewInstance } from '@/lib/hostRefs';
 import { prBadgeFor, statsFor, type SessionSummary } from '@/lib/celebration';
 import { cardFromSummary, type CardData } from '@/lib/sessionCard';
 import { getSessionCard, type SessionCardNumbers } from '@/lib/sessionCardApi';
@@ -54,7 +55,7 @@ import { PressableScale } from '@/components/ui/PressableScale';
 export type SessionShare = {
   /** Null when there is no session id to key a card off. */
   card: CardData | null;
-  cardRef: React.RefObject<RNView | null>;
+  cardRef: React.RefObject<ViewInstance | null>;
   sharing: boolean;
   /**
    * A message worth showing, or null. A DISMISSED share sheet never lands
@@ -149,7 +150,7 @@ export function useSessionShare(opts: {
   } = opts;
   const getToken = useAuthToken();
 
-  const cardRef = useRef<RNView>(null);
+  const cardRef = useRef<ViewInstance>(null);
   const [sharing, setSharing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 

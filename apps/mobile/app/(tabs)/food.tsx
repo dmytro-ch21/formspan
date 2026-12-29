@@ -54,6 +54,7 @@ import type { EntryDragHandlers } from '@/components/food/EntryRow';
 import { MealCard } from '@/components/food/MealCard';
 import { RemainingBlock } from '@/components/food/RemainingBlock';
 import { TargetRow } from '@/components/food/TargetRow';
+import type { ViewInstance } from '@/lib/hostRefs';
 import { TrackerList } from '@/components/TrackerList';
 import { DayPill } from '@/components/ui/DayPill';
 import { PeriodSwitcher } from '@/components/ui/PeriodSwitcher';
@@ -173,13 +174,13 @@ export default function FoodScreen() {
    * outbox, like any edit. Inert while combining: a row that is a checkbox
    * is not a row that lifts.
    */
-  const cardRefs = useRef<Partial<Record<Meal, RNView | null>>>({});
+  const cardRefs = useRef<Partial<Record<Meal, ViewInstance | null>>>({});
   // N553 — one entry ROW's view, so a drop can name a slot inside a meal and
   // not merely the meal. Keyed by entry id and by meal, because a row's meal
   // is what `slotFor` filters on and reading it back off the day's state at
   // drop time would race a re-read that has already moved it.
-  const rowRefs = useRef<Map<string, { meal: Meal; view: RNView }>>(new Map());
-  const registerRow = useCallback((meal: Meal) => (id: string, view: RNView | null) => {
+  const rowRefs = useRef<Map<string, { meal: Meal; view: ViewInstance }>>(new Map());
+  const registerRow = useCallback((meal: Meal) => (id: string, view: ViewInstance | null) => {
     if (view) rowRefs.current.set(id, { meal, view });
     else rowRefs.current.delete(id);
   }, []);

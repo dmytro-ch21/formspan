@@ -320,17 +320,37 @@ module.exports = () => ({
             targetSdkVersion: 36,
             minSdkVersion: 26,
           },
-          ios: {
-            // N581 (#1259). The iOS 27 SDK refuses to launch a UIKit app that
-            // has not adopted the UIScene life cycle: EXC_BREAKPOINT in
-            // __UIApplicationEvaluateRuntimeIssueForNoSceneLifecycleAdoption,
-            // instantly, before any JS runs. Every build made here since Xcode
-            // 27 landed has died that way.
-            //
-            // Expo added the adoption in 57.0.23 and made it opt-in, because it
-            // changes how the native app starts. This repo is on 57.0.25.
-            enableSceneSupport: true,
-          },
+          // N581's `ios.enableSceneSupport: true` was REMOVED here by N585
+          // (#1279), when this app moved to SDK 58.
+          //
+          // The flag existed because the iOS 27 SDK refuses to launch a UIKit
+          // app that has not adopted the UIScene life cycle — EXC_BREAKPOINT in
+          // __UIApplicationEvaluateRuntimeIssueForNoSceneLifecycleAdoption,
+          // instantly, before any JS runs — and SDK 57 made the adoption an
+          // opt-in because it changes how the native app starts.
+          //
+          // SDK 58 adopts it in the project template instead, so the opt-in is
+          // not merely unnecessary, it is INERT: `expo-build-properties@58`'s
+          // `iosSceneSupport.js` sets `NATIVE_SUPPORT_SDK_MAJOR = 58` and, for
+          // any expo major at or above it, logs "no longer required and can be
+          // removed" and returns the config UNTOUCHED. Leaving the flag in
+          // would have printed that warning on every prebuild while doing
+          // nothing at all, which is the stale-flag shape #1279 asked to avoid.
+          //
+          // The replacement is verified rather than assumed, because what it
+          // guards is a launch crash: a prebuild from THIS config writes
+          // UIApplicationSceneManifest into Info.plist and generates
+          // SceneDelegate.swift (`class SceneDelegate: ExpoAppSceneDelegate`),
+          // with the AppDelegate conforming to ExpoReactNativeFactoryProvider —
+          // the same two things N581's flag used to patch in by hand.
+          //
+          // Note the delegate CLASS differs, and an earlier draft of this
+          // comment had it backwards: the SDK 57 flag pointed
+          // UISceneDelegateClassName at Expo's own EXExpoAppSceneDelegate,
+          // whereas the SDK 58 template points it at
+          // $(PRODUCT_MODULE_NAME).SceneDelegate — the app's own subclass.
+          // Re-measure before removing anything else here; only a device launch
+          // proves the whole chain.
         },
       ],
     ],

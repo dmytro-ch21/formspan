@@ -112,6 +112,7 @@ import { vola } from '@/constants/Colors';
 import { Radius, Spacing } from '@/constants/Spacing';
 import { Typography } from '@/constants/Typography';
 import { useAccent } from '@/lib/AccentProvider';
+import type { ViewInstance } from '@/lib/hostRefs';
 import { macroColor } from '@/lib/macroModel';
 import { fmtAmount, type Entry, type Macros, type Meal } from '@/lib/nutrition';
 import { useUnits } from '@/lib/useUnits';
@@ -190,7 +191,7 @@ export function MealCard({
   /** N531 — the day view's drag coordinator. Rows do not lift without it. */
   drag?: EntryDragHandlers;
   /** N531 — so the day view can `measureInWindow` this section at drag start. */
-  containerRef?: Ref<RNView>;
+  containerRef?: Ref<ViewInstance>;
   /** N531 — a lifted row is over this section right now. */
   isDropTarget?: boolean;
   /**
@@ -210,7 +211,7 @@ export function MealCard({
    */
   dropSlot?: number | null;
   /** N553 — one row's window frame, so the day view can find the slot. */
-  rowRef?: (id: string, view: RNView | null) => void;
+  rowRef?: (id: string, view: ViewInstance | null) => void;
   testID?: string;
 }) {
   const hasEntries = entries.length > 0;

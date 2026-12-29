@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { AppState, type AppStateStatus } from 'react-native';
 
+import { currentAppState } from './appState';
 import { isOffline, retryAfterOf } from './apiError';
 import { countBlockedRows, countPendingSessions, countPendingWorkouts, syncSessions } from './sessionStore';
 import { countPendingPlans, countRefusedPlans, syncPlans } from './plan';
@@ -571,7 +572,7 @@ let appStateSub: { remove: () => void } | null = null;
 
 export function startSyncOrchestrator(): () => void {
   appStateSub?.remove();
-  let previous: AppStateStatus = AppState.currentState;
+  let previous: AppStateStatus = currentAppState();
   appStateSub = AppState.addEventListener('change', (next) => {
     // Compared, not regex-matched. `AppState.currentState` is documented as
     // possibly null at startup (and is not a string under jest), so calling

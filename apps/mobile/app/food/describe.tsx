@@ -29,7 +29,7 @@ import { useAuth } from '@clerk/clerk-expo';
 import { randomUUID } from 'expo-crypto';
 import * as ImagePicker from 'expo-image-picker';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import { ActivityIndicator, StyleSheet, TextInput, View } from 'react-native';
 
 import { KeyboardAwareScrollView, useEnsureVisible } from '@/components/KeyboardAwareScroll';
@@ -1255,7 +1255,7 @@ function Field({
   editable?: boolean;
 }) {
   const ensureVisible = useEnsureVisible();
-  const inputRef = useRef<TextInput>(null);
+  const inputRef = useRef<ComponentRef<typeof TextInput>>(null);
   return (
     <View style={styles.field}>
       <Text style={styles.fieldLabel}>{label}</Text>
@@ -1307,7 +1307,7 @@ function MealNameField({
   editable: boolean;
 }) {
   const ensureVisible = useEnsureVisible();
-  const inputRef = useRef<TextInput>(null);
+  const inputRef = useRef<ComponentRef<typeof TextInput>>(null);
   return (
     <View style={styles.field}>
       <Text style={styles.fieldLabel}>Meal name</Text>
