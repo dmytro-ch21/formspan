@@ -6,7 +6,8 @@ import { enrichSessionNow } from './biometricSync';
 import { enrichHealthConnectSessionNow, readHealthConnectImportEnabled } from './healthConnectSync';
 import { isHealthKitSupported } from './healthkit';
 import { readHealthKitImportEnabled } from './healthkitSync';
-import { autoSyncNowDue, hrAbsenceState, sessionHasHeartRate, type HRAbsenceState, type SyncNowOutcome } from './hrAbsence';
+import { fetchHRMax } from './hrMax';
+import { autoSyncNowDue, hrAbsenceState, hrMaxResolvedFrom, sessionHasHeartRate, type HRAbsenceState, type SyncNowOutcome } from './hrAbsence';
 import { readRememberedMonitor } from './hrMonitor/hrMonitorStore';
 import type { TokenGetter } from './useAuthToken';
 import { healthSourceFor, healthSourceLabel } from './vo2MaxSource';
@@ -67,8 +68,32 @@ export function useSessionHRSync(input: {
     let live = true;
     const read = source === 'healthkit' ? readHealthKitImportEnabled : readHealthConnectImportEnabled;
     read(userId)
-      .then((on) => {
-        if (live) setAbsence(hrAbsenceState({ syncOn: on, endedAt, now: new Date() }));
+      .then(async (on) => {
+        if (!live) return;
+        // W27/#1298 — ask the SAME question the orchestrator asks, with the
+        // same function, so the card cannot disagree with it. Only when sync
+        // is on: with it off the answer changes nothing and this would be a
+        // request per session screen for no reason.
+        //
+        // `null` on failure, never `false`: an offline phone has not learnt
+        // that the date of birth is missing, and saying so would be the
+        // confident-wrong-answer this ticket is about.
+        let hrMaxResolved: boolean | null = null;
+        if (on) {
+          try {
+            hrMaxResolved = hrMaxResolvedFrom({ ok: true, kind: (await fetchHRMax(getToken, new Date())).kind });
+          } catch (err) {
+            // A MISSING PROFILE ROW IS NOT AN UNKNOWN. `GET /v1/profile`
+            // 404s when the athlete has no row, and an athlete can reach
+            // these screens without one — so mapping that to `null` left
+            // the card saying 'VOLA keeps checking' for exactly the people
+            // W27 is about, while the orchestrator bailed on the same
+            // throw. 404 means there is no date of birth to read; anything
+            // else (offline, a 5xx) genuinely means we could not ask.
+            hrMaxResolved = hrMaxResolvedFrom({ ok: false, err });
+          }
+        }
+        if (live) setAbsence(hrAbsenceState({ syncOn: on, endedAt, now: new Date(), hrMaxResolved }));
       })
       .catch(() => {
         // An unreadable pref reads as "off" — the card then points at
@@ -83,7 +108,7 @@ export function useSessionHRSync(input: {
     // session — the same reasoning both screens' own metrics effects give).
     // Two sessions with an identical RFC3339 end would be the one case this
     // could go stale, and the screen never navigates to itself with a new id.
-  }, [userId, source, endedAt]);
+  }, [userId, source, endedAt, getToken]);
 
   const syncNow = useCallback(async (): Promise<SyncNowOutcome> => {
     if (source === null) return { status: 'sync_off' };
@@ -110,12 +135,12 @@ export function useSessionHRSync(input: {
    */
   const autoAttempted = useRef(false);
   useEffect(() => {
-    if (!autoSyncNowDue({ absence, metricsLoaded, hasHeartRate: sessionHasHeartRate(metrics), alreadyAttempted: autoAttempted.current })) {
+    if (!autoSyncNowDue({ absence, metricsLoaded, hasHeartRate: sessionHasHeartRate(metrics), alreadyAttempted: autoAttempted.current, source })) {
       return;
     }
     autoAttempted.current = true;
     void syncNow();
-  }, [absence, metricsLoaded, metrics, syncNow]);
+  }, [absence, metricsLoaded, metrics, syncNow, source]);
 
   // N528/#958: the remembered monitor's name, for the report's source line
   // ("From your Amazfit GTR 4"). Local to this phone by design.

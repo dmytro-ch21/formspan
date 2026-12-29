@@ -25108,6 +25108,37 @@ No native rebuild is needed.
   Those need a device.
 
 
+
+### Heart-rate absence when HRmax cannot be resolved (W27/#1298)
+
+The reported bug: Apple Health sync on, the iOS read grant given, no heart
+rate, and the card claiming VOLA was still checking. It was not — the pass
+returns before querying the health store whenever HRmax is unresolved.
+
+**Happy path**
+- Profile HAS a date of birth, sync on, watch synced → heart rate appears;
+  the absence card never shows `no_hrmax`.
+
+**The bug's own case**
+- Profile has NO date of birth and no observed maximum, sync on, read grant
+  given → the card says to add a date of birth in Profile, and does NOT say
+  VOLA keeps checking for N days. True for a session minutes old AND one
+  older than the retry window: the answer must not change with age.
+- Add a date of birth, return to the session, tap *Sync heart rate* → heart
+  rate is brought in. This is the only recovery path for a session already
+  past the retry window, so the button must be present in that state.
+
+**Edge cases and errors**
+- HRmax lookup in flight, or the phone offline → the card must NOT claim the
+  date of birth is missing; it keeps today's wording.
+- Sync off AND no date of birth → the card points at Settings, not Profile:
+  the toggle is the nearer fix.
+- Toggle read still in flight → `loading`, whatever HRmax says.
+
+**Auth/security**
+- The HRmax lookup is per-athlete and goes through the normal token path;
+  confirm no session screen for another athlete's session can trigger it.
+
 ## F69 — at the AI allowance cap, "the same as yesterday" can still be sent (#1238)
 
 Mobile, the describe-a-meal screen. Once a response has reported the day's

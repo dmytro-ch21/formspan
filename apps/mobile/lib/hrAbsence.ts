@@ -1,3 +1,4 @@
+import { isNotFound } from './apiError';
 /**
  * W18/#957 — what the session screen SAYS when there is no heart-rate data,
  * and what "Sync heart rate" reports back. Pure: no I/O, no platform, so
@@ -26,7 +27,45 @@ export type HRAbsenceState =
   | 'checking'
   /** Sync is on but the retry window closed with nothing found. The
    *  orchestrator has stopped; only the button can look again. */
-  | 'gave_up';
+  | 'gave_up'
+  /** W27/#1298 — sync is on AND the read grant was given, and the
+   *  orchestrator STILL computes nothing, because HRmax is unresolved: no
+   *  observed maximum and no usable date of birth. `biometricSync.ts`'s
+   *  pass returns before it queries the health store at all, so there is
+   *  no "checking" happening and never will be until a date of birth
+   *  exists. This state is what stops the card claiming otherwise. */
+  | 'no_hrmax';
+
+/** W27/#1298 — the one wording for "HRmax cannot be resolved", shared by the
+ *  automatic card (`hrAbsenceCopy`) and the button's outcome
+ *  (`syncNowOutcomeCopy`). One cause must not grow two sentences. */
+export const NO_HRMAX_SENTENCE =
+  'Add your date of birth in Profile — VOLA needs it to work out your heart-rate zones.';
+
+/**
+ * The HRmax lookup's answer, mapped to `hrAbsenceState`'s `hrMaxResolved`.
+ *
+ * Pulled out as a pure function for the reason `useTrackerDay.test.ts` states
+ * for its own guard: proving a three-way mapping should not require
+ * `renderHook` over Clerk, SQLite and the network. It is the whole of W27's
+ * decision, so a test of it is a test of the fix.
+ *
+ * Three answers, and the middle one is the point:
+ * - `true`  — a maximum is resolvable, so the gate will not bail.
+ * - `false` — there is genuinely nothing to go on (no observed max, no usable
+ *   date of birth), INCLUDING the 404 that `GET /v1/profile` returns for an
+ *   athlete with no profile row at all. That 404 used to map to `null`, which
+ *   left the card promising to keep checking for exactly the people W27 is
+ *   about, while the orchestrator bailed on the same throw.
+ * - `null`  — we could not ask (offline, a 5xx). NEVER reported as "no date of
+ *   birth": absence is not zero, and `OfflineError` is not a missing DOB.
+ */
+export function hrMaxResolvedFrom(
+  answer: { ok: true; kind: string } | { ok: false; err: unknown },
+): boolean | null {
+  if (answer.ok) return answer.kind !== 'unresolved';
+  return isNotFound(answer.err) ? false : null;
+}
 
 export function hrAbsenceState(input: {
   /** `null` while the platform toggle read is still in flight. */
@@ -34,9 +73,22 @@ export function hrAbsenceState(input: {
   /** RFC3339, the session's own logged end. */
   endedAt: string | null | undefined;
   now: Date;
+  /** W27/#1298 — whether `fetchHRMax` resolved to anything usable.
+   *  `false` means `resolveHRMax` answered `unresolved`, which is the exact
+   *  condition `biometricSync.ts:384` returns on. `null` means NOT YET
+   *  KNOWN (still in flight, or the lookup failed because the phone is
+   *  offline) — deliberately NOT treated as unresolved, because an offline
+   *  phone must not be told its date of birth is missing. Absent behaves as
+   *  `null`, so a caller that cannot answer keeps today's behaviour. */
+  hrMaxResolved?: boolean | null;
 }): HRAbsenceState {
   if (input.syncOn === null) return 'loading';
   if (!input.syncOn) return 'sync_off';
+  // Before the window math, and deliberately so: when HRmax is unresolved
+  // the orchestrator computes nothing on EVERY pass, so how long ago the
+  // session ended does not change the answer. Reporting `checking` or
+  // `gave_up` here would describe a retry schedule that is not running.
+  if (input.hrMaxResolved === false) return 'no_hrmax';
   if (!input.endedAt) return 'loading';
   const endedMs = new Date(input.endedAt).getTime();
   if (!Number.isFinite(endedMs)) return 'loading';
@@ -48,10 +100,19 @@ export function hrAbsenceState(input: {
 }
 
 /** The button makes sense whenever sync is on: while the orchestrator is
- *  still checking (the athlete may have just synced the watch) and after it
- *  has given up (same reason, and nothing else will look again). */
+ *  still checking (the athlete may have just synced the watch), after it
+ *  has given up (same reason, and nothing else will look again), and —
+ *  W27/#1298 — when HRmax is unresolved.
+ *
+ *  That last one is not obvious and is load-bearing. Tapping it BEFORE a
+ *  date of birth exists just returns `no_hrmax` again, which looks like a
+ *  pointless button. But `enrichSessionNow` is the only path that ignores
+ *  the retry window, so for a session already PAST that window it is the
+ *  athlete's sole way back: add the date of birth, return to the session,
+ *  tap. Hiding it here would strand every such session permanently, which
+ *  is a worse failure than a button that is briefly a no-op. */
 export function syncNowButtonVisible(state: HRAbsenceState): boolean {
-  return state === 'checking' || state === 'gave_up';
+  return state === 'checking' || state === 'gave_up' || state === 'no_hrmax';
 }
 
 /**
@@ -70,6 +131,23 @@ export function hrAbsenceCopy(state: HRAbsenceState, sourceLabel: string): strin
         `schedule — often minutes, sometimes hours — so VOLA keeps checking for ${RETRY_WINDOW_DAYS} days. ` +
         `Synced your watch? Check now.`
       );
+    case 'no_hrmax':
+      // The SAME sentence `syncNowOutcomeCopy` gives for its own `no_hrmax`,
+      // deliberately: one cause, one wording. Before W27 this sentence was
+      // reachable ONLY by tapping the button, while the automatic path —
+      // which hits the identical condition — said nothing.
+      // Platform-split, because the two are genuinely different and the
+      // single sentence this replaced was FALSE on Android. iOS returns
+      // before querying HealthKit at all (`biometricSync.ts`'s unresolved
+      // gate), so nothing arrives. Health Connect uploads the samples
+      // anyway and records the attempt as 'none'
+      // (`healthConnectSync.ts:454`) — and that upload is what produces
+      // an observed maximum in the first place, so telling an Android
+      // athlete it 'can't be brought in' is both wrong and discouraging
+      // the one action that fixes it without a date of birth.
+      return sourceLabel === 'Health Connect'
+        ? `${NO_HRMAX_SENTENCE} ${sourceLabel} heart rate still comes in meanwhile — the zones are what wait on it.`
+        : `${NO_HRMAX_SENTENCE} Until then ${sourceLabel} heart rate can't be brought in.`;
     case 'gave_up':
       return (
         `No heart-rate data for this session. VOLA checked ${sourceLabel} for ${RETRY_WINDOW_DAYS} days ` +
@@ -135,10 +213,20 @@ export function autoSyncNowDue(input: {
   hasHeartRate: boolean;
   /** Has this screen instance already made its one attempt? */
   alreadyAttempted: boolean;
+  /** Which health source this screen reads — `healthSourceFor`. An
+   *  unresolved HRmax stops HealthKit dead but not Health Connect. */
+  source?: 'healthkit' | 'health_connect' | null;
 }): boolean {
   if (input.alreadyAttempted) return false;
   if (!input.metricsLoaded) return false;
   if (input.hasHeartRate) return false;
+  // `no_hrmax` is productive on Health Connect and not on HealthKit, so
+  // this cannot be a single state test. W27 added `no_hrmax` and, by
+  // gating on 'checking' alone, silently switched OFF the N552 automatic
+  // attempt for every Android athlete without a date of birth — the exact
+  // attempt that uploads their samples and makes an observed maximum
+  // resolvable without one. Caught in review, not by the suite.
+  if (input.absence === 'no_hrmax') return input.source === 'health_connect';
   return input.absence === 'checking';
 }
 
@@ -181,7 +269,7 @@ export function syncNowOutcomeCopy(outcome: SyncNowOutcome, sourceLabel: string)
     case 'sync_off':
       return `Turn on ${sourceLabel} sync in Settings first.`;
     case 'no_hrmax':
-      return 'Add your date of birth in Profile — VOLA needs it to work out your heart-rate zones.';
+      return NO_HRMAX_SENTENCE;
     case 'error':
       return "Couldn't check right now. Try again in a moment.";
   }
