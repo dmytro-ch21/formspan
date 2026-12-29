@@ -165,6 +165,7 @@ const mockPushLevel = setActivityLevel as jest.MockedFunction<typeof setActivity
  */
 const mockFocusCbs: (() => void | (() => void))[] = [];
 jest.mock('expo-router', () => ({
+  Stack: { Screen: () => null },
   // N504 — `canGoBack` added alongside the screen's new `leading` back
   // button (it moved out of `(tabs)/`, see `lib/tabs.ts`); `true` is the
   // ordinary case, matching `libraryControlsBoundary.test.tsx`'s mock for the

@@ -30,6 +30,7 @@ import { momentumLogFoodHref, momentumOpenFoodHref } from '@/lib/todayBoard';
 import { footLine, valueLine } from '@/lib/trackerModel';
 import type { PlannedOffer } from '@/lib/trainBoard';
 import { useDayPanel } from '@/lib/useDayPanel';
+import { useRailBack } from '@/lib/useRailBack';
 
 /**
  * Your day — N541 tranche 1 (#972). One screen that says what today is.
@@ -69,6 +70,7 @@ import { useDayPanel } from '@/lib/useDayPanel';
  */
 export default function DayScreen() {
   const router = useRouter();
+  const railBack = useRailBack('Your day');
   const insets = useSafeAreaInsets();
   const { userId } = useAuth();
   const { modules } = useModules();
@@ -100,20 +102,22 @@ export default function DayScreen() {
 
   return (
     <RNView style={styles.screen}>
-      <Stack.Screen options={{ title: 'Your day', headerShown: false }} />
+      <Stack.Screen options={railBack.screenOptions} />
       <ScreenHeader
         title="Your day"
         leading={
-          <Pressable
-            onPress={goBack}
-            style={({ pressed }) => [styles.backButton, pressed && styles.pressed]}
-            hitSlop={{ top: 8, bottom: 8, left: 8, right: 4 }}
-            accessibilityRole="button"
-            accessibilityLabel="Back"
-            testID="day-back"
-          >
-            <Icon name="back" size={20} color={vola.text} />
-          </Pressable>
+          railBack.inRail ? undefined : (
+            <Pressable
+              onPress={goBack}
+              style={({ pressed }) => [styles.backButton, pressed && styles.pressed]}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 4 }}
+              accessibilityRole="button"
+              accessibilityLabel="Back"
+              testID="day-back"
+            >
+              <Icon name="back" size={20} color={vola.text} />
+            </Pressable>
+          )
         }
       />
 
