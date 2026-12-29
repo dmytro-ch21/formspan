@@ -79975,6 +79975,37 @@ processing after the image and iOS target both moved. The `expo export`
 succeeding under SDK 58 and the prebuild generating a correct scene manifest are
 evidence that it should work; they are not evidence that it does.
 
+## 2026-12-29 — N585 (#1279) addendum: the tolerance expired, and the green check said nothing
+
+This PR sat open for six days, and in that time its `Mobile (Expo)` check went
+from truthfully green to **green about a world that no longer existed**. The run
+completed `2026-12-23T04:36:14Z`; H39's release-batch tolerance expired
+`2026-12-23T20:03:18Z`, fifteen hours later. Nothing re-ran, so nothing went
+red, and `pnpm run ci:checks` reported exit 0 the whole time — correctly, since
+a check run that exists and passed is all it can see.
+
+**This is the stale-green case from "CI can run ZERO checks", arriving by clock
+rather than by rebase.** That section's version is a conflicting PR whose green
+describes a merge commit that no longer exists; this one's base never moved at
+all. The check was accurate when it ran and became false while sitting still —
+so the usual tell (`mergeable=CONFLICTING`, a moved base, a stale `headSha`) is
+absent in every form. Measured directly before merging: `pnpm run
+check:expo-compat` on the unchanged head, exit **1**, naming all nine packages
+from the 2026-12-22 batch as "installable now". Merging would have turned
+`main` red on the next push, six days after it first went green in 83 days.
+
+`expo install --fix` bumped eight of the nine. **`jest-expo` it does not
+touch** — a devDependency, outside what `--fix` considers — so that one was
+bumped by hand to `~58.0.18`. Worth knowing for the next batch: `--fix` leaving
+the tree still-drifted is the expected outcome, not a failure, and the check is
+what tells you which one it skipped. No `minimumReleaseAgeExclude` block was
+written (H17/#952); verified before and after.
+
+**The generalisable rule, since H39 will keep producing this:** a tolerance
+with an expiry is a green with a shelf life. Before merging any PR whose
+`check:expo-compat` passed only under H39's tolerance, re-run the check
+locally — the CI run cannot be re-read for an answer it was never asked.
+
 ## Open items / known gaps as of this entry
 
 - **N167: stuck sync rows report nothing off the device.** No count, age or
