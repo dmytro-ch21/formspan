@@ -4620,10 +4620,12 @@ components:
           type: integer
           nullable: true
           description: >
-            How many reps to aim for, always inside `rep_range` — clamped even
-            on the "repeat what you did" codes, since the range belongs to the
+            How many reps to aim for. Never above `rep_range.high`, even on the
+            "repeat what you did" codes, since the range belongs to the
             *current* workout's goal while the history may come from a block
-            with a different one.
+            with a different one. **It can be below `rep_range.low`**: the
+            floor never raises a target above what was performed at that
+            weight. Null when no rep was done unaided.
 
 
             This moves in most sessions and the load doesn't, so a client that
