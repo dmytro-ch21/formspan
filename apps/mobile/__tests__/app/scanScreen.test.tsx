@@ -276,7 +276,7 @@ describe('a resolved barcode', () => {
     it('shows the packet’s own serving on the Amount row before the sheet is ever opened', async () => {
       await scan();
       await waitFor(() => expect(screen.getByTestId('scan-amount-value')).toBeTruthy());
-      expect(screen.getByTestId('scan-amount-value')).toHaveTextContent('2 pieces (25 g)');
+      expect(screen.getByTestId('scan-amount-value')).toHaveTextContent('1 portion (25 g)');
       // The nutrition grid already reflects that default too, not a bare summary line.
       expect(screen.getByTestId('nutrition-panel-kcal')).toHaveTextContent('140');
       expect(screen.getByTestId('nutrition-panel-protein_g-value')).toHaveTextContent('0.5g');
@@ -289,16 +289,17 @@ describe('a resolved barcode', () => {
      * logically make sense." The underlying gram amount is still 25 g (the
      * packet's own serving, N117) — only the DISPLAY defaults to pieces.
      */
-    it('opens in the packet’s own unit — pieces — not grams', async () => {
+    it('opens at one portion, with the portion’s weight, not grams', async () => {
       await scan();
       await openAmountSheet();
       await waitFor(() => expect(screen.getByTestId('food-quantity-input')).toBeTruthy());
-      // "2", not "25" — the field opens showing pieces, matching the box.
-      expect(screen.getByTestId('food-quantity-input').props.value).toBe('2');
-      // The pieces pill is selected by default.
+      // "1", not "25" — the field opens showing portions.
+      expect(screen.getByTestId('food-quantity-input').props.value).toBe('1');
+      // The portions pill is selected by default.
       expect(screen.getByTestId('food-unit-natural').props.accessibilityState.selected).toBe(true);
-      // The unchanged arithmetic basis still reads "Per 100 g" — checkable.
-      expect(screen.getByText('Per 100 g')).toBeTruthy();
+      expect(screen.getByTestId('scan-basis')).toHaveTextContent(
+        '1 portion = 25 g · packet says “2 pieces (25 g)”'
+      );
       // The packet's own serving still offered as a selectable, already-selected chip.
       expect(screen.getByTestId('food-portion-25')).toBeTruthy();
     });
@@ -308,7 +309,7 @@ describe('a resolved barcode', () => {
      * the same rule the existing g/oz toggle already enforces — and leaves
      * the underlying amount, and therefore what gets logged, unchanged.
      */
-    it('switching to grams converts the pieces count, it does not relabel it', async () => {
+    it('switching to grams converts the portion count, it does not relabel it', async () => {
       await scan();
       await openAmountSheet();
       await waitFor(() => expect(screen.getByTestId('food-quantity-input')).toBeTruthy());
@@ -326,7 +327,7 @@ describe('a resolved barcode', () => {
      * already covers that), but the unit the athlete had deliberately
      * picked was not.
      */
-    it('remembers grams was chosen, rather than reopening back in pieces', async () => {
+    it('remembers grams was chosen, rather than reopening back in portions', async () => {
       await scan();
       await openAmountSheet();
       await waitFor(() => expect(screen.getByTestId('food-quantity-input')).toBeTruthy());
@@ -346,21 +347,89 @@ describe('a resolved barcode', () => {
      * Typing a piece count converts to grams correctly and logs the scaled
      * macros — not just the display, the actual number that gets saved.
      */
-    it('typing a piece count logs the correctly scaled macros', async () => {
+    it('typing a portion count logs the correctly scaled macros', async () => {
       await scan();
       await openAmountSheet();
       await waitFor(() => expect(screen.getByTestId('food-quantity-input')).toBeTruthy());
-      await fireEvent.changeText(screen.getByTestId('food-quantity-input'), '4');
+      await fireEvent.changeText(screen.getByTestId('food-quantity-input'), '2');
       await act(async () => {
         await fireEvent.press(screen.getByTestId('amount-sheet-done'));
       });
       await act(async () => {
         await fireEvent.press(screen.getByTestId('scan-log'));
       });
-      // 4 pieces = 50 g = double the box's own 140 kcal / 0.5 g protein.
+      // 2 portions = 50 g = double the box's own 140 kcal / 0.5 g protein.
       const entry = mockLogFood.mock.calls[0][1];
       expect(entry.kcal).toBe(280);
       expect(entry.protein_g).toBe(1);
+    });
+
+    it('steps portions by halves, and never below a half', async () => {
+      await scan();
+      await openAmountSheet();
+      await waitFor(() => expect(screen.getByTestId('food-quantity-input')).toBeTruthy());
+      const value = () => screen.getByTestId('food-quantity-input').props.value;
+      await fireEvent.press(screen.getByTestId('food-unit-more'));
+      expect(value()).toBe('1.5');
+      await fireEvent.press(screen.getByTestId('food-unit-less'));
+      await fireEvent.press(screen.getByTestId('food-unit-less'));
+      expect(value()).toBe('0.5');
+      await fireEvent.press(screen.getByTestId('food-unit-less'));
+      expect(value()).toBe('0.5');
+    });
+
+    it.each([
+      ['1.5 portions', null, '1.5'],
+      ['the same weight in grams', 'food-unit-g', '37.5'],
+    ])('logs one total for %s', async (_label, toggle, typed) => {
+      await scan();
+      await openAmountSheet();
+      await waitFor(() => expect(screen.getByTestId('food-quantity-input')).toBeTruthy());
+      if (toggle) await fireEvent.press(screen.getByTestId(toggle));
+      await fireEvent.changeText(screen.getByTestId('food-quantity-input'), typed);
+      await act(async () => {
+        await fireEvent.press(screen.getByTestId('amount-sheet-done'));
+      });
+      await act(async () => {
+        await fireEvent.press(screen.getByTestId('scan-log'));
+      });
+      const entry = mockLogFood.mock.calls[0][1];
+      expect(entry.servings).toBe(0.375);
+      expect(entry.kcal).toBe(210);
+    });
+
+    it('counts portions before rounding the grams it shows', async () => {
+      mockLookup.mockResolvedValue({
+        status: 'found',
+        food: { ...KINDER, packet_serving_grams: 12.5 },
+        source: 'off',
+      });
+      await scan();
+      await waitFor(() => expect(screen.getByTestId('scan-amount-value')).toBeTruthy());
+      // Shows 13 g, but it is ONE portion, and 12.5 g is what gets logged.
+      expect(screen.getByTestId('scan-amount-value')).toHaveTextContent('1 portion (13 g)');
+      await act(async () => {
+        await fireEvent.press(screen.getByTestId('scan-log'));
+      });
+      expect(mockLogFood.mock.calls[0][1].servings).toBe(0.125);
+    });
+
+    it('offers no portions when the packet states no serving weight', async () => {
+      mockLookup.mockResolvedValue({
+        status: 'found',
+        food: { ...KINDER, packet_serving_grams: null, packet_serving_label: null },
+        source: 'off',
+      });
+      await scan();
+      await waitFor(() => expect(screen.getByTestId('scan-amount-value')).toBeTruthy());
+      expect(screen.getByTestId('scan-amount-value')).toHaveTextContent('100 g');
+      expect(screen.getByTestId('scan-basis')).toHaveTextContent(
+        /No serving size on this packet, so enter the weight/
+      );
+      await openAmountSheet();
+      await waitFor(() => expect(screen.getByTestId('food-quantity-input')).toBeTruthy());
+      expect(screen.queryByTestId('food-unit-natural')).toBeNull();
+      expect(screen.queryByTestId('food-unit-more')).toBeNull();
     });
 
     it('logs the box’s own numbers when confirmed without touching the amount', async () => {

@@ -25531,3 +25531,12 @@ and an iPad run will pass them vacuously.
 - **Edge case** — a very high-rep set under a low-rep goal is still capped at
   the top of the range.
 - **Edge case** — every rep assisted: a weight and no rep target.
+
+### Scanned packages open in portions (W28, #1305)
+
+- **Happy path** — scan a single-serving package: it opens at 1 portion with that
+  portion's weight and nutrition. Step to 1.5 and the totals scale; log, and the
+  food log shows the same figures.
+- **Edge case** — switch to grams and back: the amount is unchanged.
+- **Edge case** — scan a package with no serving size: it asks for grams, says
+  why, and offers no portions.

@@ -67,7 +67,7 @@ import {
   FALLBACK_SERVING_GRAMS,
   macrosForGrams,
   macrosForServings,
-  naturalUnitFor,
+  portionUnit,
   parseQuantity,
   quantityOptions,
   servingBasisGrams,
@@ -398,16 +398,13 @@ export default function ScanBarcodeScreen() {
   }, [phase]);
 
   /**
-   * N426, reported from a device: a discrete unit ("pieces") derived from
-   * the packet's own serving label — see `naturalUnitFor`'s doc for why this
-   * is deliberately narrow (one shape, parsed from the ONE label OFF gives
-   * us, `null` for anything else). Passed to `FoodQuantity` below; `null`
-   * for most products (no packet serving, or one that doesn't parse), which
-   * leaves the g/oz toggle exactly as N117 shipped it.
+   * W28: a packet that states its serving weight opens at 1 portion, and
+   * portions are what the athlete changes; grams follow. `null` when it states
+   * none, which leaves the grams-first editor — see `portionUnit`.
    */
   const naturalUnit: NaturalUnit | null = useMemo(() => {
     if (phase.kind !== 'draft') return null;
-    return naturalUnitFor(phase.food.packet_serving_label, phase.food.packet_serving_grams);
+    return portionUnit(phase.food.packet_serving_grams);
   }, [phase]);
 
   /**
@@ -754,7 +751,9 @@ export default function ScanBarcodeScreen() {
             uses a servings multiplier rather than a grams field. States what
             the numbers are per, so the arithmetic below is checkable (N117's
             own criterion). */}
-        <Text style={styles.serving}>Per {phase.food.serving_label}</Text>
+        <Text style={styles.serving} testID="scan-basis">
+          {basisLine(phase.food, canWeigh, naturalUnit)}
+        </Text>
 
         {/* N426: Amount is the headline row, not a field buried in the
             middle of the card — reported against a reference screenshot
@@ -1021,8 +1020,14 @@ function adaptForQuantity(food: ScannedFood): QuantifiableFood {
   return {
     ...food,
     portions:
-      food.packet_serving_grams != null && food.packet_serving_label != null
-        ? [{ seq: 0, label: food.packet_serving_label, grams: food.packet_serving_grams }]
+      food.packet_serving_grams != null
+        ? [
+            {
+              seq: 0,
+              label: food.packet_serving_label ?? '1 portion',
+              grams: food.packet_serving_grams,
+            },
+          ]
         : [],
   };
 }
@@ -1070,13 +1075,27 @@ function amountSummary(
   if (!canWeigh) {
     return `${trimmed(servings)} × ${food.serving_label}`;
   }
-  const grams = Math.round(servings * servingBasisGrams(food));
+  // Rounded for DISPLAY only, and only after counting: rounding first turned one
+  // 12.5 g portion into "1.04 portions". What is logged is `servings`, unrounded.
+  const exact = servings * servingBasisGrams(food);
+  const grams = Math.round(exact);
   if (naturalUnit) {
-    const count = Math.round((grams / naturalUnit.gramsPerUnit) * 100) / 100;
+    const count = Math.round((exact / naturalUnit.gramsPerUnit) * 100) / 100;
     const word = count === 1 ? naturalUnit.word : naturalUnit.wordPlural;
     return `${trimmed(count)} ${word} (${grams} g)`;
   }
   return `${grams} g`;
+}
+
+/**
+ * What one unit of the amount below weighs — or, when the packet states no
+ * serving, that it does not, so grams are being asked for on purpose.
+ */
+function basisLine(food: ScannedFood, canWeigh: boolean, unit: NaturalUnit | null): string {
+  if (!canWeigh) return `Per ${food.serving_label}`;
+  if (!unit) return `No serving size on this packet, so enter the weight. Per ${food.serving_label}.`;
+  const grams = `1 portion = ${trimmed(unit.gramsPerUnit)} g`;
+  return food.packet_serving_label ? `${grams} · packet says “${food.packet_serving_label}”` : grams;
 }
 
 /** Drops a trailing `.0` a plain `String()` would otherwise keep on some inputs. */

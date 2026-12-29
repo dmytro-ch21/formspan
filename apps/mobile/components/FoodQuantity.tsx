@@ -241,6 +241,17 @@ export function FoodQuantity({
     [foodUnit, usingNatural, naturalUnit],
   );
 
+  /** One step of the countable unit, never below a single step. */
+  const stepBy = useCallback(
+    (dir: -1 | 1) => {
+      if (!naturalUnit?.step) return;
+      const count = Math.round((grams / naturalUnit.gramsPerUnit) * 100) / 100;
+      const next = Math.max(naturalUnit.step, count + dir * naturalUnit.step);
+      pickPortion(next * naturalUnit.gramsPerUnit);
+    },
+    [grams, naturalUnit, pickPortion],
+  );
+
   const valid = parseQuantity(text) != null && grams > 0;
   // Recomputed as the athlete types, so what they are about to log is on screen
   // BEFORE they log it.
@@ -315,6 +326,26 @@ export function FoodQuantity({
           ))}
         </View>
       </View>
+
+      {naturalUnit?.step && usingNatural ? (
+        <View style={styles.stepper}>
+          {([-1, 1] as const).map((dir) => (
+            <PressableScale
+              key={dir}
+              onPress={() => stepBy(dir)}
+              disabled={dir < 0 && grams <= naturalUnit.step! * naturalUnit.gramsPerUnit}
+              accessibilityRole="button"
+              accessibilityLabel={`${dir < 0 ? 'Fewer' : 'More'} ${naturalUnit.wordPlural}`}
+              testID={dir < 0 ? 'food-unit-less' : 'food-unit-more'}
+              style={styles.step}
+            >
+              <Text style={styles.stepText}>
+                {dir < 0 ? '−' : '+'} {naturalUnit.step}
+              </Text>
+            </PressableScale>
+          ))}
+        </View>
+      ) : null}
 
       {options.length > 0 && (
         <View style={styles.portions}>
@@ -394,6 +425,16 @@ const styles = StyleSheet.create({
   unitOn: { backgroundColor: vola.accent },
   unitText: { fontSize: 15, color: vola.textMuted },
   unitTextOn: { color: vola.bg, fontWeight: '700' },
+  stepper: { flexDirection: 'row', gap: 10 },
+  step: {
+    flex: 1,
+    minHeight: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 10,
+    backgroundColor: vola.surface,
+  },
+  stepText: { fontSize: 17 },
   portions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   chip: {
     paddingVertical: 8,
