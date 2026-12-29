@@ -1,3 +1,4 @@
+import { isNotFound } from './apiError';
 /**
  * W18/#957 — what the session screen SAYS when there is no heart-rate data,
  * and what "Sync heart rate" reports back. Pure: no I/O, no platform, so
@@ -40,6 +41,31 @@ export type HRAbsenceState =
  *  (`syncNowOutcomeCopy`). One cause must not grow two sentences. */
 export const NO_HRMAX_SENTENCE =
   'Add your date of birth in Profile — VOLA needs it to work out your heart-rate zones.';
+
+/**
+ * The HRmax lookup's answer, mapped to `hrAbsenceState`'s `hrMaxResolved`.
+ *
+ * Pulled out as a pure function for the reason `useTrackerDay.test.ts` states
+ * for its own guard: proving a three-way mapping should not require
+ * `renderHook` over Clerk, SQLite and the network. It is the whole of W27's
+ * decision, so a test of it is a test of the fix.
+ *
+ * Three answers, and the middle one is the point:
+ * - `true`  — a maximum is resolvable, so the gate will not bail.
+ * - `false` — there is genuinely nothing to go on (no observed max, no usable
+ *   date of birth), INCLUDING the 404 that `GET /v1/profile` returns for an
+ *   athlete with no profile row at all. That 404 used to map to `null`, which
+ *   left the card promising to keep checking for exactly the people W27 is
+ *   about, while the orchestrator bailed on the same throw.
+ * - `null`  — we could not ask (offline, a 5xx). NEVER reported as "no date of
+ *   birth": absence is not zero, and `OfflineError` is not a missing DOB.
+ */
+export function hrMaxResolvedFrom(
+  answer: { ok: true; kind: string } | { ok: false; err: unknown },
+): boolean | null {
+  if (answer.ok) return answer.kind !== 'unresolved';
+  return isNotFound(answer.err) ? false : null;
+}
 
 export function hrAbsenceState(input: {
   /** `null` while the platform toggle read is still in flight. */
@@ -110,7 +136,18 @@ export function hrAbsenceCopy(state: HRAbsenceState, sourceLabel: string): strin
       // deliberately: one cause, one wording. Before W27 this sentence was
       // reachable ONLY by tapping the button, while the automatic path —
       // which hits the identical condition — said nothing.
-      return `${NO_HRMAX_SENTENCE} Until then ${sourceLabel} heart rate can't be brought in.`;
+      // Platform-split, because the two are genuinely different and the
+      // single sentence this replaced was FALSE on Android. iOS returns
+      // before querying HealthKit at all (`biometricSync.ts`'s unresolved
+      // gate), so nothing arrives. Health Connect uploads the samples
+      // anyway and records the attempt as 'none'
+      // (`healthConnectSync.ts:454`) — and that upload is what produces
+      // an observed maximum in the first place, so telling an Android
+      // athlete it 'can't be brought in' is both wrong and discouraging
+      // the one action that fixes it without a date of birth.
+      return sourceLabel === 'Health Connect'
+        ? `${NO_HRMAX_SENTENCE} ${sourceLabel} heart rate still comes in meanwhile — the zones are what wait on it.`
+        : `${NO_HRMAX_SENTENCE} Until then ${sourceLabel} heart rate can't be brought in.`;
     case 'gave_up':
       return (
         `No heart-rate data for this session. VOLA checked ${sourceLabel} for ${RETRY_WINDOW_DAYS} days ` +
@@ -176,10 +213,20 @@ export function autoSyncNowDue(input: {
   hasHeartRate: boolean;
   /** Has this screen instance already made its one attempt? */
   alreadyAttempted: boolean;
+  /** Which health source this screen reads — `healthSourceFor`. An
+   *  unresolved HRmax stops HealthKit dead but not Health Connect. */
+  source?: 'healthkit' | 'health_connect' | null;
 }): boolean {
   if (input.alreadyAttempted) return false;
   if (!input.metricsLoaded) return false;
   if (input.hasHeartRate) return false;
+  // `no_hrmax` is productive on Health Connect and not on HealthKit, so
+  // this cannot be a single state test. W27 added `no_hrmax` and, by
+  // gating on 'checking' alone, silently switched OFF the N552 automatic
+  // attempt for every Android athlete without a date of birth — the exact
+  // attempt that uploads their samples and makes an observed maximum
+  // resolvable without one. Caught in review, not by the suite.
+  if (input.absence === 'no_hrmax') return input.source === 'health_connect';
   return input.absence === 'checking';
 }
 

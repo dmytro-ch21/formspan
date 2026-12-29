@@ -7,7 +7,7 @@ import { enrichHealthConnectSessionNow, readHealthConnectImportEnabled } from '.
 import { isHealthKitSupported } from './healthkit';
 import { readHealthKitImportEnabled } from './healthkitSync';
 import { fetchHRMax } from './hrMax';
-import { autoSyncNowDue, hrAbsenceState, sessionHasHeartRate, type HRAbsenceState, type SyncNowOutcome } from './hrAbsence';
+import { autoSyncNowDue, hrAbsenceState, hrMaxResolvedFrom, sessionHasHeartRate, type HRAbsenceState, type SyncNowOutcome } from './hrAbsence';
 import { readRememberedMonitor } from './hrMonitor/hrMonitorStore';
 import type { TokenGetter } from './useAuthToken';
 import { healthSourceFor, healthSourceLabel } from './vo2MaxSource';
@@ -81,9 +81,16 @@ export function useSessionHRSync(input: {
         let hrMaxResolved: boolean | null = null;
         if (on) {
           try {
-            hrMaxResolved = (await fetchHRMax(getToken, new Date())).kind !== 'unresolved';
-          } catch {
-            hrMaxResolved = null;
+            hrMaxResolved = hrMaxResolvedFrom({ ok: true, kind: (await fetchHRMax(getToken, new Date())).kind });
+          } catch (err) {
+            // A MISSING PROFILE ROW IS NOT AN UNKNOWN. `GET /v1/profile`
+            // 404s when the athlete has no row, and an athlete can reach
+            // these screens without one — so mapping that to `null` left
+            // the card saying 'VOLA keeps checking' for exactly the people
+            // W27 is about, while the orchestrator bailed on the same
+            // throw. 404 means there is no date of birth to read; anything
+            // else (offline, a 5xx) genuinely means we could not ask.
+            hrMaxResolved = hrMaxResolvedFrom({ ok: false, err });
           }
         }
         if (live) setAbsence(hrAbsenceState({ syncOn: on, endedAt, now: new Date(), hrMaxResolved }));
@@ -128,12 +135,12 @@ export function useSessionHRSync(input: {
    */
   const autoAttempted = useRef(false);
   useEffect(() => {
-    if (!autoSyncNowDue({ absence, metricsLoaded, hasHeartRate: sessionHasHeartRate(metrics), alreadyAttempted: autoAttempted.current })) {
+    if (!autoSyncNowDue({ absence, metricsLoaded, hasHeartRate: sessionHasHeartRate(metrics), alreadyAttempted: autoAttempted.current, source })) {
       return;
     }
     autoAttempted.current = true;
     void syncNow();
-  }, [absence, metricsLoaded, metrics, syncNow]);
+  }, [absence, metricsLoaded, metrics, syncNow, source]);
 
   // N528/#958: the remembered monitor's name, for the report's source line
   // ("From your Amazfit GTR 4"). Local to this phone by design.

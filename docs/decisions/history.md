@@ -80577,6 +80577,49 @@ telling the truth, and the parity question is a data-model decision that wants
 its own ticket rather than a rider on a copy fix. Said here so the next reader
 finds a decision rather than an oversight.
 
+**CORRECTION, after review — the paragraph above was wrong in a way worth
+keeping rather than editing away.** It said the Android parity question was
+"out of scope", which would have been true of a change that left Android
+alone. This change did not leave it alone: it **regressed** it. `no_hrmax` was
+added as a state, `autoSyncNowDue` gated the automatic attempt on `'checking'`
+alone, and so the N552 on-open attempt switched OFF for every Android athlete
+without a date of birth — the exact attempt that uploads their samples and
+makes an observed maximum resolvable **without** a date of birth
+(`healthConnectSync.ts:454-460` uploads and records `'none'`; its own comment
+says that upload "is what eventually produces an observed maximum in the first
+place"). The sentence the card then showed them — "Until then Health Connect
+heart rate can't be brought in" — was false, and it discouraged the one action
+that would have fixed their case. Declining to fix a platform difference and
+silently deepening it are not the same decision, and the entry asserted the
+first while the diff did the second.
+
+Fixed by splitting both: `autoSyncNowDue` takes the `source` and returns true
+for `no_hrmax` on Health Connect only, and the copy is per-source. **The
+parity question itself is still out of scope** — that part stands.
+
+**Two more review findings, and one is the original bug surviving in a corner.**
+`GET /v1/profile` 404s for an athlete with no profile row, which `fetchHRMax`
+throws on; mapping that to `null` left the card saying "VOLA keeps checking"
+for exactly the people this ticket is about, while the orchestrator bailed on
+the same throw. `apiError.ts`'s own `isNotFound` doc comment names this shape
+("rendering the first when it's really the second is how an established profile
+ends up presented as a blank first-run form"). Now `isNotFound(err) ? false :
+null`. And the fix's **wiring** had no test at all: coverage over
+`--findRelatedTests lib/useSessionHRSync.ts` executed 51 tests and **never ran
+the changed effect**, so deleting the `fetchHRMax` block — restoring the
+reported bug exactly — would have left the suite green. The mapping is now
+`hrMaxResolvedFrom`, a pure exported function, for the reason
+`useTrackerDay.test.ts` states for its own guard: proving a three-way mapping
+should not require `renderHook` over Clerk, SQLite and the network.
+
+**The test for the 404 failed on its first run, and that is the point of
+running it.** It built the error as `Object.assign(new Error(...), {status:
+404})`, which `isNotFound` answers `false` to — it tests `err instanceof
+ApiError`. A stub built from an assumption cannot falsify that assumption; only
+executing it did. All three guards mutation-verified: restore the 404 to
+`null`, drop the Health Connect line, un-split the copy — each reds exactly one
+test, each restored and re-confirmed green by **re-running**, not by grepping.
+
 **The generalisable shape**, which is why this is a `W` and not an `F`: a
 correct silent guard, plus a status function that cannot see that guard's
 input, equals a screen that confidently describes work that will never happen.

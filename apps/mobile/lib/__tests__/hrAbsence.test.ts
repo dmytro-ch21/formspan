@@ -1,8 +1,11 @@
+import { ApiError, OfflineError } from '../apiError';
 import { RETRY_WINDOW_DAYS } from '../biometric';
 import {
   autoSyncNowDue,
   hrAbsenceCopy,
   hrAbsenceState,
+  hrMaxResolvedFrom,
+  NO_HRMAX_SENTENCE,
   sessionHasHeartRate,
   syncNowButtonVisible,
   syncNowOutcomeCopy,
@@ -234,5 +237,96 @@ describe('no_hrmax copy and affordances (W27/#1298)', () => {
     // after adding a date of birth this button is the sole way back for a
     // session the orchestrator will no longer revisit.
     expect(syncNowButtonVisible('no_hrmax')).toBe(true);
+  });
+});
+
+
+/**
+ * W27 review round 2 — three findings the suite could not have caught, each
+ * pinned here.
+ *
+ * 1. The 404. `GET /v1/profile` errors when the athlete has no profile row,
+ *    and an athlete can reach a session screen without one. Mapping that to
+ *    `null` left the card saying "VOLA keeps checking" for exactly the people
+ *    this ticket is about.
+ * 2. `null` is still "could not ask". Offline must never be reported as a
+ *    missing date of birth.
+ * 3. Android. `enrichHealthConnectSession` uploads the samples even when HRmax
+ *    is unresolved, and that upload is what produces an observed maximum in
+ *    the first place. Gating the automatic attempt on 'checking' alone
+ *    switched it off for every Android athlete without a date of birth.
+ */
+describe('hrMaxResolvedFrom — the three-way answer', () => {
+  it('a resolvable maximum is true', () => {
+    expect(hrMaxResolvedFrom({ ok: true, kind: 'observed' })).toBe(true);
+    expect(hrMaxResolvedFrom({ ok: true, kind: 'from-age' })).toBe(true);
+  });
+
+  it('nothing to go on is false', () => {
+    expect(hrMaxResolvedFrom({ ok: true, kind: 'unresolved' })).toBe(false);
+  });
+
+  it('a 404 means there is no date of birth to read, not that we could not ask', () => {
+    // A REAL ApiError, not a duck-typed object: `isNotFound` is
+    // `err instanceof ApiError && err.status === 404`, so a plain object with
+    // the right fields answers false. The first version of this test used one
+    // and failed — which is the whole reason to run it rather than reason
+    // about it. `apiError.ts`'s own doc comment names this exact shape:
+    // rendering "doesn't exist" when the truth is "I couldn't ask" is how an
+    // established profile gets shown as a blank first-run form.
+    expect(hrMaxResolvedFrom({ ok: false, err: new ApiError('not found', 'not_found', 404) })).toBe(false);
+  });
+
+  it('any other failure is "could not ask" — never reported as a missing date of birth', () => {
+    expect(hrMaxResolvedFrom({ ok: false, err: new Error('network request failed') })).toBe(null);
+    expect(hrMaxResolvedFrom({ ok: false, err: new OfflineError('offline') })).toBe(null);
+    expect(hrMaxResolvedFrom({ ok: false, err: new ApiError('boom', 'internal', 500) })).toBe(null);
+  });
+
+  it('feeds hrAbsenceState so offline still reads as checking, not as no date of birth', () => {
+    const now = new Date('2026-09-05T12:00:00.000Z');
+    const offline = hrMaxResolvedFrom({ ok: false, err: new OfflineError('offline') });
+    expect(hrAbsenceState({ syncOn: true, endedAt: endedHoursAgo(1), now, hrMaxResolved: offline })).toBe('checking');
+  });
+});
+
+describe('autoSyncNowDue — Health Connect keeps its automatic attempt', () => {
+  const base = { metricsLoaded: true, hasHeartRate: false, alreadyAttempted: false };
+
+  it('still fires for checking on either source', () => {
+    expect(autoSyncNowDue({ ...base, absence: 'checking', source: 'healthkit' })).toBe(true);
+    expect(autoSyncNowDue({ ...base, absence: 'checking', source: 'health_connect' })).toBe(true);
+  });
+
+  it('fires for no_hrmax on Health Connect — that attempt uploads the samples', () => {
+    expect(autoSyncNowDue({ ...base, absence: 'no_hrmax', source: 'health_connect' })).toBe(true);
+  });
+
+  it('does not fire for no_hrmax on HealthKit — the pass returns before querying', () => {
+    expect(autoSyncNowDue({ ...base, absence: 'no_hrmax', source: 'healthkit' })).toBe(false);
+    expect(autoSyncNowDue({ ...base, absence: 'no_hrmax', source: null })).toBe(false);
+  });
+
+  it('still respects the guards that come first', () => {
+    expect(autoSyncNowDue({ ...base, alreadyAttempted: true, absence: 'no_hrmax', source: 'health_connect' })).toBe(false);
+    expect(autoSyncNowDue({ ...base, metricsLoaded: false, absence: 'no_hrmax', source: 'health_connect' })).toBe(false);
+    expect(autoSyncNowDue({ ...base, hasHeartRate: true, absence: 'no_hrmax', source: 'health_connect' })).toBe(false);
+  });
+});
+
+describe('the no_hrmax sentence does not lie about Health Connect', () => {
+  it('tells an iOS athlete nothing arrives until a date of birth is there', () => {
+    expect(hrAbsenceCopy('no_hrmax', 'Apple Health')).toContain("can't be brought in");
+  });
+
+  it('does NOT tell an Android athlete that, because the samples do come in', () => {
+    const copy = hrAbsenceCopy('no_hrmax', 'Health Connect');
+    expect(copy).not.toContain("can't be brought in");
+    expect(copy).toContain('still comes in');
+  });
+
+  it('both still carry the one shared sentence naming the action', () => {
+    expect(hrAbsenceCopy('no_hrmax', 'Apple Health')).toContain(NO_HRMAX_SENTENCE);
+    expect(hrAbsenceCopy('no_hrmax', 'Health Connect')).toContain(NO_HRMAX_SENTENCE);
   });
 });
