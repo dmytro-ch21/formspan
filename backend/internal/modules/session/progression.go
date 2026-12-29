@@ -670,8 +670,7 @@ func Progress(in ProgressionInput, now time.Time) (p Plan) {
 
 	if now.Sub(last.PerformedAt) > staleAfter {
 		weeks := int(now.Sub(last.PerformedAt).Hours() / (24 * 7))
-		reps := clampReps(minReps, rng)
-		p.TargetReps = &reps
+		p.TargetReps = capReps(minReps, rng)
 		p.Code = SuggestRepeatStale
 		p.Reason = "It's been " + plural(weeks, "week") +
 			". Repeat this to see where you are before adding to it."
@@ -680,8 +679,7 @@ func Progress(in ProgressionInput, now time.Time) (p Plan) {
 
 	// Effort has to be known before anything can be called room.
 	if !anyEffortRecorded(atWeight) {
-		reps := clampReps(maxReps, rng)
-		p.TargetReps = &reps
+		p.TargetReps = capReps(maxReps, rng)
 		p.Code = SuggestRepeatUnknownEffort
 		p.Reason = "No effort recorded last time, so there's no evidence this was easy. " +
 			"Repeat it and log an RIR or RPE."
@@ -693,7 +691,7 @@ func Progress(in ProgressionInput, now time.Time) (p Plan) {
 	if p.SessionsAtLoad >= stallSessions && !readyForLoadV1(atWeight, sets, rng) {
 		down := roundToPlate(weight * (1 - deloadFraction))
 		if down < weight {
-			reps := rng.High
+			reps := deloadReps(maxReps, rng)
 			p.TargetWeightKg = &down
 			p.TargetReps = &reps
 			p.Code = ProgressDeload
@@ -707,8 +705,7 @@ func Progress(in ProgressionInput, now time.Time) (p Plan) {
 	// Session-wide: a set taken to failure at ANY weight says the session was
 	// hard. See readyForLoadV1's doc comment.
 	if tookToFailure(sets) {
-		reps := clampReps(maxReps, rng)
-		p.TargetReps = &reps
+		p.TargetReps = capReps(maxReps, rng)
 		p.Code = SuggestRepeatHard
 		p.Reason = "You finished at or near failure. Repeat this weight before adding to it."
 		return p
@@ -735,7 +732,7 @@ func Progress(in ProgressionInput, now time.Time) (p Plan) {
 	case p.HitTargetEffort && minReps < rng.High:
 		// Room, but the range isn't finished — reps move first. Progressing
 		// load here is what makes a lifter stall inside a fortnight.
-		reps := clampReps(minReps+1, rng)
+		reps := min(minReps+1, rng.High)
 		p.TargetReps = &reps
 		p.Code = ProgressAddReps
 		p.Reason = "You had reserve left across the set. Same weight, " +
@@ -743,8 +740,7 @@ func Progress(in ProgressionInput, now time.Time) (p Plan) {
 		return p
 
 	default:
-		reps := clampReps(maxReps, rng)
-		p.TargetReps = &reps
+		p.TargetReps = capReps(maxReps, rng)
 		p.Code = ProgressHold
 		p.Reason = "That was close to your limit on at least one set. " +
 			"Repeat it until every set is comfortable, then the reps move."
@@ -1093,21 +1089,33 @@ func roundToPlate(kg float64) float64 {
 	return math.Round(kg/smallestPlateKg) * smallestPlateKg
 }
 
-// clampReps holds a rep target inside the range, which the contract states
-// unconditionally.
+// capReps is the rep target for "about what you did": never above the range,
+// and never raised to meet its floor.
 //
-// It bites when the goal changes: the range is the *current* workout's, while
-// the history came from whatever block it was logged in. A 15-rep set from a
-// hypertrophy phase, re-read under a powerlifting goal, would otherwise come
-// back as "3-5 range, target 15" — a self-contradicting response.
-func clampReps(reps int, rng RepRange) int {
-	if reps < rng.Low {
-		return rng.Low
+// The upper cap bites when the goal changes: the range is the *current*
+// workout's, while the history came from whatever block it was logged in. A
+// 15-rep set re-read under a powerlifting goal must not come back as "3-5
+// range, target 15".
+//
+// The floor used to raise a target too, and that invented sets (W29): 3 reps at
+// 335 became "335 x 8" under an 8-12 range. A weight is chosen from what was
+// lifted, so the reps beside it cannot be a number nobody managed there. Nil
+// when not one rep was done unaided.
+func capReps(reps int, rng RepRange) *int {
+	if reps < 1 {
+		return nil
 	}
-	if reps > rng.High {
-		return rng.High
+	reps = min(reps, rng.High)
+	return &reps
+}
+
+// deloadReps rebuilds from the top of the range, unless the athlete was not yet
+// reaching its floor: then the same reps at less weight.
+func deloadReps(best int, rng RepRange) int {
+	if best >= 1 && best < rng.Low {
+		return best
 	}
-	return reps
+	return rng.High
 }
 
 func plural(n int, unit string) string {

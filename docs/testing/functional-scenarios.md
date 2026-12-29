@@ -25527,3 +25527,12 @@ and an iPad run will pass them vacuously.
   there is exactly one Back control throughout.
 - **Unchanged** — on a phone that does not move bars to the side, each of those
   screens keeps its own Back at the top left.
+
+### A suggestion never asks for reps you have not done (W29, #1313)
+
+- **Happy path** — log 3 reps at a heavy weight under a goal whose range starts
+  higher: next time the suggestion at that weight is 3 (4 with reserve), never
+  the bottom of the range.
+- **Edge case** — a very high-rep set under a low-rep goal is still capped at
+  the top of the range.
+- **Edge case** — every rep assisted: a weight and no rep target.

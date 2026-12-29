@@ -109,7 +109,7 @@ import (
 //
 // ProgressV2 mirrors Progress's overall shape and reuses its pure helpers
 // (topSet, repSpread, reserveOf, allSetsHadReserve, tookToFailure,
-// readyForLoad, clampReps, incrementFor, roundToPlate, itoa, plural) against
+// readyForLoad, capReps, incrementFor, roundToPlate, itoa, plural) against
 // the CORRECTED cohort — none of those helpers care what slice of sets they
 // are handed, and the fix is entirely in which slice that is.
 func ProgressV2(in ProgressionInput, now time.Time) (p Plan) {
@@ -225,9 +225,8 @@ func ProgressV2(in ProgressionInput, now time.Time) (p Plan) {
 
 	if now.Sub(last.PerformedAt) > staleAfter {
 		weeks := int(now.Sub(last.PerformedAt).Hours() / (24 * 7))
-		reps := clampReps(minReps, rng)
 		p.TargetWeightKg = &weight
-		p.TargetReps = &reps
+		p.TargetReps = capReps(minReps, rng)
 		p.Code = SuggestRepeatStale
 		p.Reason = "It's been " + plural(weeks, "week") +
 			". Repeat this to see where you are before adding to it."
@@ -248,9 +247,8 @@ func ProgressV2(in ProgressionInput, now time.Time) (p Plan) {
 
 	all, none := effortCoverage(cohort)
 	if none {
-		reps := clampReps(maxReps, rng)
 		p.TargetWeightKg = &weight
-		p.TargetReps = &reps
+		p.TargetReps = capReps(maxReps, rng)
 		p.Code = SuggestRepeatUnknownEffort
 		p.Reason = "No effort recorded last time, so there's no evidence this was easy. " +
 			"Repeat it and log an RIR or RPE."
@@ -272,7 +270,7 @@ func ProgressV2(in ProgressionInput, now time.Time) (p Plan) {
 	if p.SessionsAtLoad >= stallSessions && !readyForLoad(cohort, rng) {
 		down := roundForProtocolV2(in, weight*(1-deloadFraction))
 		if down < weight {
-			reps := rng.High
+			reps := deloadReps(maxReps, rng)
 			p.TargetWeightKg = &down
 			p.TargetReps = &reps
 			p.Code = ProgressDeload
@@ -283,9 +281,8 @@ func ProgressV2(in ProgressionInput, now time.Time) (p Plan) {
 	}
 
 	if tookToFailure(cohort) {
-		reps := clampReps(maxReps, rng)
 		p.TargetWeightKg = &weight
-		p.TargetReps = &reps
+		p.TargetReps = capReps(maxReps, rng)
 		p.Code = SuggestRepeatHard
 		p.Reason = "You finished at or near failure. Repeat this weight before adding to it."
 		return p
@@ -307,7 +304,7 @@ func ProgressV2(in ProgressionInput, now time.Time) (p Plan) {
 		return p
 
 	case p.HitTargetEffort && minReps < rng.High:
-		reps := clampReps(minReps+1, rng)
+		reps := min(minReps+1, rng.High)
 		p.TargetWeightKg = &weight
 		p.TargetReps = &reps
 		p.Code = ProgressAddReps
@@ -316,9 +313,8 @@ func ProgressV2(in ProgressionInput, now time.Time) (p Plan) {
 		return p
 
 	default:
-		reps := clampReps(maxReps, rng)
 		p.TargetWeightKg = &weight
-		p.TargetReps = &reps
+		p.TargetReps = capReps(maxReps, rng)
 		p.Code = ProgressHold
 		p.Reason = "That was close to your limit on at least one set. " +
 			"Repeat it until every set is comfortable, then the reps move."
