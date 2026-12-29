@@ -399,6 +399,18 @@ jobs:
       - name: Dependabot cannot bump a package both apps share
         run: python3 scripts/check-dependabot-scope.py --self-test && python3 scripts/check-dependabot-scope.py
 
+      # H46 (#1276). SELF-TEST ONLY, deliberately. The full gate shells out to
+      # `pnpm audit`, which needs the registry and is slow, and its CI
+      # equivalent already exists as the separate `Dependency review` job —
+      # running both would be two network round trips answering one question.
+      #
+      # The self-test is here because H51 found a gate whose self-test had
+      # silently vanished from CI when the gate moved jobs, and
+      # `check-verify-chain.py` only checks the CI -> verify direction, never
+      # the reverse. A parser that stops parsing is the failure this catches.
+      - name: The new-advisory differ still parses lockfiles correctly
+        run: python3 scripts/check-new-advisories.py --self-test
+
       # The grip vocabulary is duplicated in Go, mobile and web because there
       # is no shared package to put it in. This is what makes that survivable:
       # drift fails here rather than reaching an athlete as a 400 they cannot

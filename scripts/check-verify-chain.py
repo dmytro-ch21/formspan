@@ -93,6 +93,47 @@ GATE_PREFIXES = (
 # with nothing objecting, because the check only ever sees the gates that are
 # still named like gates. Same floor `check-tasks-integrity.py` puts on ids.
 # Raise this deliberately when a gate is genuinely retired.
+WORKFLOWS = ROOT / ".github/workflows"
+
+# Jobs that produce a check run on a pull request and have NO `package.json`
+# equivalent, each with the reason it cannot have one. H46 (#1276): this file
+# read `ci.yml` and nothing else, so three real PR gates were invisible to it —
+# and a green local `verify` therefore meant less than it read. That hid a HIGH
+# npm advisory on #1275 until somebody looked at CI by hand.
+#
+# A job here is NOT excused from mattering; it is excused from being runnable
+# locally. The point of the manifest is that adding a fourth one is a decision
+# somebody writes down, rather than a hole that opens quietly.
+CI_ONLY_JOBS: dict[str, str] = {
+    "Dependency review": (
+        "actions/dependency-review-action compares the PR's base against its head "
+        "and reports only NEWLY introduced advisories. It needs GitHub's own diff "
+        "of the dependency graph, which does not exist locally. The closest local "
+        "equivalent is check:new-advisories, which is why that gate exists — but "
+        "it is an approximation, not this job."
+    ),
+    "Secret scan (Gitleaks)": (
+        "Scans the pull request's full commit range, including history a local "
+        "working tree may have rewritten. A local run would scan a different set "
+        "of commits and could pass while CI fails."
+    ),
+    "Ready PRs contain work": (
+        "Asserts a non-draft PR's three-dot diff against its base is non-empty. "
+        "There is no PR and no base to compare against before one is opened, so "
+        "the question is unanswerable locally by construction."
+    ),
+}
+
+# The parser below is line-based because this repo's Python checks are
+# deliberately stdlib-only (see CLAUDE.md: `verify` needs no Python toolchain
+# and the CI job needs no setup-python). A hand-rolled YAML reader is fragile,
+# so it is given a positive control: these jobs MUST be found, or the parse is
+# reported as broken rather than as an empty world. Without that, a reader that
+# silently matched nothing would make this whole section vacuous — the exact
+# absence-reads-as-answer failure CLAUDE.md's "Verify that a check can fail"
+# section is about, relocated into the check written to close another one.
+PARSER_CONTROL = ("Backend (Go)", "Dependency review", "Secret scan (Gitleaks)")
+
 MIN_GATES = 28
 
 # A CI command shorter than this substring-matches by accident.
@@ -187,6 +228,73 @@ def gate_runs_in_ci(gate: str, body: str, ci_text: str) -> bool:
     # `go build ./...` all appear in this workflow already, so a future
     # placeholder-length exclusion would match for free.
     return len(command) >= MIN_CI_COMMAND_LEN and command in ci_text
+
+
+def pr_triggered_jobs() -> dict[str, str]:
+    """Every job that produces a check run on a pull request: name -> workflow file.
+
+    Line-based, stdlib-only, and therefore fragile — which is why `main` runs
+    PARSER_CONTROL against the result rather than trusting it. Two things it
+    must get right, both of which a naive reader gets wrong:
+
+    - YAML 1.1 parses a bare `on:` as the boolean true, so a real YAML loader
+      would need `doc.get(True)`. Reading the text sidesteps that, but means
+      finding the `on:` block's extent by indentation.
+    - A job's check-run name is its `name:` if it has one, else its key. Only
+      the top level of `jobs:` counts; a `name:` nested under `steps:` is a
+      step name and is not a check run.
+    """
+    found: dict[str, str] = {}
+    if not WORKFLOWS.is_dir():
+        return found
+
+    for wf in sorted(WORKFLOWS.glob("*.yml")):
+        lines = wf.read_text().splitlines()
+
+        # --- does it trigger on pull_request? ---
+        on_pr = False
+        in_on = False
+        for line in lines:
+            if line.startswith("on:"):
+                in_on = True
+                # The inline forms: `on: pull_request` and `on: [push, pull_request]`
+                if "pull_request" in line:
+                    on_pr = True
+                continue
+            if in_on:
+                stripped = line.strip()
+                # The block ends at the next column-0 key.
+                if line and not line[0].isspace() and stripped and not stripped.startswith("#"):
+                    break
+                if stripped.startswith("pull_request:") or stripped in ("pull_request", "- pull_request"):
+                    on_pr = True
+        if not on_pr:
+            continue
+
+        # --- top-level job names ---
+        in_jobs = False
+        key = None
+        for line in lines:
+            if line.startswith("jobs:"):
+                in_jobs = True
+                continue
+            if not in_jobs:
+                continue
+            if line and not line[0].isspace() and line.strip() and not line.strip().startswith("#"):
+                break  # a column-0 key after `jobs:` ends the section
+            indent = len(line) - len(line.lstrip())
+            stripped = line.strip()
+            if indent == 2 and stripped.endswith(":") and not stripped.startswith("#"):
+                if key is not None:
+                    found.setdefault(key, wf.name)   # previous job had no `name:`
+                key = stripped[:-1]
+            elif indent == 4 and stripped.startswith("name:") and key is not None:
+                found[stripped[len("name:"):].strip().strip("'\"")] = wf.name
+                key = None
+        if key is not None:
+            found.setdefault(key, wf.name)
+
+    return found
 
 
 def main() -> int:
@@ -289,6 +397,77 @@ def main() -> int:
             print("\nALLOWED_OUTSIDE names scripts that do not exist:\n", file=sys.stderr)
             for gate in stale:
                 print(f"  {gate}", file=sys.stderr)
+        return 1
+
+    # ---- H46 (#1276): the workflow-only gates this check could not see ----
+    jobs = pr_triggered_jobs()
+
+    # A fragile parser needs a positive control: zero matches must read as
+    # "the reader is broken", never as "there are no PR gates".
+    unseen = [j for j in PARSER_CONTROL if j not in jobs]
+    if unseen:
+        print(
+            "the workflow reader did not find these known PR jobs:\n\n  "
+            + "\n  ".join(unseen)
+            + "\n\nThat means the reader is broken, not that the jobs are gone. "
+            "It is line-based by design (stdlib only), so a formatting change in "
+            ".github/workflows/ can break it — fix the reader rather than the "
+            "control, which exists precisely so this fails loudly.",
+            file=sys.stderr,
+        )
+        return 1
+
+    # The two checks must agree about how many check runs a PR gets. They
+    # derive it from different places — this one parses the workflows, and
+    # check-ci-checks.py carries a measured literal — so a disagreement means
+    # one of them has gone stale, and neither can be trusted until it is
+    # resolved. Cross-checking them is the only thing that notices.
+    detector = ROOT / "scripts/check-ci-checks.py"
+    if detector.exists():
+        m = re.search(r"^EXPECTED_CHECK_RUNS\s*=\s*(\d+)", detector.read_text(), re.M)
+        if m and int(m.group(1)) != len(jobs):
+            print(
+                f"this script parses {len(jobs)} PR-triggered job(s) from "
+                f".github/workflows/, but check-ci-checks.py's "
+                f"EXPECTED_CHECK_RUNS says {m.group(1)}.\n"
+                "One of the two is stale. Adding a PR-triggered job means "
+                "updating that constant in the same commit; removing one means "
+                "lowering it.",
+                file=sys.stderr,
+            )
+            return 1
+
+    # Every PR job either runs work `verify` also runs (the ci.yml jobs, each of
+    # which shells out to a package.json gate) or is declared CI-only with a
+    # reason. A new workflow that does neither is the H46 hole reopening.
+    undeclared = sorted(
+        name for name, wf in jobs.items()
+        if wf != "ci.yml" and name not in CI_ONLY_JOBS
+    )
+    if undeclared:
+        print(
+            "these jobs produce a check run on every PR, are not part of ci.yml, "
+            "and are not declared CI-only:\n\n  "
+            + "\n  ".join(f"{n}  <- {jobs[n]}" for n in undeclared)
+            + "\n\nA green local `verify` does not cover them, and nothing says so. "
+            "Either give the gate a package.json equivalent in the `verify` chain, "
+            "or add it to CI_ONLY_JOBS with the reason it cannot have one.",
+            file=sys.stderr,
+        )
+        return 1
+
+    # A manifest entry for a job nobody runs any more looks like a considered
+    # exclusion and guards nothing — the same staleness ALLOWED_OUTSIDE checks
+    # for one level up.
+    phantom = sorted(n for n in CI_ONLY_JOBS if n not in jobs)
+    if phantom:
+        print(
+            "CI_ONLY_JOBS names jobs that no PR-triggered workflow declares:\n\n  "
+            + "\n  ".join(phantom)
+            + "\n\nEither the job was renamed (update the entry) or removed "
+            "(delete it). A stale entry excuses a gate that does not exist.",
+            file=sys.stderr,
+        )
         return 1
 
     outside = sorted(g for g in gates if g not in covered)
