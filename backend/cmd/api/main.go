@@ -37,6 +37,7 @@ import (
 	"github.com/dmytro-ch21/vola/backend/internal/modules/nutrition"
 	"github.com/dmytro-ch21/vola/backend/internal/modules/plan"
 	"github.com/dmytro-ch21/vola/backend/internal/modules/profile"
+	"github.com/dmytro-ch21/vola/backend/internal/modules/recap"
 	"github.com/dmytro-ch21/vola/backend/internal/modules/running"
 	"github.com/dmytro-ch21/vola/backend/internal/modules/sequence"
 	"github.com/dmytro-ch21/vola/backend/internal/modules/session"
@@ -331,6 +332,7 @@ func main() {
 	}))
 	featureFlagRepo := featureflag.NewPostgresRepository(pool)
 	featureFlagHandler := featureflag.NewHandler(featureFlagRepo)
+	recapHandler := recap.NewHandler(recap.NewPostgresRepository(pool), featureFlagRepo)
 	activityHandler := activity.NewHandler(activity.NewPostgresRepository(pool))
 	exerciseRepo := exercise.NewPostgresRepository(pool)
 	exerciseHandler := exercise.NewHandler(exerciseRepo, os.Getenv("MEDIA_BASE_URL"))
@@ -748,6 +750,9 @@ func main() {
 	// granted by hand would stop being evidence of anything, and would make
 	// every other one a claim rather than a fact.
 	mux.Handle("GET /v1/bjj/accomplishments", verifier.RequireAuth(http.HandlerFunc(accomplishmentHandler.List)))
+
+	// The year recap (N588): the caller's own finished year, behind a flag.
+	mux.Handle("GET /v1/recaps/{year}", verifier.RequireAuth(http.HandlerFunc(recapHandler.Get)))
 
 	// The competitive record: what you entered, in which division, and how it
 	// went.
