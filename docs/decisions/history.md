@@ -80084,8 +80084,13 @@ annotates.
   is absent from stages 1/2/3 cannot have been written by anybody, so git made
   it. Its only error is to MISS a generated line whose text collides with a
   quoted one — a bare `=======`, which a branch quoting a two-sided hunk really
-  does contribute — and `_expand_hunks` closes exactly that, because a collided
-  separator lies between an opener and a closer that did not collide.
+  does contribute. `_expand_hunks` handles it by reading git's OWN OUTPUT
+  FORMAT rather than inferring from content: in diff3 the separator is the
+  first bare `=======` after the `|||||||` base section, so one quoted in the
+  ours section is excluded by construction and one quoted in theirs falls
+  after git's. In `merge` style there is no base marker, nothing in the file
+  tells the candidates apart, and it counts them ALL and says so — "closes
+  exactly that" is what an earlier draft claimed, and it over-promised.
 - *Fence-awareness* (the rule `check_shape` has used since N63) is NOT sound in
   either direction. It can hide a real marker when a hunk shifts fence parity,
   and it can EXPOSE the decoys.
@@ -80132,6 +80137,53 @@ The four attempts, each falsified by measurement rather than by argument:
    brackets were wrong. `fence_missed` now comes from the proven set alone.
    Same half-resolved fixture: `UNRESOLVED — 5 structural marker line(s): 200,
    202, 79588, 79590, 79592`, decoys back under `PROSE and were ignored`.
+
+6. **And a FOURTH pass found a fourth door, which the fix for (5) opened.**
+   (5) took "the first bare `=======` per hunk", and a quoted one in the OURS
+   section always precedes git's. Built with a real `git merge` on a copy of
+   `origin/main`: markers at 79497 `<<<<<<<`, 79503 `=======` (quoted inside
+   the entry), 79506 `|||||||`, 79507 `=======` (git's), 79512 `>>>>>>>`. The
+   tool named `79497, 79503, 79506, 79512` — **documentation as structure** —
+   called git's own 79507 `AMBIGUOUS … somebody wrote them`, and then, after a
+   reader deleted exactly the four lines it named, printed `clean — no
+   structural conflict markers`, **exit 0**, *with git's separator still in the
+   file*.
+
+   **That is categorically worse than the first three and is why it gets its
+   own paragraph.** Every earlier defect OVER-reported: it named documentation
+   as structure, and a careful reader could still check. This one
+   under-reported and then CERTIFIED the result, contradicting the contract
+   CLAUDE.md states in as many words — "Exit 0 means resolved; exit 1 means
+   markers remain" — so a reader who trusts the tool commits a half-resolved
+   file, which is the state `check:doc-merge` exists to catch. It reproduced
+   in `merge` style too, and with an unfenced setext `=======`. A quote in
+   *theirs* was handled correctly. And `d024c589` had named 79507 correctly,
+   so it was a regression introduced by the fix.
+
+7. **Stop inferring; read git's output format.** In diff3 the separator is the
+   first bare `=======` AFTER the `|||||||` base section, because that is
+   where the format puts it — a structural fact, not a signal read out of the
+   text. A separator before the base marker is ours-section content by
+   construction, and one quoted in theirs falls after git's, which is why
+   taking the FIRST is correct in both directions. In `merge` style there is
+   no base marker and nothing distinguishes the candidates, so all of them are
+   counted and the output says it could not tell. Over-reporting costs a read;
+   guessing wrong exits 0 on an unresolved file.
+
+**`git merge-file` was measured as the alternative and rejected, and the
+measurement is the useful part.** The three stages are available mid-
+resolution (`git ls-files -u` shows all three; `git show :1:`/`:2:`/`:3:`
+extract them), and `git merge-file -p --diff3` does regenerate git's canonical
+conflicted output. But **that output carries the identical ambiguity at the
+identical line numbers** — 79503 and 79507 both bare `=======`, marker lines
+`[41626, 79497, 79503, 79506, 79507, 79512]` in both the regenerated file and
+the worktree. Regenerating the artefact confirms *positions*; it does not
+disambiguate *text*, because the collision is in the bytes. And after a
+partial edit the two stop lining up at all (one deleted opener moved the
+worktree's markers to `[79496, 79502, 79505, 79506, 79511]`), so any
+position mapping is guesswork. The `|||||||` anchor is what "read the
+artefact" actually amounts to here, and merge-file confirms the anchor rather
+than improving on it.
 
 **The guards overlap, and that nearly hid both of them.** On the first
 fixture written for (5), either guard alone blocks the sweep, so mutating
@@ -80330,7 +80382,15 @@ re-running**, never by grepping the file.
 6. The note stops saying `FLOOR` -> the wording assertion goes red.
 7. `NEEDS_REBASE_LABEL` drifts from `conflict-label.py` -> the `ast` parity
    check names both values.
-8. `except (OSError, ValueError)` narrowed back to `except OSError` -> the
+8. The `|||||||` anchor dropped -> the quoted-separator-first case goes red.
+9. `merge` style guesses the first candidate instead of taking all -> two
+   cases red, including the exit-0-on-an-unresolved-file one.
+10. The anchored pick changed from the first candidate after the base marker
+   to the last -> the MIRROR case (a quote in theirs) goes red. Nothing
+   covered that until this mutation stayed green, which is how it was found:
+   with only one candidate after the anchor, first and last are the same
+   line, so the fixture could not tell the two rules apart.
+11. `except (OSError, ValueError)` narrowed back to `except OSError` -> the
    self-test CRASHES with an uncaught `UnicodeDecodeError`, which is the
    defect itself rather than a clean failure, and is the observation worth
    having: an advisory line taking the whole gate down with it.

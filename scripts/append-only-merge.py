@@ -1047,16 +1047,92 @@ def self_test() -> int:
                 if l == SEPARATOR)
     check("locate: the fixture really does hide the separator behind a fence",
           fs_n not in marker_lines(fenced_sep)[0]
-          and fs_n in _expand_hunks(fenced_sep,
-                                    provenance_markers(fenced_sep, fs_stage)),
+          and fs_n in _expand_hunks(
+              fenced_sep, provenance_markers(fenced_sep, fs_stage))[0],
           f"line {fs_n}: fenced={fs_n not in marker_lines(fenced_sep)[0]}")
     fs_lines = conflict_report("fixture.md", fenced_sep, fs_stage)[1]
     claimed = [n for l in fs_lines if "in NO merge stage" in l
-               for n in _expand_hunks(fenced_sep,
-                                      provenance_markers(fenced_sep, fs_stage))
+               for n in _expand_hunks(
+                   fenced_sep, provenance_markers(fenced_sep, fs_stage))[0]
                if str(n) in l]
     in_stages = [n for n in claimed
                  if fenced_sep.splitlines()[n - 1] in fs_stage]
+    #     A quoted bare separator BEFORE git's, which is where one in the
+    #     OURS section always falls. Taking "the first per hunk" picked the
+    #     quoted one, left git's uncounted, and then certified the file as
+    #     clean once a reader deleted what it named — the only defect in this
+    #     ticket that UNDER-reported. Four review passes to find it, and the
+    #     previous fix is what introduced it, so the fixture is kept verbatim.
+    diff3_hunk = ("# History\n\n" + "<" * 7 + " HEAD\nours line\n```\n"
+                  + SEPARATOR + "\n```\n" + "|" * 7 + " abc1234\nbase line\n"
+                  + SEPARATOR + "\ntheirs line\n" + ">" * 7 + " t\n\n"
+                  + OPEN_ITEMS + "- gap\n")
+    rows = diff3_hunk.splitlines()
+    quoted_sep = next(i + 1 for i, l in enumerate(rows) if l == SEPARATOR)
+    git_sep = next(i + 1 for i, l in enumerate(rows)
+                   if l == SEPARATOR and i + 1 > quoted_sep)
+    base_n = next(i + 1 for i, l in enumerate(rows) if l.startswith("|" * 7))
+    d3_stage = {SEPARATOR}
+    check("locate: the fixture really does put a quoted separator FIRST",
+          quoted_sep < base_n < git_sep,
+          f"quoted {quoted_sep}, base {base_n}, git {git_sep}")
+    d3_lines = conflict_report("fixture.md", diff3_hunk, d3_stage)[1]
+    d3_struct, _ = _expand_hunks(diff3_hunk,
+                                 provenance_markers(diff3_hunk, d3_stage))
+    check("locate: git's separator is the one AFTER the base marker",
+          git_sep in d3_struct, f"structural {d3_struct}, git's is {git_sep}")
+    check("locate: the quoted separator before it is NOT counted",
+          quoted_sep not in d3_struct, f"structural {d3_struct}")
+    # And the consequence that makes this the worst of the four: obey the
+    # output literally and the file must really be resolved.
+    obeyed = "\n".join(l for i, l in enumerate(rows, 1) if i not in d3_struct)
+    ob_code, ob_lines = conflict_report("fixture.md", obeyed, d3_stage)
+    check("locate: after deleting exactly what it named, nothing git wrote is left",
+          not any(l == SEPARATOR or l.startswith(("<" * 7, "|" * 7, ">" * 7))
+                  for i, l in enumerate(obeyed.splitlines(), 1)
+                  if i in _expand_hunks(obeyed,
+                                        provenance_markers(obeyed, d3_stage))[0]),
+          str(ob_lines))
+    check("locate: and exit 0 is TRUE when it is given",
+          ob_code == 0 and "clean" in ob_lines[0], str(ob_lines))
+
+    #     The MIRROR case, and the reason `cands[0]` is load-bearing rather
+    #     than cosmetic: a quote in the THEIRS section falls AFTER git's
+    #     separator, so taking the last candidate after the base marker picks
+    #     the quoted one — the same defect reflected. Taking the first is
+    #     correct in both directions because git's separator opens the theirs
+    #     section, so nothing git wrote can follow a quote from inside it.
+    #     Nothing covered this until mutating `cands[0]` to `cands[-1]` stayed
+    #     green.
+    theirs_quote = diff3_hunk.replace(
+        "theirs line\n", "theirs line\n```\n" + SEPARATOR + "\n```\n", 1)
+    tq_rows = theirs_quote.splitlines()
+    tq_base = next(i + 1 for i, l in enumerate(tq_rows) if l.startswith("|" * 7))
+    tq_seps = [i + 1 for i, l in enumerate(tq_rows) if l == SEPARATOR]
+    tq_after = [n for n in tq_seps if n > tq_base]
+    tq_struct = _expand_hunks(theirs_quote,
+                              provenance_markers(theirs_quote, d3_stage))[0]
+    check("locate: the mirror fixture really puts a quote AFTER git's separator",
+          len(tq_after) == 2, f"separators after the base marker: {tq_after}")
+    check("locate: git's is the FIRST after the base marker, not the last",
+          tq_after[0] in tq_struct and tq_after[-1] not in tq_struct,
+          f"after {tq_after}, structural {tq_struct}")
+
+    #     `merge` style has no base marker, so nothing in the file tells the
+    #     candidates apart. Over-report rather than certify: take them all.
+    merge_hunk = diff3_hunk.replace("|" * 7 + " abc1234\nbase line\n", "", 1)
+    m_rows = merge_hunk.splitlines()
+    m_seps = [i + 1 for i, l in enumerate(m_rows) if l == SEPARATOR]
+    m_struct, m_guessed = _expand_hunks(
+        merge_hunk, provenance_markers(merge_hunk, d3_stage))
+    m_code, m_lines = conflict_report("fixture.md", merge_hunk, d3_stage)
+    check("locate: merge style with two candidates counts BOTH",
+          set(m_seps) <= set(m_struct) and m_guessed == m_seps,
+          f"seps {m_seps}, structural {m_struct}, guessed {m_guessed}")
+    check("locate: and says it could not tell them apart",
+          m_code == 1 and any("could not be told apart" in l for l in m_lines),
+          str(m_lines))
+
     check("locate: no line the output says is in NO merge stage is in one",
           not in_stages,
           f"claimed {claimed}, of which {in_stages} ARE in the stages: {fs_lines}")
@@ -1701,8 +1777,9 @@ def provenance_markers(text: str, stage_markers: set[str]) -> list[int]:
 SEPARATOR = "=" * 7
 
 
-def _expand_hunks(text: str, seeds: list[int]) -> list[int]:
-    """`seeds`, plus the BARE `=======` inside a hunk the seeds truly bracket.
+def _expand_hunks(text: str,
+                  seeds: list[int]) -> tuple[list[int], list[int]]:
+    """(lines, guessed): `seeds` plus the BARE `=======` of each bracketed hunk.
 
     Closes provenance's one measured blind spot. git writes the separator as
     exactly seven `=` and nothing else, which is the only marker somebody can
@@ -1727,15 +1804,46 @@ def _expand_hunks(text: str, seeds: list[int]) -> list[int]:
       A missing closer, or a nested opener, means the file is malformed, and
       the honest answer there is to expand nothing rather than to guess a
       pairing.
-    - Only a line that IS the bare separator is added, and only the first per
-      hunk. A decoy separator carries trailing text (`======= theirs  120
-      lines`), so it can never be swept in even if the brackets were wrong.
+    - Only a line that IS the bare separator is added. A decoy separator
+      carries trailing text (`======= theirs  120 lines`), so it can never be
+      swept in even if the brackets were wrong.
+
+    **And "the first per hunk" was a THIRD defect, found by a fourth review
+    pass, worse in kind than the two above.** A quoted bare `=======` inside
+    the OURS section always precedes git's, so `break` took the wrong one:
+    measured on a real `git merge`, the tool named 79503 (documentation) as
+    structural, called git's own 79507 `AMBIGUOUS … somebody wrote them`, and
+    then — after a reader deleted exactly the four lines it named — printed
+    `clean`, exit 0, with git's separator still in the file. Every earlier
+    defect OVER-reported, which a careful reader could still catch; this one
+    under-reported and then CERTIFIED the result, contradicting the contract
+    "exit 0 means resolved". It was a regression introduced by the previous
+    fix, and `d024c589` had named 79507 correctly.
+
+    What replaces the guess is git's own output format rather than another
+    inference about content: **in diff3 the separator is the first bare
+    `=======` AFTER the `|||||||` base section**, because that is where the
+    format puts it. A separator before the base marker is ours-section
+    content by construction.
+
+    `git merge-file` was measured as the alternative and REJECTED: it
+    regenerates canonical output carrying the identical ambiguity at the
+    identical line numbers (79503 and 79507 both bare), so it confirms
+    positions without disambiguating text — and after any partial edit its
+    line numbers stop lining up with the worktree's at all.
+
+    In `merge` style there is no base marker and nothing in the file
+    distinguishes the candidates. There this takes them ALL and reports them
+    as guessed, because over-reporting costs a read while guessing wrong
+    exits 0 on an unresolved file.
     """
     lines = text.splitlines()
     seen = set(seeds)
     opens = sorted(n for n in seeds if lines[n - 1].startswith("<" * 7))
     closes = sorted(n for n in seeds if lines[n - 1].startswith(">" * 7))
+    bases = sorted(n for n in seeds if lines[n - 1].startswith("|" * 7))
     out = set(seeds)
+    guessed: list[int] = []
     for o in opens:
         close = next((c for c in closes if c > o), None)
         if close is None:
@@ -1743,11 +1851,26 @@ def _expand_hunks(text: str, seeds: list[int]) -> list[int]:
         nxt = next((n for n in opens if n > o), None)
         if nxt is not None and nxt < close:
             continue
-        for n in range(o + 1, close):
-            if lines[n - 1] == SEPARATOR and n not in seen:
-                out.add(n)
-                break
-    return sorted(out)
+        base = next((b for b in bases if o < b < close), None)
+        lo = base if base is not None else o
+        cands = [n for n in range(lo + 1, close)
+                 if lines[n - 1] == SEPARATOR and n not in seen]
+        if not cands:
+            continue
+        if base is not None:
+            # diff3: git's separator is the FIRST after the base section, by
+            # the format's own construction. Exact, so take it alone.
+            out.add(cands[0])
+        elif len(cands) == 1:
+            out.add(cands[0])
+        else:
+            # merge style, more than one candidate, and nothing in the file
+            # distinguishes them. Take them ALL rather than guess: over-
+            # reporting costs a read, and guessing wrong exits 0 on an
+            # unresolved file.
+            out.update(cands)
+            guessed += cands
+    return sorted(out), sorted(set(guessed))
 
 
 def conflict_report(rel: str, text: str,
@@ -1796,13 +1919,14 @@ def conflict_report(rel: str, text: str,
         # decoys. `ac-verifier` found it; narrowing the expansion alone would
         # have left the false sentence reachable.
         proven = provenance_markers(text, stage_markers)
-        by_provenance = _expand_hunks(text, proven)
+        by_provenance, guessed = _expand_hunks(text, proven)
         structural = by_provenance
         ambiguous = sorted(set(by_fence) - set(structural))
         fence_missed = sorted(set(proven) - set(by_fence))
     else:
         proven = []
         by_provenance = []
+        guessed = []
         structural = by_fence
         ambiguous = []
         fence_missed = []
@@ -1847,10 +1971,21 @@ def conflict_report(rel: str, text: str,
         if ambiguous:
             out.append(
                 f"  AMBIGUOUS, not counted above: {', '.join(map(str, ambiguous))}"
-                " — outside a code fence but PRESENT in the merge stages, so "
-                "somebody wrote them. Either quoted prose a fence-parity shift "
-                "exposed, or text typed during this resolution. Read them before "
+                " — outside a code fence but PRESENT in the merge stages. That "
+                "is consistent with quoted prose a fence-parity shift exposed, "
+                "with text typed during this resolution, AND with git's own "
+                "separator colliding byte-for-byte with a quoted one, so it is "
+                "not evidence that a person wrote them. Read them before "
                 "removing anything."
+            )
+        if guessed:
+            out.append(
+                f"  {len(guessed)} separator(s) could not be told apart: "
+                f"{', '.join(map(str, guessed))}. This hunk is in `merge` "
+                "style, so there is no `|||||||` to anchor on and nothing in "
+                "the file distinguishes git's separator from one the entry "
+                "quotes. ALL of them are counted above, deliberately — read "
+                "each before deleting it, and expect to keep one."
             )
         out.append(
             "  decided by provenance against the index"

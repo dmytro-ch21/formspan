@@ -941,7 +941,8 @@ code fence, in the N63 entry that documents this very trap. They are
 byte-identical on `origin/main` — permanent documentation, not damage — and
 they sit ~37,000 lines above where an appended entry conflicts. Verified
 2026-12-22 by resolving a real conflict in the real file: the raw grep's first
-hit was 41623, the conflict was at 79284.
+hit was 41623, the conflict was at 79495. (The exact line moves with every
+entry; the point is the ~38,000-line gap, not the number.)
 
 **This is structurally the same trap as `## Open items / known gaps as of this
 entry`** (8 occurrences once this section's own history entry lands, 1 of them
@@ -960,15 +961,31 @@ pnpm run conflicts:locate          # or: python3 scripts/append-only-merge.py --
 ```
 
 **While the path is unmerged it decides by PROVENANCE**: a marker line whose
-text is absent from `git show :1:`/`:2:`/`:3:` cannot have been written by
-anybody, so git made it. That is sound in a way a fence scan is not — a
+text is absent from `git show :1:`/`:2:`/`:3:` was in no side git merged, so
+git almost certainly wrote it. **Not "cannot have been written by anybody"**,
+which is what this sentence used to say and is false — a marker you type
+*during* the resolution is absent from every stage too, and the tool says so
+in those words rather than pretending otherwise. That is sound in a way a
+fence scan is not — a
 conflict that alters a fence opener above line 41623 flips parity for the rest
 of the file and makes all four decoys read as *structure*, which is a resolver
 being told to delete the documentation. (Reproduced on a copy of the real file
 2026-12-22, and it is why an earlier version that UNIONed the two was wrong.)
 A fence-only hit is reported as `AMBIGUOUS` instead of counted. With no stages
 — a committed file, or after `git add` — it falls back to the fence scan and
-says so.
+says so, including that the lines it names may be documentation.
+
+**The one marker provenance cannot place is a bare `=======`**, because git
+writes it with nothing after it and that is the one marker somebody can quote
+byte-identically by accident. In **diff3** the answer is exact and comes from
+git's own format rather than from any inference: the separator is the first
+bare `=======` AFTER the `|||||||` base section, so one quoted in the ours
+section is excluded by construction. In **`merge` style** there is no base
+marker and nothing in the file tells the candidates apart, so the tool counts
+them ALL and says it could not tell — over-reporting costs you a read, while
+guessing wrong exits 0 on a file that is not resolved. Which is exactly what a
+"take the first one" version did, and it is the only defect in this ticket
+that under-reported.
 
 It also names the prose markers it ignored and prints what the raw grep would
 have said, so the two never silently disagree. Exit 0 means resolved; exit 1
