@@ -81465,10 +81465,15 @@ the time: freezing v1 was a staged-rollout safety property, and the frozen
 engine was meant to be a short-lived rollback target.
 
 **It was never short-lived.** The flag is seeded `FALSE` in migration 000002
-and nothing has ever written to it; flipping it is blocked on a product call
-about RIR/RPE calibration (**#940**, open and unassigned — see #753's
-2026-09-08 shadow-replay comment, which found 23% of sets carrying both
-readings conflict at v2's real threshold). Four months on, "v1 unchanged" had
+and nothing has ever written to it. The reason it stayed off was a product
+call about RIR/RPE calibration — #753's 2026-09-08 shadow-replay comment found
+23% of sets carrying both readings conflict at v2's real threshold, which
+would have replaced working suggestions with "log just one of the two" across
+a quarter of this athlete's exercises. (**Correction, from ac-verifier:** that
+blocker is partly resolved — **#940**'s fix merged as PR #941, so RIR and RPE
+are mutually exclusive at entry now; #940 is open only for device evidence.
+The ENTRY-level cause is fixed; the ~599 historical sets carrying both are
+not, and the flag is still off.) Four months on, "v1 unchanged" had
 stopped meaning "a safe rollback target" and started meaning "every athlete
 keeps being told to perform a set nobody performed, indefinitely". So the
 cross-weight recombination — and **only** that finding — is fixed in v1 too.
@@ -81550,23 +81555,61 @@ described above) and the epsilon comparison. An earlier draft of this entry
 claimed seven mutations all verified; that was wrong for the deload gate,
 which the reviewer checked and found green.
 
+**Then `ac-verifier` found a third vacuous test of exactly the same shape, and
+this change had CAUSED it.** `TestSuggestionsHandler_FlagOnUsesV2AndNeverInventsTheSet`
+could no longer tell which engine had run, because once v1 clears the golden
+invariant too, both engines answer the reported fixture identically — proved
+by swapping `ProgressV2` for `Progress` in the handler and watching it pass.
+Both flag-side handler tests now use the UNFINISHED fixture as the
+discriminator: only v2 refuses an unfinished session as history. That is two
+instances of one lesson — **a test that pins "engine A, not engine B" stops
+testing anything the moment the two agree** — and the agreement is the thing
+this change was for.
+
+The golden table also did not cover every branch while this entry claimed it
+did. `repeat_stale`, `hold` and `deload` were missing, and mutating the stale
+branch left the whole package green — because on the reported fixture the top
+set has the FEWEST reps, so the session minimum and the cohort minimum are the
+same number and that branch cannot tell them apart. All three branches are in
+the table (or beside it, for `deload`'s different fixture arity) now, and a
+separate fixture with a light ramp set isolates the stale branch's slice.
+
 ### What this leaves open
 
 - **A second, distinct invented-set mechanism is still live in BOTH engines,
-  and the ticket's golden criterion as written does not catch it.** `clampReps`
-  holds a target inside the goal's rep range, and it clamps **upward** as well
-  as down. Measured on #753's own fixture, after this change: v1 returns
-  `335 × 5` and **v2 returns `335 × 5` too**, from a top set of 3 reps at 335.
-  Neither is `335 × 8`, so the ticket's "no branch may ever generate 335 × 8"
-  passes while the prose still says *repeat* beside a number the athlete did
-  not do. This is deliberately NOT fixed here: it is a different mechanism (a
-  range floor, not a cohort), it affects a flag-gated engine as well as the
-  live one, and the configured answer already exists — phase 2's per-item
-  `rep_range_min/max` (N494/#864, merged) would make a 3-rep top set sit
-  inside its own 3–5 range, at which point nothing is manufactured. Needs its
-  own ticket, and a decision on what a goal-range mismatch should emit when no
-  protocol is configured — plausibly abstain, per #753's own "explain the
-  uncertainty and abstain" principle.
+  and it can produce `335 × 8` literally.** `clampReps` holds a target inside
+  the rep range and clamps **upward** as well as down, so a top set below the
+  range floor comes back raised to it. An earlier draft of this entry said
+  this produced `335 × 5` under both engines and therefore never the forbidden
+  pair; **ac-verifier measured that claim and it is wrong** — it was only true
+  of the general goal. On #753's own fixture, with its 3-rep top set:
+
+  | Path | Result |
+  |---|---|
+  | v1, general goal | `335 × 5` |
+  | v1, hypertrophy | `335 × 6` |
+  | v1, **endurance** (12–20) | **`335 × 12`** — the same rep count as the 228 sets, by coincidence of the floor |
+  | v2 with a configured item range of 8–12 (flag on) | **`335 × 8`, literally**, on four separate branches |
+
+  So the honest statement of what this change achieves is: **the cross-weight
+  recombination is gone**, which is the mechanism #753 diagnosed and named.
+  The ticket's criterion is worded causally ("from reps performed at 228") and
+  that is MET — the 228 sets cannot influence the target at all now. But "no
+  branch may ever generate 335 × 8" read as a bare output assertion is **not**
+  true, and nobody should tick that box without saying so.
+
+  Deliberately not fixed here: it is a different mechanism (a range floor, not
+  a cohort), it affects the flag-gated engine as much as the live one, and the
+  right answer needs a decision rather than a patch — plausibly abstain, per
+  #753's own "when VOLA cannot prove that two performances are comparable, it
+  must explain the uncertainty and abstain". Needs its own ticket.
+
+  **And the obvious mitigation does not apply to the served engine.** An
+  earlier draft said phase 2's per-item `rep_range_min/max` (N494/#864,
+  merged) already solves it by letting a 3-rep top set sit inside its own 3–5
+  range. That is false for v1: `Progress` never reads `ProgressionInput.Protocol`
+  at all. Configuring a protocol today changes nothing for anyone not on the
+  flag — which is everyone.
 - **v1 still has no `abstain`.** It cannot decline to answer, so on ambiguous
   evidence it returns its most conservative *number* rather than no number.
   That is the phase-1 item the flag still gates, and this change does not move
@@ -81583,6 +81626,20 @@ which the reviewer checked and found green.
   cohort. It is flag-gated, so nothing is served from it, but the fix v1 just
   got does not apply there as written — v2 would need the same two-slice
   split. Noted on #753 rather than changed here.
+- **The decision record is honest about what it counts, not a causal account
+  of the Code.** Because v1's effort gates read the whole session while its
+  rep range reads the cohort, a set recorded under
+  `different_weight_than_anchor` can still be the entire reason for the Code —
+  `repeat_hard` on a dropped-to-failure session records `included 1, excluded
+  {different_weight_than_anchor: 2}, coverage all`, and those two sets are why.
+  Stated in the function's own comment rather than fixed: fixing it means
+  recording the effort cohort separately from the rep cohort, which is a
+  schema change and belongs with phase 5.
+- **Mobile's `applySuggestions` fills only empty fields**, so a template
+  carrying `target_reps: 8` with no weight would prefill the suggested 335
+  beside the template's own 8 — reassembling the forbidden pair on the client,
+  from two sources neither of which is wrong. Read in the code, not run.
+  Outside this ticket's engine scope; worth its own look.
 - **`setsAtWeight` is still duplicated** rather than shared with v2's
   identical `sameWeightCohort`. Review corrected the stated reason — the
   parallel-not-layered rule is DIRECTIONAL (v2 already calls `repSpread`,

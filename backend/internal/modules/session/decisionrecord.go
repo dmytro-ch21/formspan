@@ -293,8 +293,21 @@ func findSessionEffort(recent []SessionEffort, sessionID string) (SessionEffort,
 // which of the evidence session's sets counted — straightWorkingSetsWithWeight
 // for v2, workingSetsWithWeight for v1, then the anchor-weight narrowing for
 // BOTH — so BuildDecisionRecord's effort-coverage reading is computed over
-// exactly the set list the engine reasoned over, never a re-derived
-// approximation of it.
+// exactly the set list the engine reasoned over for the REP RANGE.
+//
+// That qualifier is load-bearing and ac-verifier caught its absence. Since
+// N450 v1's effort gates (tookToFailure, allSetsHadReserve) deliberately read
+// the WHOLE session while the rep range reads the anchor cohort — see
+// readyForLoadV1 — so a set listed here under
+// `different_weight_than_anchor` may still be the reason for the Code. The
+// clearest instance: 8 reps at 100 with 2 in reserve, then 5 and 3 at 95 both
+// at RIR 0 records as `repeat_hard, included 1, excluded
+// {different_weight_than_anchor: 2}, coverage all` — and those two excluded
+// sets are the entire reason it is `repeat_hard`. The record is honest about
+// what it counts; it is NOT a complete causal account of the Code, and
+// reading it as one would be wrong. Making it one means recording the effort
+// cohort separately from the rep cohort, which is a schema change and
+// belongs with the rest of phase 5 rather than here.
 //
 // N450: the anchor narrowing used to be v2-only, because v1 genuinely did not
 // narrow. It does now, and until this was fixed the recorder wrote a v1 row

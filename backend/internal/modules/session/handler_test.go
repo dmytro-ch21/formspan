@@ -658,9 +658,43 @@ func TestSuggestionsHandler_FlagOnUsesV2AndNeverInventsTheSet(t *testing.T) {
 		t.Fatalf("body did not decode: %v — %s", err, rec.Body.String())
 	}
 	s := body.Suggestions[0]
-	if s.TargetWeightKg != nil && nearlyEqual(*s.TargetWeightKg, lb335Kg) && s.TargetReps != nil && *s.TargetReps == 8 {
+	if s.TargetWeightKg == nil || s.TargetReps == nil {
+		t.Fatalf("expected a prescription with the flag on, got weight=%v reps=%v (code %s)",
+			s.TargetWeightKg, s.TargetReps, s.Code)
+	}
+	if nearlyEqual(*s.TargetWeightKg, lb335Kg) && *s.TargetReps == 8 {
 		t.Fatalf("GOLDEN TEST VIOLATION over the wire: got 335-equivalent x 8 with the "+
 			"flag on. code=%s reason=%q", s.Code, s.Reason)
+	}
+
+	// And it has to be V2 that produced it. Since N450 both engines clear the
+	// golden invariant on the finished fixture, so the assertions above can no
+	// longer tell which one ran — ac-verifier proved that by swapping
+	// ProgressV2 for Progress in the handler and watching this test pass. An
+	// UNFINISHED session is the discriminator: v2 refuses it as history and
+	// returns no target at all, v1 does not read Finished and prescribes from
+	// it. (Same correction as TestSuggestionsHandler_FlagSourceErrorStaysOnV1,
+	// arrived at from the opposite side of the flag.)
+	unfinished := &suggestionsFakeRepo{
+		efforts: map[string]ProgressionInput{"back-squat": goldenSquatFixture(false)},
+		bestRMs: map[string]float64{},
+	}
+	h2 := NewHandler(unfinished, &fakeFlagSource{enabled: true}, nil)
+	req2 := httptest.NewRequest(http.MethodGet,
+		"/v1/sessions/suggestions?exercise_ids=back-squat", nil)
+	req2 = signedInSession(req2, "user-1")
+	rec2 := httptest.NewRecorder()
+	h2.Suggestions(rec2, req2)
+
+	var body2 struct {
+		Suggestions []Suggestion `json:"suggestions"`
+	}
+	if err := json.Unmarshal(rec2.Body.Bytes(), &body2); err != nil {
+		t.Fatalf("body did not decode: %v — %s", err, rec2.Body.String())
+	}
+	if got := body2.Suggestions[0]; got.TargetWeightKg != nil {
+		t.Fatalf("an unfinished session must not become its own history with the flag "+
+			"on, got weight=%v (code %s) — that is v1 running", got.TargetWeightKg, got.Code)
 	}
 }
 

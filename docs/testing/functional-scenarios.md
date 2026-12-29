@@ -1158,7 +1158,15 @@ never been enabled). The cross-weight recombination above is fixed in v1's
   finished session) must never come back as 335 paired with 8, with the flag
   off, with the flag source erroring, or with no flag source configured at
   all. Test each of the three, and test each with no effort on the top set,
-  with reserve-showing effort, and with a conflicting RIR/RPE pair.
+  with reserve-showing effort, with one rep in reserve, with a conflicting
+  RIR/RPE pair, and with the session older than four weeks — every branch the
+  shape can reach, not the one a single fixture lands on.
+- A test that pins WHICH ENGINE ran cannot use a fixture both engines answer
+  the same way. Since this change they agree on the reported session, so the
+  discriminator is an UNFINISHED session: only v2 refuses it as history. Two
+  separate handler tests had silently stopped testing anything on this.
+- Three sessions of the reported shape must deload (a lower weight), not
+  repeat at 335.
 - `last_min_reps`, `last_max_reps` and `working_sets` must all describe the
   sets performed at `last_weight_kg` — so the card's "last: N–M across K
   sets" phrase describes one coherent group. The reported session reads
@@ -1191,10 +1199,14 @@ never been enabled). The cross-weight recombination above is fixed in v1's
 **Still NOT fixed with the flag off, and a client must not assume otherwise**
 - There is no `abstain` and no `effort_conflict` on the flag-off path: a set
   carrying a contradictory RIR/RPE pair still lets RIR win silently.
-- A rep count BELOW the goal's range floor is still clamped up to it — a top
-  set of 3 under a 5–8 range still yields a target of 5. This is a separate
-  mechanism from the cohort fix and is unfixed on **both** sides of the flag;
-  see the N450 history entry.
+- A rep count BELOW the rep range's floor is still clamped UP to it, on both
+  sides of the flag. A top set of 3 at 335 yields 335 × 5 under the general
+  goal, 335 × 12 under endurance, and — with the flag on and a configured item
+  range of 8–12 — **335 × 8 literally**. A scenario asserting "never 335 × 8"
+  as a bare output check will therefore fail against v2-with-a-protocol and is
+  not the invariant to write; the invariant that holds is that reps performed
+  at one weight cannot influence a target at another. See the N450 history
+  entry; the floor clamp needs its own ticket.
 
 ## Rest timer (`apps/mobile` only)
 

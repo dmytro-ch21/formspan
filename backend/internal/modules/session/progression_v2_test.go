@@ -164,32 +164,44 @@ func TestProgressV1_GoldenSquat_NeverInventsASetThatWasNeverPerformed(t *testing
 	// The reported shape: three sets of 12 at 228, then one top set of 3 at
 	// 335. sess, not finishedSess — v1 does not read Finished at all, and
 	// using the v1 helper makes that explicit.
-	build := func(topRIR *int, topRPE *float64) ProgressionInput {
-		return squatIn("", sess(day, testNow,
+	rir1 := 1
+	reported := func(ago time.Duration, topRIR *int, topRPE *float64) SessionEffort {
+		return sess(ago, testNow,
 			straightSet(12, lb228Kg, nil, nil),
 			straightSet(12, lb228Kg, nil, nil),
 			straightSet(12, lb228Kg, nil, nil),
 			straightSet(3, lb335Kg, topRIR, topRPE),
-		))
+		)
+	}
+	build := func(ago time.Duration, topRIR *int, topRPE *float64) ProgressionInput {
+		return squatIn("", reported(ago, topRIR, topRPE))
 	}
 
 	cases := []struct {
 		name     string
+		ago      time.Duration
 		topRIR   *int
 		topRPE   *float64
 		wantCode SuggestionCode
 	}{
-		{"no effort recorded at all", nil, nil, SuggestRepeatUnknownEffort},
-		{"effort with room", &rir2, nil, ProgressAddReps},
+		{"no effort recorded at all", day, nil, nil, SuggestRepeatUnknownEffort},
+		{"effort with room", day, &rir2, nil, ProgressAddReps},
 		// v1 has no effort_conflict branch (that is still v2-only and still
 		// behind the flag), so RIR silently wins here exactly as before —
 		// RIR 0 reads as no reserve, which is the failure branch. The golden
 		// invariant still has to hold on it.
-		{"conflicting RIR/RPE — RIR still wins in v1", &rir0, &rpe8, SuggestRepeatHard},
+		{"conflicting RIR/RPE — RIR still wins in v1", day, &rir0, &rpe8, SuggestRepeatHard},
+		// The two branches the first version of this table missed, which
+		// ac-verifier caught while the history entry claimed every reachable
+		// branch was covered. Neither is exotic: one rep in reserve is the
+		// ordinary "that was hard but not failure" reading, and a session
+		// older than staleAfter is the ordinary return from a layoff.
+		{"one rep in reserve — hard, not failure", day, &rir1, nil, ProgressHold},
+		{"older than four weeks", 40 * day, nil, nil, SuggestRepeatStale},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			p := Progress(build(tc.topRIR, tc.topRPE), testNow)
+			p := Progress(build(tc.ago, tc.topRIR, tc.topRPE), testNow)
 			assertNever335For8(t, tc.name, p)
 			if p.Code != tc.wantCode {
 				t.Errorf("code = %q, want %q (reason: %q)", p.Code, tc.wantCode, p.Reason)
@@ -240,6 +252,76 @@ func TestProgressV1_GoldenSquat_ReproducesTheExactReportedPair(t *testing.T) {
 	if *p.TargetReps == 8 {
 		t.Fatalf("REPORTED BUG REPRODUCED — 335 x 8, recombined from 12 reps "+
 			"performed at 228. code=%s reason=%q", p.Code, p.Reason)
+	}
+	// Asserted exactly, not merely "not 8". 3 reps were performed at 335 and
+	// the general goal's range floor is 5, so 5 is what clampReps yields —
+	// see the known residue recorded on this in docs/decisions/history.md.
+	// Pinning the literal value is what stops "not 8" passing for a second
+	// wrong answer, which is what this test's own comment claims it does.
+	if *p.TargetReps != 5 {
+		t.Fatalf("target reps = %d, want 5 (3 performed, clamped up to the general "+
+			"range floor). code=%s", *p.TargetReps, p.Code)
+	}
+}
+
+// TestProgressV1_GoldenSquat_DeloadBranchAlsoHolds reaches the one branch the
+// table above cannot: a deload needs three sessions at the same load, so it
+// takes a different fixture arity. Included because the ticket's criterion is
+// "no branch", and a branch left untested is a branch the claim does not
+// cover.
+func TestProgressV1_GoldenSquat_DeloadBranchAlsoHolds(t *testing.T) {
+	day := 24 * time.Hour
+	rir2 := 2
+	reported := func(ago time.Duration) SessionEffort {
+		return sess(ago, testNow,
+			straightSet(12, lb228Kg, nil, nil),
+			straightSet(12, lb228Kg, nil, nil),
+			straightSet(12, lb228Kg, nil, nil),
+			straightSet(3, lb335Kg, &rir2, nil),
+		)
+	}
+	p := Progress(squatIn("", reported(day), reported(8*day), reported(15*day)), testNow)
+
+	if p.SessionsAtLoad != 3 {
+		t.Fatalf("SessionsAtLoad = %d, want 3 (the fixture this test is about)", p.SessionsAtLoad)
+	}
+	if p.Code != ProgressDeload {
+		t.Fatalf("code = %q, want %q (reason: %q)", p.Code, ProgressDeload, p.Reason)
+	}
+	assertNever335For8(t, "deload", p)
+	// A deload prescribes a LOWER weight, so the invariant holds trivially
+	// here — assert that rather than leaving it implicit, since a deload that
+	// somehow kept the weight would pass assertNever335For8 at 8 reps only by
+	// accident of the rep number.
+	if p.TargetWeightKg == nil || *p.TargetWeightKg >= lb335Kg {
+		t.Errorf("a deload must drop the weight, got %v", p.TargetWeightKg)
+	}
+}
+
+// TestProgress_AStaleSessionRepeatsTheRepsDoneAtThatWeight isolates the stale
+// branch's own slice, which the golden table cannot: on the reported fixture
+// the top set has the FEWEST reps, so the session minimum and the cohort
+// minimum are the same number and the branch's clampReps(minReps, …) gives
+// the same answer either way. ac-verifier found exactly that — mutating the
+// stale branch left the whole package green.
+//
+// Here a light ramp set carries the session minimum instead, so the two
+// differ: the cohort says 8 (what was done at 100kg), the session says 3.
+func TestProgress_AStaleSessionRepeatsTheRepsDoneAtThatWeight(t *testing.T) {
+	day := 24 * time.Hour
+	rir2 := 2
+	p := Progress(progIn("", sess(40*day, testNow,
+		set(3, 60, nil, nil),
+		set(8, 100, &rir2, nil),
+		set(8, 100, &rir2, nil),
+	)), testNow)
+
+	if p.Code != SuggestRepeatStale {
+		t.Fatalf("code = %q, want %q", p.Code, SuggestRepeatStale)
+	}
+	if p.TargetReps == nil || *p.TargetReps != 8 {
+		t.Fatalf("target reps = %v, want 8 — the reps performed at 100kg. A 3 here is "+
+			"the 60kg ramp set's rep count, re-attached to 100kg", p.TargetReps)
 	}
 }
 
