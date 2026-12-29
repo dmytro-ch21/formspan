@@ -1054,17 +1054,9 @@ function defaultQuantityFor(
 }
 
 /**
- * The headline row's value (N426) — "2 pieces (25 g)" whenever a natural
- * unit is derivable, at whatever amount is currently set (not only the
- * packet default — changing the amount to 3 pieces still reads "3 pieces
- * (38 g)", not a bare gram figure once the athlete has moved off the
- * default). Falls back to a plain "{grams} g" when no natural unit exists,
- * or "{servings} × {serving_label}" for a food with no gram basis at all.
- *
- * Never a fabricated unit: `naturalUnit` is `null` for the vast majority of
- * products (no packet serving, or one `naturalUnitFor` cannot parse), and
- * this function makes no claim beyond what that already-vetted derivation
- * offers.
+ * The headline row's value — "1.5 portions (38 g)" when the packet states a
+ * serving weight, "{grams} g" when it does not, and "{servings} ×
+ * {serving_label}" for a food with no gram basis at all.
  */
 function amountSummary(
   food: ScannedFood,
@@ -1093,8 +1085,12 @@ function amountSummary(
  */
 function basisLine(food: ScannedFood, canWeigh: boolean, unit: NaturalUnit | null): string {
   if (!canWeigh) return `Per ${food.serving_label}`;
-  if (!unit) return `No serving size on this packet, so enter the weight. Per ${food.serving_label}.`;
-  const grams = `1 portion = ${trimmed(unit.gramsPerUnit)} g`;
+  // "We don't have", not "the packet has none": a serving stated in ml, or
+  // missing from the database, also arrives here.
+  if (!unit) return `We don’t have a serving weight for this one, so enter the grams. Per ${food.serving_label}.`;
+  // Whole grams, the app's one display rule (`toDisplayGrams`). The unrounded
+  // figure is what is counted and logged.
+  const grams = `1 portion = ${Math.round(unit.gramsPerUnit)} g`;
   return food.packet_serving_label ? `${grams} · packet says “${food.packet_serving_label}”` : grams;
 }
 

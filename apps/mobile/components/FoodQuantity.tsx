@@ -23,7 +23,7 @@
  * that specific failure.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { StyleSheet, TextInput, View } from 'react-native';
+import { AccessibilityInfo, StyleSheet, TextInput, View } from 'react-native';
 
 import { Text } from '@/components/Themed';
 import { vola } from '@/constants/Colors';
@@ -112,10 +112,9 @@ export function FoodQuantity({
    */
   initialGrams?: number;
   /**
-   * N426: a discrete unit derived from the packet's own stated serving
-   * ("2 pieces (25 g)" → 12.5 g/piece) — see `naturalUnitFor`'s own doc for
-   * why this is deliberately narrow. `null`/unset (every existing caller)
-   * keeps today's g/oz-only toggle exactly as it was.
+   * A countable unit offered beside g/oz — the scan screen passes one packet
+   * serving as "portions" (`portionUnit`). `null`/unset (every other caller)
+   * keeps the g/oz-only toggle.
    */
   naturalUnit?: NaturalUnit | null;
   /**
@@ -144,8 +143,8 @@ export function FoodQuantity({
   const [grams, setGrams] = useState<number>(initial);
   /**
    * Whether the field is currently displayed in `naturalUnit` rather than
-   * g/oz. Defaults ON when a natural unit exists — the packet's own terms
-   * ("2 pieces") are what the athlete actually read on the box, so that is
+   * g/oz. Defaults ON when a natural unit exists — the countable unit
+   * ("1 portion") is what the athlete thinks in, so that is
    * what the field should open showing, matching the reference screenshot
    * this ticket was reported against.
    */
@@ -221,7 +220,7 @@ export function FoodQuantity({
     [foodUnit, grams, setFoodUnit, usingNatural, onUnitModeChange],
   );
 
-  /** N426: the packet's own unit ("pieces"), when `naturalUnit` offers one. */
+  /** N426: the packet's own unit ("portions"), when `naturalUnit` offers one. */
   const switchToNatural = useCallback(() => {
     if (!naturalUnit) return;
     setUsingNatural(true);
@@ -248,9 +247,14 @@ export function FoodQuantity({
       const count = Math.round((grams / naturalUnit.gramsPerUnit) * 100) / 100;
       const next = Math.max(naturalUnit.step, count + dir * naturalUnit.step);
       pickPortion(next * naturalUnit.gramsPerUnit);
+      AccessibilityInfo.announceForAccessibility(
+        `${next} ${next === 1 ? naturalUnit.word : naturalUnit.wordPlural}, ${Math.round(next * naturalUnit.gramsPerUnit)} grams`,
+      );
     },
     [grams, naturalUnit, pickPortion],
   );
+
+  const atMinimum = Boolean(naturalUnit?.step) && grams <= naturalUnit!.step! * naturalUnit!.gramsPerUnit;
 
   const valid = parseQuantity(text) != null && grams > 0;
   // Recomputed as the athlete types, so what they are about to log is on screen
@@ -328,16 +332,22 @@ export function FoodQuantity({
       </View>
 
       {naturalUnit?.step && usingNatural ? (
+        // This sheet covers the card, so what a step did has to show here.
+        <Text style={styles.stepTotal} testID="food-step-total">
+          {Math.round(grams)} g · {Math.round(macros.kcal)} kcal
+        </Text>
+      ) : null}
+      {naturalUnit?.step && usingNatural ? (
         <View style={styles.stepper}>
           {([-1, 1] as const).map((dir) => (
             <PressableScale
               key={dir}
               onPress={() => stepBy(dir)}
-              disabled={dir < 0 && grams <= naturalUnit.step! * naturalUnit.gramsPerUnit}
+              disabled={dir < 0 && atMinimum}
               accessibilityRole="button"
               accessibilityLabel={`${dir < 0 ? 'Fewer' : 'More'} ${naturalUnit.wordPlural}`}
               testID={dir < 0 ? 'food-unit-less' : 'food-unit-more'}
-              style={styles.step}
+              style={[styles.step, dir < 0 && atMinimum && styles.stepOff]}
             >
               <Text style={styles.stepText}>
                 {dir < 0 ? '−' : '+'} {naturalUnit.step}
@@ -356,12 +366,12 @@ export function FoodQuantity({
               accessibilityRole="button"
               // The gram weight is in the label, not just the name: "1 large" is
               // not a quantity anybody can check without it.
-              accessibilityLabel={`${o.label}, ${o.grams} grams`}
+              accessibilityLabel={`${o.label}, ${Math.round(o.grams)} grams`}
               testID={`food-portion-${o.grams}`}
               style={[styles.chip, o.grams === grams && styles.chipOn]}
             >
               <Text style={styles.chipText}>{o.label}</Text>
-              <Text style={styles.chipGrams}>{o.grams} g</Text>
+              <Text style={styles.chipGrams}>{Math.round(o.grams)} g</Text>
             </PressableScale>
           ))}
         </View>
@@ -435,6 +445,8 @@ const styles = StyleSheet.create({
     backgroundColor: vola.surface,
   },
   stepText: { fontSize: 17 },
+  stepOff: { opacity: 0.4 },
+  stepTotal: { fontSize: 15, color: vola.textDim, textAlign: 'center' },
   portions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   chip: {
     paddingVertical: 8,

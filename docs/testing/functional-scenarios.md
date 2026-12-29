@@ -15420,7 +15420,7 @@ on screen. That, and only that, is what moved.
   (e.g. a Kinder Chocolate bar, `009800512041`). Confirm the amount field
   opens already at the packet's own gram figure (25 for this product), with
   a matching portion chip selected and labelled with the box's own words
-  ("2 pieces (25 g)") — not "100 g".
+  ("2 pieces (25 g)") — not "100 g" (since W28 shown as "1 portion (25 g)").
 - Confirm the "Per 100 g" note above the amount field is present and
   unchanged regardless of the packet serving shown — it is the arithmetic
   basis, not the suggested amount.
@@ -16246,7 +16246,7 @@ written labels, not two components disagreeing.
 
 - Scan a barcode for a product with a real printed serving (a Kinder bar,
   `009800512041`). Confirm the "Amount" row shows the packet's own serving
-  (e.g. "2 pieces (25 g)") IMMEDIATELY — before ever tapping it — not a
+  (since W28, "1 portion (25 g)") IMMEDIATELY — before ever tapping it — not a
   dash or a placeholder.
 - Confirm the nutrition grid below the Amount row already reflects that
   default (hero calorie number, Total Fat / Sat Fat / Cholesterol / Sodium
@@ -16290,6 +16290,10 @@ written labels, not two components disagreeing.
   already fetches and displays elsewhere (`add.tsx`'s food-detail screen).
 
 ## N426 follow-up — a "pieces" unit, plus a keyboard and an affordance bug (`apps/mobile/components/FoodQuantity.tsx`, `apps/mobile/lib/foodQuantity.ts`, `apps/mobile/components/food/AmountSheet.tsx`, `apps/mobile/app/food/scan.tsx`)
+
+> **Superseded by W28 (#1305):** the "pieces" unit and pill are gone; a scanned
+> package opens in **portions**. See "Scanned packages open in portions" at the
+> end of this file. The keyboard and affordance scenarios here still apply.
 
 ### Happy path
 

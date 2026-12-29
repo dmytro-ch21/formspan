@@ -371,6 +371,8 @@ describe('a resolved barcode', () => {
       const value = () => screen.getByTestId('food-quantity-input').props.value;
       await fireEvent.press(screen.getByTestId('food-unit-more'));
       expect(value()).toBe('1.5');
+      // 37.5 g, shown in whole grams, with that amount's calories.
+      expect(screen.getByTestId('food-step-total')).toHaveTextContent('38 g · 210 kcal');
       await fireEvent.press(screen.getByTestId('food-unit-less'));
       await fireEvent.press(screen.getByTestId('food-unit-less'));
       expect(value()).toBe('0.5');
@@ -406,7 +408,8 @@ describe('a resolved barcode', () => {
       });
       await scan();
       await waitFor(() => expect(screen.getByTestId('scan-amount-value')).toBeTruthy());
-      // Shows 13 g, but it is ONE portion, and 12.5 g is what gets logged.
+      // Shows 13 g everywhere, but it is ONE portion, and 12.5 g is what gets logged.
+      expect(screen.getByTestId('scan-basis')).toHaveTextContent(/1 portion = 13 g/);
       expect(screen.getByTestId('scan-amount-value')).toHaveTextContent('1 portion (13 g)');
       await act(async () => {
         await fireEvent.press(screen.getByTestId('scan-log'));
@@ -424,7 +427,7 @@ describe('a resolved barcode', () => {
       await waitFor(() => expect(screen.getByTestId('scan-amount-value')).toBeTruthy());
       expect(screen.getByTestId('scan-amount-value')).toHaveTextContent('100 g');
       expect(screen.getByTestId('scan-basis')).toHaveTextContent(
-        /No serving size on this packet, so enter the weight/
+        /We don’t have a serving weight for this one/
       );
       await openAmountSheet();
       await waitFor(() => expect(screen.getByTestId('food-quantity-input')).toBeTruthy());
