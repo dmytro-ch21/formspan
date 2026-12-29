@@ -14,4 +14,6 @@ name for the outline, derived on read with no table and no migration.
   data.
 
 Open: the flag is off everywhere; nothing shows to anyone until it is turned on.
+No `year_recap` row exists and nothing writes one, so turning it on is an
+`INSERT` into `feature_flags` (an `UPDATE` would change nothing).
 The card facts (N595) and badges (N596) extend this response.

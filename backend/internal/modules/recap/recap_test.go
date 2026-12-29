@@ -69,6 +69,9 @@ func TestEditionGates(t *testing.T) {
 		if ok && got.Edition != c.edition {
 			t.Errorf("%s: edition %s, want %s", c.name, got.Edition, c.edition)
 		}
+		if ok && c.edition == EditionTrailhead && got.Ridge.Shape != ShapeTrailhead {
+			t.Errorf("%s: shape %s, want %s", c.name, got.Ridge.Shape, ShapeTrailhead)
+		}
 	}
 }
 
@@ -82,6 +85,14 @@ func TestShapeNames(t *testing.T) {
 		{ShapeLateSummit, []int{60, 60, 60, 60, 60, 60, 60, 60, 60, 200, 400, 200}},
 		{ShapeStrongStart, []int{200, 400, 200, 60, 60, 60, 60, 60, 60, 60, 60, 60}},
 		{ShapeCentrePeak, []int{60, 60, 60, 60, 200, 400, 200, 60, 60, 60, 60, 60}},
+		// Near misses. Two peaks under six weeks apart are not twin peaks,
+		{ShapeStrongStart, []int{60, 300, 320, 60, 60, 300, 320, 60, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40}},
+		// nor are two with only a shallow dip between them,
+		{ShapeCentrePeak, []int{40, 40, 40, 40, 40, 40, 40, 40, 300, 300, 260, 260, 260, 260, 260, 300, 300, 40, 40, 40, 40, 40}},
+		// a spread just over a quarter of the mean is not a plateau,
+		{ShapeStrongStart, []int{180, 180, 180, 100, 100, 100, 100, 100, 100, 100, 100, 100}},
+		// and one huge lone week loses to a longer block once blended.
+		{ShapeLateSummit, []int{40, 400, 40, 40, 40, 40, 40, 40, 40, 300, 320, 300}},
 	} {
 		got, ok := Build(2026, time.UTC, weekly(c.weeks...))
 		if !ok || got.Ridge.Shape != c.want {
