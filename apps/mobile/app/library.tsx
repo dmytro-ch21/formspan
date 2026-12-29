@@ -318,7 +318,8 @@ export default function LibraryScreen() {
   const { userId } = useAuth();
   const router = useRouter();
   const railBack = useRailBack('Library');
-  // N484 — this screen's ONLY back control. `headerShown: false` (see
+  // N484 — this screen's ONLY back control (except on a Duo's side bar, where
+  // `useRailBack` hands it to the system). `headerShown: false` (see
   // `_layout.tsx`'s `library` Stack.Screen entry) removes React Navigation's
   // native header, and `ScreenHeader` was built for TAB screens: it has no
   // back affordance at all, only a right-side `action` slot. Without this,

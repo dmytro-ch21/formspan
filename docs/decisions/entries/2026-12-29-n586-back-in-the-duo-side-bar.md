@@ -14,7 +14,9 @@ the top left, beside an empty side bar. iOS only moves system bars.
 **The change.** `lib/useRailBack.ts`: when `useVerticalBarEdgeIOS()` is non-null
 the screen asks for an untitled, transparent native header and draws no button
 of its own; the system's Back lands in the strip. Everywhere else the options
-and the drawn button are exactly what they were. Using the system button rather
+and the drawn button are what they were (one visible difference: the screen
+pushed from a roadmap now has "Roadmap" as its back label, not the route name).
+With no history to go back to, the screen keeps its own button. Using the system button rather
 than positioning our own in the strip means no hardcoded geometry for a column
 iOS owns.
 

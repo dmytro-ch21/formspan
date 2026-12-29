@@ -11,6 +11,8 @@ import { useVerticalBarEdgeIOS } from 'expo-status-bar';
 import { useRailBack } from '@/lib/useRailBack';
 
 jest.mock('expo-status-bar', () => ({ useVerticalBarEdgeIOS: jest.fn() }));
+const mockCanGoBack = jest.fn(() => true);
+jest.mock('expo-router', () => ({ useRouter: () => ({ canGoBack: mockCanGoBack }) }));
 
 const edge = useVerticalBarEdgeIOS as jest.Mock;
 
@@ -20,6 +22,13 @@ describe('useRailBack', () => {
     const { result } = await renderHook(() => useRailBack('Phase'));
     expect(result.current.inRail).toBe(false);
     expect(result.current.screenOptions).toEqual({ title: 'Phase', headerShown: false });
+  });
+
+  it('keeps our own Back when there is nothing to go back to', async () => {
+    edge.mockReturnValue('trailing');
+    mockCanGoBack.mockReturnValueOnce(false);
+    const { result } = await renderHook(() => useRailBack('Phase'));
+    expect(result.current.inRail).toBe(false);
   });
 
   it('asks for an empty native header when bars sit at the side', async () => {
@@ -68,6 +77,11 @@ describe('every hand-drawn screen Back follows the side bar', () => {
     expect(src).toContain('useRailBack(');
     expect(src).toContain('options={railBack.screenOptions}');
     expect(src).toContain('railBack.inRail ?');
+    // Every drawn Back is gated, not just one of them: curriculum has three.
+    const drawn = src.match(/<BackButton |accessibilityLabel="Back"/g) ?? [];
+    const gated = src.match(/railBack\.inRail \?/g) ?? [];
+    const definitions = src.includes('function BackButton(') ? 1 : 0;
+    expect(gated).toHaveLength(drawn.length - definitions);
     // No header option left behind that hides the native bar outright.
     expect(src).not.toMatch(/<Stack\.Screen options=\{\{[^}]*headerShown: false/);
   });

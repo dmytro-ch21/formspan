@@ -1,3 +1,4 @@
+import { useRouter } from 'expo-router';
 import { useVerticalBarEdgeIOS } from 'expo-status-bar';
 
 /**
@@ -10,10 +11,14 @@ import { useVerticalBarEdgeIOS } from 'expo-status-bar';
  * native header — untitled and transparent, so the only thing it contributes is
  * Back in the strip — and draws no button of its own.
  *
- * Everywhere else `edge` is null and nothing changes.
+ * Everywhere else `edge` is null and nothing changes. With no history the native
+ * header draws no Back at all, so the screen keeps its own (which falls back to
+ * Today).
  */
 export function useRailBack(title: string) {
-  const inRail = useVerticalBarEdgeIOS() != null;
+  const router = useRouter();
+  const edge = useVerticalBarEdgeIOS();
+  const inRail = edge != null && router.canGoBack();
   return {
     inRail,
     screenOptions: inRail
@@ -28,6 +33,8 @@ export function useRailBack(title: string) {
           headerStyle: { backgroundColor: 'transparent' },
           scrollEdgeEffects: { top: 'hidden' as const },
         }
-      : { title, headerShown: false },
+      : // `headerTitle` is cleared because options merge: the '' above would
+        // otherwise survive unfolding and blank the next screen's back label.
+        { title, headerShown: false, headerTitle: undefined },
   };
 }

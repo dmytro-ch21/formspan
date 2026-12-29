@@ -166,9 +166,9 @@ export default function PhaseScreen() {
 
   return (
     <View style={styles.screen}>
-      {/* headerShown: false — same fix as library.tsx (N484): this screen
-          draws its own ScreenHeader, and without suppressing the native
-          stack header too, both stack, reading as a dead gap at the top. */}
+      {/* Same fix as library.tsx (N484): this screen draws its own
+          ScreenHeader, so the native one is hidden or the two stack with a dead
+          gap. On a Duo's side bar it is shown empty, for Back (`useRailBack`). */}
       <Stack.Screen options={railBack.screenOptions} />
       <ScreenHeader
         title="Phase"
