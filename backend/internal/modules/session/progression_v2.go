@@ -299,7 +299,10 @@ func ProgressV2(in ProgressionInput, now time.Time) (p Plan) {
 		p.TargetWeightKg = &next
 		p.TargetReps = &reps
 		p.Code = ProgressAddLoad
-		p.Reason = "Every set hit " + itoa(rng.High) + " with something left. " +
+		// "at this weight" — same correction as v1's (N450). v2 has always
+		// reasoned over a same-weight cohort, so the unqualified wording was
+		// never accurate here.
+		p.Reason = "Every set at this weight hit " + itoa(rng.High) + " with something left. " +
 			"Add weight and drop back to " + itoa(rng.Low) + " reps."
 		return p
 

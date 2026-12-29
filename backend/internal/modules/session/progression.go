@@ -357,8 +357,10 @@ type ProgressionInput struct {
 	// handler before Progress/ProgressV2 ever runs. Nil means abstain: no
 	// configuration at any level, so ProgressV2 falls back to
 	// repRangeForGoal exactly as it did before this field existed. Read
-	// only by ProgressV2 — v1's Progress must never branch on it, per this
-	// package's standing rule that v1 stays byte-for-byte unchanged.
+	// only by ProgressV2 — v1's Progress must never branch on it. N450 ended
+	// the "v1 stays byte-for-byte unchanged" rule for ONE finding (the
+	// cross-weight recombination); this field is not that finding, and v1
+	// still has no per-item prescription model.
 	Protocol *ResolvedProtocol
 }
 
@@ -439,8 +441,9 @@ type Plan struct {
 	// sentence contradict itself.
 	WorkingSets    int `json:"working_sets"`
 	SessionsAtLoad int `json:"sessions_at_load"`
-	// True when every set at LastWeightKg that reported effort finished at or
-	// above the target reserve.
+	// True when every working set in the evidence session that reported effort
+	// finished at or above the target reserve. Deliberately session-wide
+	// rather than scoped to LastWeightKg — see readyForLoadV1.
 	HitTargetEffort bool `json:"hit_target_effort"`
 
 	// InSessionSignal flags when today's own already-logged working sets
@@ -660,7 +663,9 @@ func Progress(in ProgressionInput, now time.Time) (p Plan) {
 	// history, not about the branch taken, so a client rendering "2 sessions
 	// at this weight" must not get 0 merely because the answer happened to be
 	// "it's been a while".
-	p.HitTargetEffort = allSetsHadReserve(atWeight, targetRIR)
+	// Session-wide, not the cohort — see readyForLoadV1's doc comment for
+	// why the effort half of this change deliberately did NOT narrow.
+	p.HitTargetEffort = allSetsHadReserve(sets, targetRIR)
 	p.SessionsAtLoad = stalledSessionsAt(in.Recent, weight)
 
 	if now.Sub(last.PerformedAt) > staleAfter {
@@ -685,7 +690,7 @@ func Progress(in ProgressionInput, now time.Time) (p Plan) {
 
 	// A stall outranks everything below: repeating a load that hasn't moved
 	// in three sessions is the definition of the thing a deload fixes.
-	if p.SessionsAtLoad >= stallSessions && !readyForLoad(atWeight, rng) {
+	if p.SessionsAtLoad >= stallSessions && !readyForLoadV1(atWeight, sets, rng) {
 		down := roundToPlate(weight * (1 - deloadFraction))
 		if down < weight {
 			reps := rng.High
@@ -699,7 +704,9 @@ func Progress(in ProgressionInput, now time.Time) (p Plan) {
 	}
 
 	// Failure last time is not room, whatever the reps said.
-	if tookToFailure(atWeight) {
+	// Session-wide: a set taken to failure at ANY weight says the session was
+	// hard. See readyForLoadV1's doc comment.
+	if tookToFailure(sets) {
 		reps := clampReps(maxReps, rng)
 		p.TargetReps = &reps
 		p.Code = SuggestRepeatHard
@@ -708,7 +715,7 @@ func Progress(in ProgressionInput, now time.Time) (p Plan) {
 	}
 
 	switch {
-	case readyForLoad(atWeight, rng):
+	case readyForLoadV1(atWeight, sets, rng):
 		// Top of the range on every working set, with reserve to spare — the
 		// one condition that earns a load increase.
 		add := incrementWithin(in.MovementPattern, weight)
@@ -717,7 +724,11 @@ func Progress(in ProgressionInput, now time.Time) (p Plan) {
 		p.TargetWeightKg = &next
 		p.TargetReps = &reps
 		p.Code = ProgressAddLoad
-		p.Reason = "Every set hit " + itoa(rng.High) + " with something left. " +
+		// "at this weight": the rep half of the gate reads the cohort at the
+		// anchor weight, so "every set" means every set performed there. The
+		// unqualified wording was true when the gate read the whole session
+		// and became misleading when N450 narrowed it.
+		p.Reason = "Every set at this weight hit " + itoa(rng.High) + " with something left. " +
 			"Add weight and drop back to " + itoa(rng.Low) + " reps."
 		return p
 
@@ -829,12 +840,16 @@ func workingSetsWithWeight(sets []Set) []Set {
 // smallest real increment (smallestPlateKg, 1.25) is six orders of magnitude
 // larger, so nothing loadable can collide with it.
 //
-// Deliberately NOT shared with progression_v2.go's identical
-// weightCohortEpsilonKg, for the reason that file's own header states: the
-// two engines are parallel, not layered, so that a change to one cannot
-// silently move the other. A shared tolerance constant is exactly the kind of
-// thing a future session would tune in one engine and unknowingly alter in
-// both. Twelve duplicated lines is the price of that guarantee.
+// Duplicated from progression_v2.go's identical weightCohortEpsilonKg rather
+// than shared, and the reason is DIRECTIONAL. That file's header forbids
+// Progress calling into it; the reverse is fine and already happens (v2 calls
+// repSpread, allSetsHadReserve, readyForLoad and topSet from this file). So
+// sharing would mean v2's constant moving v1, which is the coupling the
+// parallel-not-layered rule exists to prevent — a future session tuning the
+// tolerance for one engine would silently change the other. An earlier draft
+// of this comment claimed the rule forbade sharing in both directions; review
+// corrected that, and the conclusion survives the correction for a narrower
+// reason than first stated.
 const weightCohortEpsilonKgV1 = 1e-6
 
 // setsAtWeight is the cohort a prescription for `anchor` may be computed
@@ -962,9 +977,42 @@ func tookToFailure(sets []Set) bool {
 	return false
 }
 
+// readyForLoadV1 splits readyForLoad's two halves across two slices, and the
+// split IS N450's safety story rather than an implementation detail of it.
+//
+//   - The REP half reads `atWeight`, the cohort at the anchor weight. A light
+//     ramp set logged as a working set must not hold the range open forever:
+//     its 3 reps are not a failure to finish the range at the top weight, and
+//     before this they blocked every load increase indefinitely — which, with
+//     the stall counter now reading the right floor, would have deloaded the
+//     athlete every third session for logging their ramp.
+//   - The EFFORT half reads `all`, the whole session, exactly as before.
+//
+// Narrowing the effort half too was the first thing this change did, and
+// backend review caught what it costs. Probe: 8 reps at 100 with 2 in
+// reserve, then 5 at 95 and 3 at 95 both at RIR 0 — an athlete who DROPPED
+// the weight because the bar got heavy. With the effort half narrowed to the
+// 100kg cohort that came back as add_load, 102.5 for 5, under the reason
+// "Every set hit 8 with something left", which is false. A set taken to
+// failure anywhere in the session is evidence the session was hard, and
+// declining to add load on it can only ever be conservative.
+//
+// The asymmetry is the point: narrowing the REPS can never invent a set (it
+// only ever removes rep counts that were achieved elsewhere), while narrowing
+// the EFFORT can hand somebody a heavier bar. So the reps narrow and the
+// effort does not. The same reasoning keeps tookToFailure and
+// p.HitTargetEffort reading the whole session.
+func readyForLoadV1(atWeight, all []Set, rng RepRange) bool {
+	min, _ := repSpread(atWeight)
+	return min >= rng.High && allSetsHadReserve(all, targetRIR)
+}
+
 // readyForLoad is the gate on adding weight: every working set at the top of
 // the range, and effort still at or above target. Both halves matter — hitting
 // the reps by grinding the last set is not the same lift.
+//
+// Still used by ProgressV2, where the cohort IS the whole slice it reasons
+// over, so the split above would be a no-op there.
 func readyForLoad(sets []Set, rng RepRange) bool {
 	min, _ := repSpread(sets)
 	return min >= rng.High && allSetsHadReserve(sets, targetRIR)
@@ -998,7 +1046,11 @@ func stalledSessionsAt(recent []SessionEffort, weight float64) int {
 			continue
 		}
 		sets := workingSetsWithWeight(s.Sets)
-		if len(sets) == 0 || *topSet(sets).WeightKg != weight {
+		// Epsilon rather than `!=`, matching setsAtWeight just below and
+		// stalledSessionsAtV2's equivalent. An exact float compare here while
+		// the cohort filter tolerates noise is two different answers to "is
+		// this the same weight" in adjacent lines.
+		if len(sets) == 0 || math.Abs(*topSet(sets).WeightKg-weight) >= weightCohortEpsilonKgV1 {
 			break
 		}
 		// N450: the same recombination fix as Progress's own. The floor this

@@ -742,8 +742,14 @@ func TestSuggestionsHandler_RecordsADecisionPerExercise(t *testing.T) {
 // silently switch a request onto the new engine either — it stays on the
 // already-shipped v1 path, same as a nil FlagSource does.
 func TestSuggestionsHandler_FlagSourceErrorStaysOnV1(t *testing.T) {
+	// An UNFINISHED session, and that is the whole discriminator: v1 does not
+	// read Finished at all and prescribes from it, v2 refuses it as history
+	// and returns no target. With the finished fixture both engines answer
+	// identically here, so the assertion below could not fail — backend
+	// review proved that by making newEngineEnabled return true on a read
+	// error and watching the package stay green.
 	repo := &suggestionsFakeRepo{
-		efforts: map[string]ProgressionInput{"back-squat": goldenSquatFixture(true)},
+		efforts: map[string]ProgressionInput{"back-squat": goldenSquatFixture(false)},
 		bestRMs: map[string]float64{},
 	}
 	h := NewHandler(repo, &fakeFlagSource{errOnRead: errors.New("connection reset")}, nil)
@@ -765,24 +771,10 @@ func TestSuggestionsHandler_FlagSourceErrorStaysOnV1(t *testing.T) {
 		t.Fatalf("body did not decode: %v — %s", err, rec.Body.String())
 	}
 	s := body.Suggestions[0]
-	// The claim here is which ENGINE a flag-read error falls back to, not
-	// which numbers that engine produces — so it is read off a v2-only
-	// marker rather than off the weight/reps pair, which both engines now
-	// answer the same way on this fixture. v1 has no effort_conflict or
-	// abstain branch and never leaves TargetWeightKg nil on a usable
-	// session; it also does not consult Finished, so a v2 run of this same
-	// fixture would carry the same Code only by coincidence. WorkingSets is
-	// the discriminator that is not a coincidence: v1 counts the cohort
-	// INCLUDING non-straight roles, v2 excludes them — identical here (one
-	// set), so the strongest available assertion is simply that the request
-	// succeeded on a real prescription and did not switch engines into an
-	// abstain-capable path.
 	if s.TargetWeightKg == nil || s.TargetReps == nil {
-		t.Fatalf("a flag read error must fail safe onto v1 and still prescribe, "+
-			"got weight=%v reps=%v", s.TargetWeightKg, s.TargetReps)
-	}
-	if s.Code == SuggestAbstain || s.Code == SuggestEffortConflict {
-		t.Fatalf("a flag read error must not switch the request onto v2, got code=%s", s.Code)
+		t.Fatalf("a flag read error must fail safe onto v1, which prescribes from an "+
+			"unfinished session; got weight=%v reps=%v (code %s) — that is v2",
+			s.TargetWeightKg, s.TargetReps, s.Code)
 	}
 	if nearlyEqual(*s.TargetWeightKg, lb335Kg) && *s.TargetReps == 8 {
 		t.Fatalf("GOLDEN TEST VIOLATION on the flag-error fallback path — 335 x 8")

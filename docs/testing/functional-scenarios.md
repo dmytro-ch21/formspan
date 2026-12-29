@@ -1164,13 +1164,23 @@ never been enabled). The cross-weight recombination above is fixed in v1's
   sets" phrase describes one coherent group. The reported session reads
   `3–3`, `working_sets: 1`.
 
-**Effort recorded at another weight**
-- A light ramp set with no effort must not prevent a load increase earned by
-  the sets at the working weight.
-- A light set taken to failure must not be read as failure at a heavier
-  weight.
+**Reps at another weight, effort anywhere — the asymmetry**
+- A light ramp set's rep count must not prevent a load increase earned by the
+  sets at the working weight.
+- A set taken to failure at ANY weight must still veto a load increase. In
+  particular: a top set with reserve followed by lighter sets taken to
+  failure (an athlete dropping the weight because the bar got heavy) must
+  come back as "repeat", never "add weight".
+- Reserve recorded below target at a lighter weight must still hold the load.
 - Effort logged ONLY at a lighter weight must read as "no effort recorded"
   for the working weight, not as evidence about it.
+- `hit_target_effort` stays session-wide; only the rep-derived fields narrow.
+
+**The decision record**
+- A v1 decision's stored record must count only the sets the engine used, and
+  must list the rest under `different_weight_than_anchor` — including the
+  effort-coverage reading, which must not be computed from an excluded set.
+- The ruleset version must differ from the one stored before this change.
 
 **The stall counter**
 - Three sessions at the same working weight with no rep gained must count as

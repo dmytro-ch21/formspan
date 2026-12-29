@@ -54,13 +54,19 @@ import "math"
 // `new_recommendation_engine` feature flag, which only gates WHICH of the
 // two runs. Bump this string whenever a change to either engine's branches
 // could make the same history produce a different Code or Target* — a
-// rename, a comment, or a new inert field must not bump it. There is
-// currently one shared version for both engines rather than one per engine:
-// v1 has been frozen since N473/#812 ("v1 must stay byte-for-byte
-// unchanged") and is not expected to change again, so a single counter is
-// simpler and a future v1 change (which would be surprising on its own) is
-// the moment to reconsider that.
-const decisionRulesetVersion = "1"
+// rename, a comment, or a new inert field must not bump it.
+//
+// One shared version covers both engines. That used to be justified by v1
+// being frozen since N473/#812 ("v1 must stay byte-for-byte unchanged"), and
+// N450 ended the freeze: v1's cross-weight recombination is fixed, so the
+// same history now produces a different Target* than it did under version
+// "1". That is exactly the condition above, hence "2". The shared counter is
+// KEPT rather than split per engine — one marker that moves when either
+// engine moves still answers unambiguously the single question these rows
+// ask of it ("was this decided under the same rules as that one"), and
+// splitting it now would leave every already-stored row comparable to
+// nothing.
+const decisionRulesetVersion = "2"
 
 // EngineProgressV1 and EngineProgressV2 name which file produced a decision.
 // Stored as plain strings (not a Go type wrapping a DB enum) because nothing
@@ -285,18 +291,28 @@ func findSessionEffort(recent []SessionEffort, sessionID string) (SessionEffort,
 
 // evidenceCohort reapplies the SAME filters the engine itself used to decide
 // which of the evidence session's sets counted — straightWorkingSetsWithWeight
-// + sameWeightCohort for v2, workingSetsWithWeight for v1 — so
-// BuildDecisionRecord's effort-coverage reading is computed over exactly the
-// set list the engine reasoned over, never a re-derived approximation of it.
+// for v2, workingSetsWithWeight for v1, then the anchor-weight narrowing for
+// BOTH — so BuildDecisionRecord's effort-coverage reading is computed over
+// exactly the set list the engine reasoned over, never a re-derived
+// approximation of it.
+//
+// N450: the anchor narrowing used to be v2-only, because v1 genuinely did not
+// narrow. It does now, and until this was fixed the recorder wrote a v1 row
+// claiming to include sets the engine had ignored. Measured on 12 reps at 60
+// (RIR 0) plus 3 at 100 with no effort: `included 1, excluded {}, coverage
+// partial` — the 60kg set neither counted nor listed, and a `partial`
+// coverage reading taken from a set that was not in evidence. These rows are
+// the record of WHY an athlete was told something, so a wrong one is worse
+// than an absent one.
 func evidenceCohort(sess SessionEffort, isV2 bool, anchorWeightKg *float64) []Set {
-	if !isV2 {
-		return workingSetsWithWeight(sess.Sets)
+	base := workingSetsWithWeight(sess.Sets)
+	if isV2 {
+		base = straightWorkingSetsWithWeight(sess.Sets)
 	}
-	straight := straightWorkingSetsWithWeight(sess.Sets)
 	if anchorWeightKg == nil {
-		return straight
+		return base
 	}
-	return sameWeightCohort(straight, *anchorWeightKg)
+	return setsAtWeight(base, *anchorWeightKg)
 }
 
 // explainExclusions is a best-effort, SUMMARY-level "sets included/excluded
@@ -317,8 +333,8 @@ func evidenceCohort(sess SessionEffort, isV2 bool, anchorWeightKg *float64) []Se
 // What it DOES capture: for every set in the evidence session that did NOT
 // make it into the engine's own cohort (evidenceCohort above), which of the
 // engine's own filters excluded it — set type, incompleteness, a missing
-// measure, or (v2 only) sitting at a different weight than the session's own
-// anchor.
+// measure, or sitting at a different weight than the session's own
+// anchor — since N450, for either engine.
 func explainExclusions(sess SessionEffort, isV2 bool, anchorWeightKg *float64) map[string]int {
 	out := map[string]int{}
 	for _, s := range sess.Sets {
@@ -326,7 +342,8 @@ func explainExclusions(sess SessionEffort, isV2 bool, anchorWeightKg *float64) m
 			out[reason]++
 			continue
 		}
-		if isV2 && anchorWeightKg != nil && s.WeightKg != nil &&
+		// N450: both engines, not v2 only — v1 narrows by anchor weight too.
+		if anchorWeightKg != nil && s.WeightKg != nil &&
 			math.Abs(*s.WeightKg-*anchorWeightKg) >= weightCohortEpsilonKg {
 			out["different_weight_than_anchor"]++
 		}

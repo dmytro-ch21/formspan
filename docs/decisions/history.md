@@ -81406,15 +81406,38 @@ minimum gating progression is the whole of double progression. Nothing about
 that reasoning is wrong; it was being handed the wrong slice. `Progress` now
 derives `atWeight := setsAtWeight(sets, weight)` once and reasons from it.
 
-### Seven call sites, and why the effort gates had to move too
+### The reps narrow; the effort does not. The asymmetry is the whole thing
 
 Narrowing only the rep spread would have been a **regression, not a fix**.
 `readyForLoad`'s rep half would never clear while a light ramp set sat in the
 session, so load could never move — and because the stall counter was fixed
 in the same change, an athlete who logs their ramp as working sets would then
-have been **deloaded every third session** for doing so. The seven:
-`repSpread`, `allSetsHadReserve` (`HitTargetEffort`), `anyEffortRecorded`,
-`readyForLoad` (twice), `tookToFailure`, and `WorkingSets`.
+have been **deloaded every third session** for doing so. So the rep half
+narrows, via a new `readyForLoadV1(atWeight, all, rng)`.
+
+**The first draft narrowed the effort gates with it, and backend review
+caught what that costs.** Probe: 8 reps at 100 with 2 in reserve, then 5 at
+95 and 3 at 95 both at RIR 0 — an athlete who DROPPED the weight because the
+bar got heavy. On `main`: `repeat_hard`, 100 × 8. With the effort gates
+narrowed to the 100 kg cohort: **`add_load`, 102.5 × 5**, under the reason
+*"Every set hit 8 with something left"*, which was not true. The lighter sets
+are not a ramp — a ramp comes before the top set and is not taken to failure
+— they are fatigue, and narrowing made them invisible.
+
+The asymmetry follows from which direction each can fail in: **narrowing the
+REPS can never invent a set** (it only ever discards rep counts achieved
+elsewhere), while **narrowing the EFFORT can hand somebody a heavier bar**.
+So `tookToFailure` and `p.HitTargetEffort` keep reading the whole session, as
+does `readyForLoadV1`'s second argument. What narrows is `repSpread`,
+`anyEffortRecorded` (which can only ever become MORE conservative — effort
+logged at another weight is not evidence about this one), `WorkingSets`, and
+the stall counter's floor.
+
+`stalledSessionsAt`'s anchor comparison also moved from an exact `!=` to the
+same epsilon the cohort filter one line below already used. Two different
+answers to "is this the same weight" in adjacent lines, and the exact one
+broke the walk — under-counting the stall, which is the bug being fixed
+immediately beneath it.
 
 `stalledSessionsAt` carries the same fix one level up: the floor it tracks is
 "the reps that held up at THIS load", and it read that from every working set
@@ -81490,6 +81513,43 @@ genuinely-still-v2-only SET-ROLE filter — the same correction
 `TestProgressV2_StraightSetsOnly_SameWeightBackoffStillExcluded` already
 records for the same reason, one engine over.
 
+### The decision record was describing a v1 it no longer had
+
+`decisionrecord.go`'s `evidenceCohort` and `explainExclusions` applied the
+anchor-weight narrowing for v2 only, because v1 genuinely did not narrow.
+Once it did, the recorder wrote v1 rows claiming to include sets the engine
+had ignored. Measured on 12 reps at 60 kg (RIR 0) plus 3 at 100 with no
+effort: **`included 1, excluded {}, coverage partial`** — the 60 kg set
+neither counted nor listed as excluded, and a `partial` effort reading taken
+from a set that was not in evidence at all. These rows are the record of WHY
+an athlete was told something, so a wrong one is worse than an absent one.
+Both now narrow for either engine, and `decisionRulesetVersion` is bumped to
+`"2"`: its own comment says to bump when a change to either engine's branches
+could make the same history produce a different `Target*`, and it justified
+its single shared counter on v1 being frozen — which this change ended. Found
+by backend review; neither file was in the first draft's diff.
+
+### What review found that the suite could not
+
+Three blocking findings, all from `backend-reviewer` against the first
+commit, all fixed above. The third is the one worth recording as a method
+note rather than a defect: **`TestSuggestionsHandler_FlagSourceErrorStaysOnV1`
+could no longer fail.** It asserted that a flag-read error falls back to v1,
+using the golden squat fixture — on which, after this change, both engines
+answer identically. The reviewer proved it by making `newEngineEnabled`
+return `true` on a read error and watching the whole package stay green. The
+fix is to use the UNFINISHED fixture: v1 does not read `Finished` and
+prescribes from it, v2 refuses it as history and returns no target. Verified
+both ways here — passes on the real code, red under that same mutation.
+
+Thirteen mutations in all, each reverted individually, each confirmed to
+compile and then fail as a TEST failure, each restored and re-run green. Two
+needed a test written for them *because* they survived: the deload gate's rep
+half (`add_load` where the mutant deloads — exactly the ramp-set regression
+described above) and the epsilon comparison. An earlier draft of this entry
+claimed seven mutations all verified; that was wrong for the deload gate,
+which the reviewer checked and found green.
+
 ### What this leaves open
 
 - **A second, distinct invented-set mechanism is still live in BOTH engines,
@@ -81515,6 +81575,20 @@ records for the same reason, one engine over.
   unblocks #940; it removes one reason to be in a hurry about it, and removes
   the argument that the flag-off path is a faithful reproduction of the
   original engine — it no longer is, by design.
+- **Rolling v1's behaviour back is now a deploy revert, not a flag flip.**
+  Review named this as the real cost of unfreezing: the runtime switch is
+  gone. Accepted, because the thing it switched back to is the defect.
+- **`ProgressV2` has the dropped-to-failure hole by construction**, since its
+  cohort is same-weight straight sets only and `tookToFailure` runs over that
+  cohort. It is flag-gated, so nothing is served from it, but the fix v1 just
+  got does not apply there as written — v2 would need the same two-slice
+  split. Noted on #753 rather than changed here.
+- **`setsAtWeight` is still duplicated** rather than shared with v2's
+  identical `sameWeightCohort`. Review corrected the stated reason — the
+  parallel-not-layered rule is DIRECTIONAL (v2 already calls `repSpread`,
+  `allSetsHadReserve`, `readyForLoad` and `topSet` from `progression.go`), so
+  the only real argument is that sharing the tolerance constant lets a tuning
+  in one engine move the other. The comment now says that instead.
 
 
 ## Open items / known gaps as of this entry

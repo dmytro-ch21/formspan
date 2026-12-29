@@ -4715,7 +4715,13 @@ components:
             fresh attempt rather than a continuing plateau.
         hit_target_effort:
           type: boolean
-          description: Every working set finished at or above 2 reps in reserve.
+          description: >
+            Every working set in the evidence session that reported effort
+            finished at or above 2 reps in reserve. Deliberately session-wide
+            rather than scoped to `last_weight_kg`, unlike the three fields
+            above it: a hard set at any weight is evidence the session was
+            hard, and N450 narrowed only the rep-derived fields for that
+            reason.
         estimated_1rm_kg:
           type: number
           nullable: true
@@ -4835,7 +4841,7 @@ components:
         reason:
           type: string
           description: Human-readable, cites the evidence. Never pattern-match on it.
-          example: Every set hit 10 with something left. Add weight and drop back to 6 reps.
+          example: Every set at this weight hit 10 with something left. Add weight and drop back to 6 reps.
         in_session_signal:
           type: object
           nullable: true

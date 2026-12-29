@@ -615,8 +615,10 @@ func (h *Handler) Suggestions(w http.ResponseWriter, r *http.Request) {
 	// backend review, N473/#812. Resolved once per request, not once per
 	// exercise: it's one global flag (see FlagSource/newEngineEnabled's doc
 	// comments), not a per-exercise decision. Disabled — including a nil
-	// h.flags — means every exercise in this response takes the unchanged v1
-	// path, reading from the unchanged v1 query.
+	// h.flags — means every exercise in this response takes the v1 path,
+	// reading from the v1 query. ("Unchanged" until N450, which fixed v1's
+	// cross-weight recombination because this flag has never been enabled;
+	// the query is untouched.)
 	v2 := h.newEngineEnabled(r.Context())
 
 	var efforts map[string]ProgressionInput

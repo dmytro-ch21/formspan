@@ -271,9 +271,16 @@ export default function ProgressionCard({
                   the position is measuring. */}
               {s.last_min_reps != null && s.last_max_reps != null && (
                 <span className="text-xs tabular-nums text-text-muted">
+                  {/* "at this weight", not "all sets": since N450 the
+                      spread and working_sets describe only the sets
+                      performed at last_weight_kg. The reported squat
+                      session logged four sets, three of them at 12 reps,
+                      and read "all sets at 3" — true of the cohort and
+                      false of the session, which is the one-screen-two-
+                      answers shape this project treats as a defect. */}
                   {s.last_min_reps === s.last_max_reps
-                    ? `all sets at ${s.last_min_reps}`
-                    : `last: ${s.last_min_reps}–${s.last_max_reps} across ${s.working_sets} sets`}
+                    ? `${s.last_min_reps} on every set at this weight`
+                    : `last: ${s.last_min_reps}–${s.last_max_reps} across ${s.working_sets} sets at this weight`}
                 </span>
               )}
             </div>
