@@ -971,7 +971,7 @@ Replaced the earlier single-set rule (`increase`/`repeat_consolidate`, now gone)
 - No RIR **and** no RPE anywhere in the session → `repeat_unknown_effort`. **It must never guess** — absent effort data is not evidence a set was easy.
 - Last performed over 28 days ago → `repeat_stale`, **and this outranks effort**.
 - Not `weight_reps` → `not_applicable`. Never logged → `no_history`. **These two must be tested with an input built the way the handler builds it** (indexing a map that has no such key), not from a fixture that hardcodes `load_type`. A fixture-shaped test hid a bug where every exercise in a new user's first session was told a barbell squat "isn't measured in weight" — the query only learned an exercise's load type from a set row that existed, so no-history exercises arrived with an empty load type and hit the `not_applicable` guard first.
-- **`target_reps` is always inside `rep_range`**, including on the "repeat what you did" branches. The range belongs to the *current* workout's goal while the history may come from a block with a different one, so a 15-rep hypertrophy set re-read under a powerlifting goal must not return "range 3–5, target 15".
+- **`target_reps` is never above `rep_range.high`**, including on the "repeat what you did" branches. The range belongs to the *current* workout's goal while the history may come from a block with a different one, so a 15-rep hypertrophy set re-read under a powerlifting goal must not return "range 3–5, target 15". It **can** be below `rep_range.low` (W29): the floor never raises a target.
 - **`sessions_at_load` and `hit_target_effort` describe the history, not the branch taken.** They must be populated even on `repeat_stale` / `repeat_unknown_effort`, which return early.
 - **An unusable newest session must not erase a real one behind it.** The SQL admits a row with any measure; the rule needs reps *and* weight. A weight-only row on a weighted lift passes one filter and fails the other, so the rule walks forward to the first usable session rather than reading only the newest.
 - **Uncompleted sets are plan, not performance** — a template opened and abandoned must not become the next session's prescription.
@@ -1199,14 +1199,9 @@ never been enabled). The cross-weight recombination above is fixed in v1's
 **Still NOT fixed with the flag off, and a client must not assume otherwise**
 - There is no `abstain` and no `effort_conflict` on the flag-off path: a set
   carrying a contradictory RIR/RPE pair still lets RIR win silently.
-- A rep count BELOW the rep range's floor is still clamped UP to it, on both
-  sides of the flag. A top set of 3 at 335 yields 335 × 5 under the general
-  goal, 335 × 12 under endurance, and — with the flag on and a configured item
-  range of 8–12 — **335 × 8 literally**. A scenario asserting "never 335 × 8"
-  as a bare output check will therefore fail against v2-with-a-protocol and is
-  not the invariant to write; the invariant that holds is that reps performed
-  at one weight cannot influence a target at another. See the N450 history
-  entry; the floor clamp needs its own ticket.
+- ~~A rep count below the range floor is clamped up to it.~~ Fixed by W29
+  (#1313): a top set of 3 at 335 now yields 3 reps (4 with reserve) on both
+  engines and every goal, so "never 335 × 8" is a valid bare output check.
 
 ## Rest timer (`apps/mobile` only)
 

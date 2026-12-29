@@ -1,6 +1,7 @@
 package session
 
 import (
+	"cmp"
 	"math"
 	"time"
 )
@@ -670,7 +671,8 @@ func Progress(in ProgressionInput, now time.Time) (p Plan) {
 
 	if now.Sub(last.PerformedAt) > staleAfter {
 		weeks := int(now.Sub(last.PerformedAt).Hours() / (24 * 7))
-		p.TargetReps = capReps(minReps, rng)
+		// One fully assisted set must not blank the target for the rest.
+		p.TargetReps = capReps(cmp.Or(minReps, maxReps), rng)
 		p.Code = SuggestRepeatStale
 		p.Reason = "It's been " + plural(weeks, "week") +
 			". Repeat this to see where you are before adding to it."
@@ -691,9 +693,8 @@ func Progress(in ProgressionInput, now time.Time) (p Plan) {
 	if p.SessionsAtLoad >= stallSessions && !readyForLoadV1(atWeight, sets, rng) {
 		down := roundToPlate(weight * (1 - deloadFraction))
 		if down < weight {
-			reps := deloadReps(maxReps, rng)
 			p.TargetWeightKg = &down
-			p.TargetReps = &reps
+			p.TargetReps = deloadReps(maxReps, rng)
 			p.Code = ProgressDeload
 			p.Reason = "Three sessions at this weight without gaining a rep. " +
 				"Take about ten percent off, rebuild the range, and come back to it."
@@ -1110,12 +1111,13 @@ func capReps(reps int, rng RepRange) *int {
 }
 
 // deloadReps rebuilds from the top of the range, unless the athlete was not yet
-// reaching its floor: then the same reps at less weight.
-func deloadReps(best int, rng RepRange) int {
-	if best >= 1 && best < rng.Low {
-		return best
+// reaching its floor: then the same reps at less weight. Nil, as capReps is,
+// when not one rep was done unaided.
+func deloadReps(best int, rng RepRange) *int {
+	if best < rng.Low {
+		return capReps(best, rng)
 	}
-	return rng.High
+	return &rng.High
 }
 
 func plural(n int, unit string) string {

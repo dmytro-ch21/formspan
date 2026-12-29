@@ -297,7 +297,7 @@ func TestProgressV1_GoldenSquat_DeloadBranchAlsoHolds(t *testing.T) {
 // TestProgress_AStaleSessionRepeatsTheRepsDoneAtThatWeight isolates the stale
 // branch's own slice, which the golden table cannot: on the reported fixture
 // the top set has the FEWEST reps, so the session minimum and the cohort
-// minimum are the same number and the branch's clampReps(minReps, …) gives
+// minimum are the same number and the branch's capReps(minReps, …) gives
 // the same answer either way. ac-verifier found exactly that — mutating the
 // stale branch left the whole package green.
 //

@@ -1,6 +1,7 @@
 package session
 
 import (
+	"cmp"
 	"math"
 	"time"
 )
@@ -226,7 +227,8 @@ func ProgressV2(in ProgressionInput, now time.Time) (p Plan) {
 	if now.Sub(last.PerformedAt) > staleAfter {
 		weeks := int(now.Sub(last.PerformedAt).Hours() / (24 * 7))
 		p.TargetWeightKg = &weight
-		p.TargetReps = capReps(minReps, rng)
+		// One fully assisted set must not blank the target for the rest.
+		p.TargetReps = capReps(cmp.Or(minReps, maxReps), rng)
 		p.Code = SuggestRepeatStale
 		p.Reason = "It's been " + plural(weeks, "week") +
 			". Repeat this to see where you are before adding to it."
@@ -270,9 +272,8 @@ func ProgressV2(in ProgressionInput, now time.Time) (p Plan) {
 	if p.SessionsAtLoad >= stallSessions && !readyForLoad(cohort, rng) {
 		down := roundForProtocolV2(in, weight*(1-deloadFraction))
 		if down < weight {
-			reps := deloadReps(maxReps, rng)
 			p.TargetWeightKg = &down
-			p.TargetReps = &reps
+			p.TargetReps = deloadReps(maxReps, rng)
 			p.Code = ProgressDeload
 			p.Reason = "Three sessions at this weight without gaining a rep. " +
 				"Take about ten percent off, rebuild the range, and come back to it."

@@ -50,11 +50,37 @@ func TestProgress_ARangeFloorNeverInventsReps(t *testing.T) {
 	}
 }
 
+// A stale lift is repeated at its worst set; a fully assisted one is skipped
+// rather than blanking the target.
+func TestProgress_AStaleRepeatIgnoresAFullyAssistedSet(t *testing.T) {
+	assisted := set(5, 100, nil, nil)
+	assisted.AssistedReps = ptrInt(5)
+	p := Progress(progIn("", sess(90*24*time.Hour, testNow, set(5, 100, nil, nil), assisted)), testNow)
+	if p.Code != SuggestRepeatStale || p.TargetReps == nil || *p.TargetReps != 5 {
+		t.Errorf("got %s %v, want repeat_stale at 5", p.Code, p.TargetReps)
+	}
+}
+
 func TestProgress_NoRepTargetWhenNothingWasDoneUnaided(t *testing.T) {
 	assisted := set(5, 100, nil, nil)
 	assisted.AssistedReps = ptrInt(5)
-	p := Progress(progIn("", sess(48*time.Hour, testNow, assisted)), testNow)
-	if p.TargetReps != nil {
-		t.Errorf("target reps = %d from a set with none unaided", *p.TargetReps)
+	assisted.RIR = ptrInt(1)
+	at := func(ago time.Duration, sets ...Set) SessionEffort {
+		s := sess(ago, testNow, sets...)
+		s.Finished = true
+		return s
+	}
+	day := 24 * time.Hour
+	histories := map[string][]SessionEffort{
+		"once":    {at(2*day, assisted)},
+		"stalled": {at(2*day, assisted), at(9*day, assisted), at(16*day, assisted)},
+	}
+	for name, recent := range histories {
+		for engine, progress := range map[string]func(ProgressionInput, time.Time) Plan{"v1": Progress, "v2": ProgressV2} {
+			p := progress(progIn("", recent...), testNow)
+			if p.TargetReps != nil {
+				t.Errorf("%s %s: target reps = %d with none unaided (%s)", engine, name, *p.TargetReps, p.Code)
+			}
+		}
 	}
 }
