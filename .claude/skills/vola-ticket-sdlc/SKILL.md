@@ -33,11 +33,13 @@ authority; this skill is the ordered checklist those sections add up to.
    nothing), restore, confirm green by RE-RUNNING — never by grepping the
    file. Full detail: CLAUDE.md "Verify that a check can fail".
 
-5. **History entry** in `docs/decisions/history.md`, inserted before the LAST
-   occurrence of `## Open items / known gaps as of this entry`
-   (`s.rindex` in Python — the file contains several decoy occurrences in
-   prose, and only the last is the heading). Verify by counting:
-   `grep -c '^## Open items / known gaps as of this entry'` must be 1.
+5. **History entry** as a NEW FILE under `docs/decisions/entries/`, named
+   `YYYY-MM-DD-<ticket-id>-<slug>.md` (lowercase), opening with a single
+   `## YYYY-MM-DD — <ID> (#<n>): …` heading whose date matches the filename.
+   **`docs/decisions/history.md` is frozen as of 2026-12-29 (H58, #1306) —
+   never append to it.** That ends the `s.rindex`-the-last-decoy anchor dance
+   this step used to describe; `pnpm run check:doc-merge` asserts the rest.
+   See `docs/decisions/entries/README.md`.
 
 6. **Functional scenarios** (`docs/testing/functional-scenarios.md`) if the
    change has user-facing or API-surface behavior; skip for
@@ -77,9 +79,10 @@ authority; this skill is the ordered checklist those sections add up to.
     declared count and exit 0. Zero checks looks exactly like passing on
     every other surface; the usual cause is a base conflict, and the fix is
     `git fetch origin && git rebase origin/main && git push
-    --force-with-lease`. Exit 5 means green-but-stale. History.md conflicts
-    on rebase are normal (it's the file every ticket edits) — resolve by
-    keeping both entries, re-verify the heading count.
+    --force-with-lease`. Exit 5 means green-but-stale. Since H58 (#1306)
+    history entries are one file each and no longer conflict at all;
+    `docs/testing/functional-scenarios.md` still does, and a conflict there
+    resolves by keeping both entries.
 
     **Wait over REST, then run `ci:checks` once — do not poll it (H27,
     #1099).** Every session authenticates as one account, so the fleet

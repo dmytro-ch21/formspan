@@ -2,6 +2,25 @@
 # conflict on them by arithmetic. Measured on `main`: 17 of 20 commits on
 # 20 Aug 2026 and 9 of 10 on 26 Aug touched `docs/decisions/history.md`.
 #
+# H58 (#1306, 2026-12-29) removed the worse half of that. `history.md` is
+# FROZEN; new history entries are one file each under `docs/decisions/entries/`,
+# so two branches writing entries touch two different paths and there is no
+# shared anchor to conflict on — server-side as well as locally, which is the
+# half this driver could never reach. `docs/testing/functional-scenarios.md` is
+# still appended to by every user-facing ticket, so it is now the document the
+# driver actually earns its keep on.
+#
+# `history.md` stays listed below anyway. The attribute costs nothing on a file
+# nobody appends to, and if somebody appends to it in spite of the freeze the
+# driver is the behaviour we want rather than one we would have to re-derive.
+#
+# `docs/decisions/entries/` is deliberately NOT listed, and it is not an
+# oversight: one file per entry means two branches never write the same file,
+# so there is no conflict for a driver to resolve. The one case git does
+# conflict on there — two branches choosing the SAME filename — is an add/add
+# conflict that a driver must not resolve by concatenation, because two entries
+# in one file is itself a finding (`check:doc-merge`).
+#
 # `merge=append-only` routes them through `scripts/append-only-merge.py`, which
 # resolves EXACTLY ONE case — both sides inserted at the same anchor and
 # neither deleted or changed anything (git's diff3 base region is empty, so

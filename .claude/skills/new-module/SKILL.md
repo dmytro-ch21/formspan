@@ -15,6 +15,6 @@ argument-hint: <module-name> [brief description of what it stores/does]
    - Watch CI with `gh run watch <run-id> --exit-status`.
    - **Do not merge without the user's explicit go-ahead**, even if CI is green.
 
-4. Append a dated entry to `docs/decisions/history.md` describing what module was added and why, per the standing rule in `CLAUDE.md`.
+4. Add a dated entry as a new file under `docs/decisions/entries/` (`YYYY-MM-DD-<ticket-id>-<slug>.md`) describing what module was added and why, per the standing rule in `CLAUDE.md`. `docs/decisions/history.md` itself is frozen — never append to it.
 
 5. Add the new module's recommended functional test scenarios (happy path, edge cases & errors, auth/security) to `docs/testing/functional-scenarios.md`, per the standing rule in `CLAUDE.md`.

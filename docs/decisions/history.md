@@ -81739,3 +81739,19 @@ separate fixture with a light ramp set isolates the stale branch's slice.
 - **The strength-suggestion preference is device-local, so `apps/web` cannot honour it** (N551/#1013). `PREF_SUGGESTIONS` and `PREF_SUGGESTIONS_OFF` live in mobile's own SQLite `prefs` table and are never pushed to the account, so an athlete who silences strength suggestions on their phone still sees a `ProgressionCard` on every web session page. Not a bug in the web screen — there is nothing there for it to read. Closing it means promoting the preference to an account property (a backend module plus an endpoint), which is why it was left out of phase 1 rather than patched around.
 - **Two copies of `pendingSuggestableIndices` now exist**, one in `apps/mobile/lib/sessions.ts` and one in `apps/web/src/lib/api.ts`, with identical predicates including their shared indifference to an out-of-range index. **No longer byte-identical as of #1032 (N555)** — web's returns a branded `SuggestableIndices` where mobile's returns `number[]`, because only web has a typed apply boundary to enforce it against; so parity here means *behavioural* parity, and a future check comparing them must compare the predicate, not the text. A parity test on the web side pins the behaviour, but nothing mechanical compares the two files — the same standing risk `check:grip-parity` and `check:units` exist to close for other shared vocabularies, and a candidate for the same treatment if a third surface ever needs the rule.
 - **CLOSED by #1032 (N555, entry above, 2026-09-09) for this rule — the general shape is still open.** This bullet recorded that N551 extracted `pendingSuggestableIndices` into `apps/web/src/lib/api.ts` with 19 tests, and that reverting only the *call site* in `apps/web/src/app/dashboard/sessions/[id]/page.tsx` back to the old inline `set_type !== "warmup"` filter passed `tsc --noEmit`, passed `pnpm --filter web lint` with one `no-unused-vars` **warning**, passed all 301 web tests, and was invisible to the then-mobile-only `check-lint-ratchet.mjs`. All of that was re-reproduced on #1032's branch before anything was built. Two guards now catch it: the ratchet covers `apps/web` (at a cap of zero) and `apps/admin`, and a branded `SuggestableIndices` type makes re-inlining the filter a `tsc` error even when the orphaned import is deleted too — which lint cannot see, and which was the residual the ratchet alone left. Of the two candidates this bullet named, the `no-restricted-syntax` ban was measured and **rejected**: ~20 live `set_type` comparisons exist and the legitimate ones (`api.ts:1079`, `page.tsx:228`) are syntactically identical to the defect, so a ban needs a line-number allowlist that rots. Page-level render coverage remains NOT the answer (0 of 40 web/admin pages have any — `docs/testing/device-checks.md`). **Still open, and restated rather than quietly dropped**: the same shape applies to every other rule this repo has extracted from a component for testability, and a re-inline that leaves no unused import in a file with no typed boundary is still invisible.
+
+---
+
+**This file is frozen.** New entries live in [`entries/`](entries/), one file per entry.
+
+Frozen 2026-12-29 by H58 (#1306), with every entry above it untouched.
+Nothing above this line has moved or will move: every
+`docs/decisions/history.md:NNNNN` reference in the issue corpus still resolves to
+the line it always did. Appending here is what made every other open PR
+`CONFLICTING`, and a conflicting PR receives zero CI checks. See
+[`entries/README.md`](entries/README.md) for the naming scheme, the measurement
+behind the move, and what it cost. To read or grep the whole narrative across
+both halves:
+
+    cat docs/decisions/history.md docs/decisions/entries/*.md | less
+    grep -rn 'PATTERN' docs/decisions/history.md docs/decisions/entries/

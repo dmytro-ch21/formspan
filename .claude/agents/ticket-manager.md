@@ -157,7 +157,7 @@ Body, in this order, and short:
 3. **What "done" looks like** — the observable that changes.
 4. **What this touches** — backend / web / mobile / admin / docs.
 
-Detail that is narrative belongs in `docs/decisions/history.md`, not in the ticket.
+Detail that is narrative belongs in the history narrative — a new file under `docs/decisions/entries/`, the frozen `docs/decisions/history.md` being read-only since H58 — not in the ticket.
 A ticket is an index entry.
 
 ## What you may do without asking

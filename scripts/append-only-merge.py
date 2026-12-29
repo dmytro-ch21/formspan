@@ -137,6 +137,7 @@ place — but it is a different shape from the promise above.
 
 from __future__ import annotations
 
+import datetime
 import os
 import re
 import shutil
@@ -676,6 +677,12 @@ def self_test() -> int:
     # check had passed. The fix is a setting, so a check holds it.
     _no_background_maintenance()
 
+    # ---- 8c. H58: one file per entry, so there is nothing to resolve -----
+    # The whole point of the entries directory, through real git, with the
+    # driver deliberately absent — because the merge that decides whether CI
+    # runs is the one GitHub performs, and GitHub has no driver.
+    _entries_merge_cleanly()
+
     # ---- 9. Why `merge=union` was rejected, demonstrated -----------------
     # Same repository, same conflict, git's BUILT-IN union driver. It is the
     # obvious answer for an append-only file and it silently corrupts the
@@ -767,6 +774,144 @@ def self_test() -> int:
     check("shape: an undated subsection mentioning a date is not a finding",
           history_problems(subsection) == [], str(history_problems(subsection)))
 
+    # ---- 9c. H58: the FROZEN-file assertions, in both directions ---------
+    # These two are the ones a correctly-placed old-style append would slip
+    # past: it lands above the gap list, leaves one heading, is at `## `, and
+    # closes its fences. Only the count and the pointer notice it.
+    frozen_ok = (_doc([f"2026-01-{d:02d} — entry" for d in range(1, 4)],
+                      ["gap one"])
+                 + f"\n---\n\n{FROZEN_MARKER}\n")
+    check("shape: a frozen file with the pointer and the right count passes",
+          history_problems(frozen_ok, expect_entries=3) == [],
+          str(history_problems(frozen_ok, expect_entries=3)))
+
+    appended = frozen_ok.replace(
+        OPEN_ITEMS,
+        "## 2026-01-04 — appended the old way, in the right place\n\n"
+        "prose.\n\n" + OPEN_ITEMS, 1)
+    check("shape: an old-style append to the frozen file is caught",
+          any("expected exactly 3" in p
+              for p in history_problems(appended, expect_entries=3)),
+          str(history_problems(appended, expect_entries=3)))
+    # The point of pinning a count: this append satisfies every assertion that
+    # existed before H58. It lands above the gap list, leaves one heading, sits
+    # at `## ` and closes its fences. Nothing but the count notices it.
+    check("shape: and that append passes every PRE-H58 assertion",
+          history_problems(appended) == [],
+          "the count is not the assertion that catches it")
+
+    no_pointer = frozen_ok.replace(FROZEN_MARKER, "")
+    check("shape: a frozen file that lost its pointer is caught",
+          any("freeze pointer" in p
+              for p in history_problems(no_pointer, expect_entries=3)),
+          str(history_problems(no_pointer, expect_entries=3)))
+
+    below = frozen_ok + "\n## 2026-01-04 — below the pointer\n\nprose.\n"
+    check("shape: an entry below the freeze pointer is caught",
+          any("below the freeze pointer" in p
+              for p in history_problems(below, expect_entries=4)),
+          str(history_problems(below, expect_entries=4)))
+    # The counter the branch and its base are both measured with. Exercised
+    # against the REAL function rather than a second implementation of it.
+    check("shape: `dated_entry_count` counts `## ` dated entries",
+          dated_entry_count(_doc(["2026-01-01 — A", "2026-01-02 — B"], ["g"])) == 2,
+          str(dated_entry_count(_doc(["2026-01-01 — A", "2026-01-02 — B"], ["g"]))))
+    check("shape: `dated_entry_count` ignores undated headings",
+          dated_entry_count(_doc(["A", "B"], ["g"])) == 0)
+    check("shape: `dated_entry_count` ignores a fenced dated heading",
+          dated_entry_count("## 2026-01-01 — real\n\n```\n## 2026-01-02 — fenced\n```\n") == 1)
+
+    # The line anchors: the guard on "every `history.md:NNNNN` reference still
+    # resolves". The merge-base entry count cannot catch a line inserted near the
+    # TOP — no entry count changes and every reference below it shifts — so
+    # this is the assertion that covers the direction the freeze promises, and
+    # the third case below is what shows the count does not cover it.
+    anchors = {3: ("#537", "## 2026-01-01 — entry")}
+    check("shape: a file whose pinned anchor still matches passes",
+          history_problems(frozen_ok, expect_entries=3, anchors=anchors) == [],
+          str(history_problems(frozen_ok, expect_entries=3, anchors=anchors)))
+    shifted = "a line inserted at the top\n" + frozen_ok
+    check("shape: a line inserted ABOVE a pinned anchor is caught",
+          any("no longer starts with what #537 cites" in p
+              for p in history_problems(shifted, expect_entries=3, anchors=anchors)),
+          str(history_problems(shifted, expect_entries=3, anchors=anchors)))
+    check("shape: and the pinned entry count alone does NOT catch it",
+          history_problems(shifted, expect_entries=3) == [],
+          "the count is not what protects a line reference")
+
+    check("shape: the freeze assertions are OFF without `expect_entries`",
+          not any("freeze pointer" in p or "frozen 2026-12-29" in p
+                  for p in history_problems(good)))
+
+    # ---- 9d. H58: the per-entry-file assertions, in both directions ------
+    entry_name = "2026-12-29-h58-new-entries-move-to-a-directory.md"
+    entry_ok = ("## 2026-12-29 — H58 (#1306): what changed\n\n"
+                "prose.\n\n### a subsection\n\nmore prose.\n")
+    check("entry: a correct entry file reports nothing",
+          entry_problems(entry_name, entry_ok) == [],
+          str(entry_problems(entry_name, entry_ok)))
+    check("entry: a two-ticket filename is accepted",
+          entry_problems("2026-11-26-n581-n582-ios-27-launch-crash.md",
+                         "## 2026-11-26 — N581 + N582: x\n\nprose.\n") == [])
+
+    for bad_name, why in (
+        ("h58-new-entries.md", "no date"),
+        ("2026-12-29-new-entries.md", "no ticket id"),
+        ("2026-12-29-H58-new-entries.md", "uppercase ticket id"),
+        ("2026-12-29-h58.md", "no slug"),
+        ("29-12-2026-h58-new-entries.md", "not an ISO date"),
+    ):
+        check(f"entry: a filename with {why} is caught",
+              any("does not match" in p
+                  for p in entry_problems(bad_name, entry_ok)),
+              str(entry_problems(bad_name, entry_ok)))
+
+    check("entry: a heading date that disagrees with the filename is caught",
+          any("but the filename says" in p for p in entry_problems(
+              "2026-12-30-h58-new-entries.md", entry_ok)),
+          str(entry_problems("2026-12-30-h58-new-entries.md", entry_ok)))
+    check("entry: a file with no dated heading is caught",
+          any("no `## YYYY-MM-DD" in p
+              for p in entry_problems(entry_name, "just prose.\n")))
+    check("entry: two entries in one file are caught",
+          any("expected 1" in p for p in entry_problems(
+              entry_name, entry_ok + "\n## 2026-12-29 — a second one\n\nx.\n")))
+    check("entry: a dated heading at `###` is caught",
+          any("not at `## `" in p for p in entry_problems(
+              entry_name, entry_ok.replace("## 2026-12-29", "### 2026-12-29", 1))))
+    check("entry: an unterminated fence is caught",
+          any("unterminated code fence" in p for p in entry_problems(
+              entry_name, entry_ok + "\n```\nnobody closed this\n")))
+    check("entry: a second gap list is caught",
+          any("exists exactly once" in p for p in entry_problems(
+              entry_name, entry_ok + f"\n{OPEN_ITEMS}\n\n- a gap\n")))
+    check("entry: committed conflict markers are caught",
+          any("conflict markers committed" in p for p in entry_problems(
+              entry_name, entry_ok + "\n<<<<<<< HEAD\nmine\n=======\nyours\n"
+              ">>>>>>> other\n")))
+    check("entry: a fenced example of a marker is NOT a finding",
+          entry_problems(entry_name, entry_ok
+                         + "\n```\n<<<<<<< HEAD\nmine\n>>>>>>> other\n```\n") == [],
+          str(entry_problems(entry_name, entry_ok
+                             + "\n```\n<<<<<<< HEAD\nmine\n>>>>>>> other\n```\n")))
+
+    # ---- 9e. H58: the DIRECTORY-level assertions -------------------------
+    good_dir = ["README.md", entry_name]
+    check("entries dir: a README plus one entry reports nothing",
+          entries_problems(good_dir) == [], str(entries_problems(good_dir)))
+    check("entries dir: a directory with no entry in it is caught",
+          any("holds no entry files" in p
+              for p in entries_problems(["README.md"])),
+          "every per-entry assertion is vacuous against an empty directory")
+    check("entries dir: a missing README is caught",
+          any("README.md is missing" in p
+              for p in entries_problems([entry_name])))
+    check("entries dir: a stray non-`.md` path is caught",
+          any("non-`.md` path" in p
+              for p in entries_problems(good_dir + ["notes.txt"])))
+    check("entries dir: a dotfile is not a stray",
+          entries_problems(good_dir + [".gitkeep"]) == [])
+
     # ---- 10. The apparatus can fail --------------------------------------
     # CLAUDE.md's rule: check that a check can go red. Every case above would
     # pass on a driver that always concatenated, EXCEPT the refusals — so the
@@ -783,19 +928,22 @@ def self_test() -> int:
 
     # ---- 11. The real file, against the real conflicting branch ----------
     # A synthetic fixture cannot prove anything about a 41,000-line document.
-    real = _real_history_case()
+    real = _real_append_case()
     if real is None:
-        print("  skip  real history.md case (no second branch available)")
+        print("  skip  real append-only doc case: no fetched branch carries a "
+              f"two-sided change to any of {', '.join(ATTRIBUTED)}")
     else:
-        base_t, ours_t, theirs_t, label = real
+        base_t, ours_t, theirs_t, label, doc = real
         merged, unresolved = safe_resolve(base_t, ours_t, theirs_t)
-        check(f"real history.md vs {label} resolves", unresolved == 0)
+        check(f"real {doc} vs {label} resolves", unresolved == 0)
         check("every line of both sides survives",
               _appended_lines(base_t, ours_t) <= set(merged.splitlines())
               and _appended_lines(base_t, theirs_t) <= set(merged.splitlines()))
-        check("`## Open items` remains the last `## ` heading",
-              _last_h2(merged).startswith("## Open items"),
-              _last_h2(merged)[:60])
+        if doc == HISTORY:
+            # Only `history.md` has a trailing anchor to strand.
+            check("`## Open items` remains the last `## ` heading",
+                  _last_h2(merged).startswith("## Open items"),
+                  _last_h2(merged)[:60])
 
     print()
     if FAILURES:
@@ -841,6 +989,34 @@ class _Repo:
 
     def doc(self) -> str:
         return (self.dir / "doc.md").read_text(encoding="utf-8")
+
+    def write(self, rel: str, text: str, message: str) -> None:
+        """Commit any path, for the H58 entries-directory case."""
+        path = self.dir / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", message)
+
+    def route(self, rel: str) -> None:
+        """Add a real `merge=append-only` attribute for `rel`.
+
+        Without this a fixture's `.gitattributes` names only `doc.md`, so
+        `no_driver` takes away a driver the fixture was never going to call
+        and the case proves nothing about the driver's presence.
+        """
+        attrs = self.dir / ".gitattributes"
+        attrs.write_text(attrs.read_text() + f"{rel} merge={DRIVER_NAME}\n")
+
+    def no_driver(self) -> None:
+        """Remove the driver registration, modelling GitHub.
+
+        `.git/config` is not versioned, so the server-side merge that builds
+        `refs/pull/N/merge` has no driver to call. A case that claims to
+        measure the GitHub-side outcome has to take it away.
+        """
+        self.git("config", "--unset", f"merge.{DRIVER_NAME}.driver")
+        self.git("config", "--unset", f"merge.{DRIVER_NAME}.name")
 
 
 def _two_branch_repo(tmp: str, driver_attr: str, base: str,
@@ -912,6 +1088,99 @@ def _end_to_end() -> None:
         check("end to end: `.driver` without `.name` still works", code == 0)
         check("end to end: and it still keeps both entries",
               "## B" in repo.doc() and "## C" in repo.doc())
+
+
+def _entries_merge_cleanly() -> None:
+    """H58's central claim, measured through real git rather than argued.
+
+    Two branches off ONE base, one entry file each, merged SEQUENTIALLY into
+    `main` — which is how this repo lands work, and the second merge is the one
+    that used to go `CONFLICTING`. The merge driver is explicitly REMOVED from
+    `.git/config` first (`no_driver`), because the thing being claimed is about
+    the merge GitHub performs, and GitHub has no driver.
+
+    The control is the same two entries appended to one shared document, same
+    repository shape, same absent driver: that is the state H58 replaced, and
+    it has to still conflict or this case proves nothing about the change.
+    """
+    a_name = f"{ENTRIES}/2026-12-29-h58-branch-a.md"
+    b_name = f"{ENTRIES}/2026-12-30-n999-branch-b.md"
+    a_text = "## 2026-12-29 — H58 (#1306): branch A's entry\n\nprose A.\n"
+    b_text = "## 2026-12-30 — N999 (#1307): branch B's entry\n\nprose B.\n"
+    base_doc = _doc(["2026-01-01 — A"], ["gap one"])
+
+    with tempfile.TemporaryDirectory() as tmp:
+        repo = _Repo(tmp, "text")
+        repo.route(HISTORY)
+        repo.no_driver()
+        repo.write(HISTORY, base_doc, "base")
+        repo.git("checkout", "-q", "-b", "branch-a")
+        repo.write(a_name, a_text, "branch a entry")
+        repo.git("checkout", "-q", "main")
+        repo.git("checkout", "-q", "-b", "branch-b")
+        repo.write(b_name, b_text, "branch b entry")
+        repo.git("checkout", "-q", "main")
+
+        first = repo.git("merge", "--no-edit", "branch-a")
+        check("entries: the first branch merges", first.returncode == 0,
+              first.stderr.strip()[:200])
+
+        # branch-b is NOT rebased. This is the merge that was CONFLICTING.
+        second = repo.git("merge", "--no-edit", "branch-b")
+        check("entries: the second branch merges with NO rebase and NO driver",
+              second.returncode == 0, second.stderr.strip()[:200])
+        check("entries: git reports nothing unmerged",
+              repo.git("diff", "--name-only", "--diff-filter=U").stdout.strip() == "")
+        check("entries: both entry files survive",
+              (repo.dir / a_name).exists() and (repo.dir / b_name).exists())
+        check("entries: with their contents intact",
+              (repo.dir / a_name).read_text() == a_text
+              and (repo.dir / b_name).read_text() == b_text)
+        check("entries: and the frozen document is untouched",
+              (repo.dir / HISTORY).read_text() == base_doc)
+        check("entries: both files pass the per-entry shape check",
+              entry_problems(Path(a_name).name, a_text) == []
+              and entry_problems(Path(b_name).name, b_text) == [],
+              str(entry_problems(Path(a_name).name, a_text)
+                  + entry_problems(Path(b_name).name, b_text)))
+
+    # The control: the SAME two entries, appended to one shared document.
+    # `route` puts the real `merge=append-only` attribute on it, so `no_driver`
+    # is load-bearing here rather than decorative — review caught that an
+    # earlier version of this case took away a driver the fixture never used.
+    for registered in (False, True):
+      with tempfile.TemporaryDirectory() as tmp:
+        repo = _Repo(tmp, "text")
+        repo.route(HISTORY)
+        if not registered:
+            repo.no_driver()
+        repo.write(HISTORY, base_doc, "base")
+        repo.git("checkout", "-q", "-b", "branch-a")
+        repo.write(HISTORY, _doc(["2026-01-01 — A", "2026-12-29 — H58"],
+                                 ["gap one"]), "branch a entry")
+        repo.git("checkout", "-q", "main")
+        repo.git("checkout", "-q", "-b", "branch-b")
+        repo.write(HISTORY, _doc(["2026-01-01 — A", "2026-12-30 — N999"],
+                                 ["gap one"]), "branch b entry")
+        repo.git("checkout", "-q", "main")
+        repo.git("merge", "--no-edit", "branch-a")
+        second = repo.git("merge", "--no-edit", "branch-b")
+        if registered:
+            # H18's statement, as its other half: the SAME merge that GitHub
+            # refuses succeeds locally, purely because `.git/config` has the
+            # driver. Nothing in the repository differs between these two legs.
+            check("entries control: WITH the driver registered, it resolves",
+                  second.returncode == 0, second.stderr.strip()[:200])
+            check("entries control: and keeps both entries",
+                  "2026-12-29 — H58" in (repo.dir / HISTORY).read_text()
+                  and "2026-12-30 — N999" in (repo.dir / HISTORY).read_text())
+        else:
+            check("entries control: appending to one file still conflicts",
+                  second.returncode != 0,
+                  "the control does not reproduce the defect H58 removed")
+            check("entries control: and git leaves the path unmerged",
+                  HISTORY in repo.git("diff", "--name-only",
+                                      "--diff-filter=U").stdout)
 
 
 def _union_is_wrong() -> None:
@@ -1000,14 +1269,26 @@ def _git(*args: str) -> str | None:
     return proc.stdout if proc.returncode == 0 else None
 
 
-def _real_history_case() -> tuple[str, str, str, str] | None:
-    """The live 41k-line case: `origin/main` versus another open branch.
+def _real_append_case() -> tuple[str, str, str, str, str] | None:
+    """The live large-document case: `origin/main` versus another open branch.
 
     Skips rather than fails when no second branch is fetched — a developer
     machine or a shallow CI checkout may have neither. It is a bonus over the
     fixtures above, which are the guarantee.
+
+    **It used to look at `history.md` only, and H58 is why it no longer can.**
+    That file is frozen: no branch will ever carry a two-sided change to it
+    again, so the case would have decayed into a permanent `skip` — slowly,
+    because branches cut BEFORE the freeze still differ on it, which is the
+    worst version of that decay. A check that can no longer succeed reads
+    exactly like one that keeps succeeding when the only thing printed either
+    way is a line nobody counts (CLAUDE.md, "a watcher pinned to a SHA").
+
+    So it now walks every `ATTRIBUTED` document and returns the first real
+    conflict it finds anywhere. In practice that is
+    `docs/testing/functional-scenarios.md`, which is still appended to by every
+    user-facing ticket and is therefore where the driver now earns its keep.
     """
-    doc = "docs/decisions/history.md"
     if _git("rev-parse", "--verify", "-q", "origin/main") is None:
         return None
     refs = _git("for-each-ref", "--format=%(refname)", "refs/remotes/origin")
@@ -1021,20 +1302,21 @@ def _real_history_case() -> tuple[str, str, str, str] | None:
         if not merge_base:
             continue
         mb = merge_base.strip()
-        texts = []
-        for rev in (mb, "origin/main", name):
-            blob = _git("show", f"{rev}:{doc}")
-            if blob is None:
-                break
-            texts.append(blob)
-        if len(texts) != 3:
-            continue
-        base_t, ours_t, theirs_t = texts
-        if base_t == ours_t or base_t == theirs_t:
-            continue  # not a two-sided change; proves nothing
-        _, conflicts = _merge_file_texts(base_t, ours_t, theirs_t)
-        if conflicts:
-            return base_t, ours_t, theirs_t, name
+        for doc in ATTRIBUTED:
+            texts = []
+            for rev in (mb, "origin/main", name):
+                blob = _git("show", f"{rev}:{doc}")
+                if blob is None:
+                    break
+                texts.append(blob)
+            if len(texts) != 3:
+                continue
+            base_t, ours_t, theirs_t = texts
+            if base_t == ours_t or base_t == theirs_t:
+                continue  # not a two-sided change; proves nothing
+            _, conflicts = _merge_file_texts(base_t, ours_t, theirs_t)
+            if conflicts:
+                return base_t, ours_t, theirs_t, name, doc
     return None
 
 
@@ -1044,6 +1326,8 @@ def _real_history_case() -> tuple[str, str, str, str] | None:
 # ---------------------------------------------------------------------------
 
 HISTORY = "docs/decisions/history.md"
+ENTRIES = "docs/decisions/entries"
+SCENARIOS = "docs/testing/functional-scenarios.md"
 OPEN_ITEMS = "## Open items / known gaps as of this entry"
 
 # Every entry opens `## YYYY-MM-DD — …`. The date is what marks it as an entry
@@ -1054,7 +1338,92 @@ DATED_HEADING = re.compile(r"^(#+) \d{4}-\d{2}-\d{2}\b")
 # Files `.gitattributes` must route through this driver. Kept here so a rename
 # of either side fails rather than silently orphaning the attribute — the same
 # floor `check-verify-chain.py` puts on a `verify` link.
-ATTRIBUTED = (HISTORY, "docs/testing/functional-scenarios.md")
+#
+# `history.md` stays listed after the H58 freeze even though it no longer takes
+# appends. The attribute costs nothing on a file nobody appends to, and if
+# somebody does append to it anyway the driver is the behaviour we want rather
+# than the one we would have to re-derive. `SCENARIOS` is now the only document
+# the driver earns its keep on.
+ATTRIBUTED = (HISTORY, SCENARIOS)
+
+# ---- H58: the freeze, and the directory that replaced the append -----------
+#
+# `history.md` is frozen as of 2026-12-29 (H58, #1306). New entries are one
+# file each under `ENTRIES`, so two branches writing entries touch two
+# different paths and there is no shared anchor to conflict on. The driver
+# above is what resolved that conflict locally; GitHub never could, because
+# `.git/config` is not versioned (H18, #983).
+#
+# This line must be present in `history.md`, exactly once, and no entry may
+# appear below it. It is the only edit the freeze permits, and it is at the
+# BOTTOM rather than the top for one measured reason: an insertion at the top
+# shifts every line, and `history.md:NNNNN` references in the closed-issue
+# corpus (e.g. #537's `history.md:17866-17899`) must keep resolving.
+FROZEN_MARKER = (
+    "**This file is frozen.** New entries live in [`entries/`](entries/), "
+    "one file per entry."
+)
+
+# How many `## YYYY-MM-DD …` entry headings `history.md` is allowed to have:
+# exactly as many as it has at the MERGE BASE with `origin/main`. Not a pinned
+# constant, and that was learned the hard way on this branch.
+#
+# The first version pinned the number (`FROZEN_ENTRY_COUNT = 707`). It worked,
+# and it recreated the exact tax this change exists to delete: `main` appended
+# to `history.md` three times while the branch was in flight, and each time the
+# branch had to be rebased AND the constant edited by hand. A conflict at least
+# resolves itself through the driver; a stale constant needs a human. A check
+# whose upkeep is one manual edit per concurrent merge is the H18 cost wearing
+# a different hat.
+#
+# The merge base answers the real question — "did THIS BRANCH add an entry to
+# the frozen file?" — and answers it without maintenance. It is also the
+# pattern this repo already uses, twice, for the same shape of question:
+# `check-tasks-integrity.py` and `check-migration-versions.py`. The reasoning
+# for comparing against the merge base rather than `origin/main`'s TIP is
+# written out in `check-tasks-integrity.py`'s `baseline_ref` and applies here
+# unchanged: a branch that is merely BEHIND has not added anything, and the tip
+# comparison would fail it for a condition structurally incapable of harm.
+#
+# Two limits, stated rather than implied:
+#
+#   * On a push to `main` the merge base IS `HEAD`, so the comparison is
+#     vacuous. Same blind spot both sibling checks carry and accept; the line
+#     anchors below are not blind to it.
+#   * If the merge base cannot be read at all — no `origin/main`, a shallow
+#     clone, no `git` — the count is NOT CHECKED, and `check_shape` says so in
+#     its own summary line rather than printing an unqualified pass. Absence of
+#     a finding is not a finding of absence.
+
+# Line anchors cited by closed issues# Line anchors cited by closed issues, pinned so that "every `history.md:NNNNN`
+# reference still resolves" is a CHECK rather than a sentence in a PR body.
+#
+# The merge-base entry count catches an entry APPENDED to the frozen file, but
+# cannot
+# catch the worse edit: a line INSERTED near the top, which shifts every
+# reference below it and changes no entry count at all. These two are the
+# cheapest possible guard on the actual promise, and they fail with the issue
+# number that would break.
+FROZEN_LINE_ANCHORS = {
+    17866: ("#537", "## 2026-08-09 — Dependency drift finally detonated:"),
+    55733: ("#869", "   version) this session could not reproduce statically."),
+}
+
+# `YYYY-MM-DD-<ticket-id>[-<ticket-id>…]-<slug>.md`.
+#
+# The date first, so a plain glob sorts chronologically; the ticket id next, so
+# `ls` answers "which entry is this" without opening anything. Lowercase
+# throughout, because a case-insensitive filesystem (this repo's own) would let
+# `H58` and `h58` be the same file on one machine and two on CI.
+ENTRY_FILENAME = re.compile(
+    r"^(?P<date>\d{4}-\d{2}-\d{2})"
+    r"-(?P<ids>[a-z]\d+(?:-[a-z]\d+)*)"
+    r"-(?P<slug>[a-z0-9][a-z0-9-]*)\.md$"
+)
+
+# The one file in `ENTRIES` that is not an entry. Named explicitly rather than
+# pattern-matched, so a second non-entry file has to be argued for here.
+ENTRY_EXEMPT = ("README.md",)
 
 
 def _unfenced(text: str) -> list[str]:
@@ -1102,13 +1471,47 @@ def _unfenced_scan(text: str) -> tuple[list[str], int | None]:
     return out, opened_at
 
 
-def history_problems(text: str) -> list[str]:
+def dated_entry_count(text: str) -> int:
+    """How many `## YYYY-MM-DD …` entries a history document holds.
+
+    Pure, and shared by `history_problems` and the merge-base baseline, so the
+    branch and its base are counted by the SAME function. Two copies of this
+    arithmetic would compare a document against a reimplementation of its own
+    counter, which is the "true by construction" shape CLAUDE.md warns about.
+    """
+    return sum(1 for l in _unfenced(text) if DATED_HEADING.match(l))
+
+
+def history_problems(text: str, expect_entries: int | None = None,
+                     anchors: dict[int, tuple[str, str]] | None = None) -> list[str]:
     """The structural assertions on `history.md`, as a pure function.
 
     Separated from `check_shape` so `--self-test` can feed it the historical
     defect — a first-match-anchored insert — rather than only ever seeing a
     file that happens to be correct today. A check only ever run against a
     passing input is one whose failing branch nobody has executed.
+
+    **After H58 every assertion here is about a FROZEN file, and three of them
+    changed meaning rather than going away.** They were written to protect an
+    append: "find the last `## Open items` heading, insert above it, then
+    confirm there is still exactly one of them". Nothing appends here now, so
+    the same three assertions are a tripwire for an append that should not have
+    happened at all. They cost nothing to keep and they catch exactly the slip
+    a session reading the old rule — or a stale copy of CLAUDE.md — would make.
+
+    `anchors` is `FROZEN_LINE_ANCHORS` for the real file, and a small
+    fixture's own anchors under `--self-test`, so that assertion is exercised
+    in both directions rather than only against a file that happens to be
+    correct today. It is a parameter and not a module lookup for that reason.
+
+    `expect_entries` is how many entries the file is allowed to hold — the
+    merge base's own count for the real file, see the comment on
+    `dated_entry_count`. Passing it switches on the two assertions only the frozen file
+    can carry: the freeze pointer, and the count. `None` leaves them off, which
+    is what the synthetic fixtures need (miniature documents with neither) and
+    what makes the "this append passes every pre-H58 assertion" case in
+    `--self-test` expressible at all. It is a count rather than a flag so the
+    fixtures do not have to monkey-patch a module global to exercise it.
     """
     problems: list[str] = []
     lines = _unfenced(text)
@@ -1123,6 +1526,56 @@ def history_problems(text: str) -> list[str]:
             "    Everything after it is invisible to the checks below, so a "
             "stranded entry there would go unreported."
         )
+
+    # H58: the freeze itself. Reported BEFORE the early return below, because
+    # an appended entry is exactly the input that trips that return.
+    dated = [i for i, l in enumerate(lines) if DATED_HEADING.match(l)]
+    if anchors:
+        raw_lines = text.splitlines()
+        for lineno, (issue, prefix) in sorted(anchors.items()):
+            actual = raw_lines[lineno - 1] if lineno <= len(raw_lines) else ""
+            if not actual.startswith(prefix):
+                problems.append(
+                    f"{HISTORY}:{lineno} no longer starts with what {issue} "
+                    f"cites.\n    expected: {prefix[:60]}\n"
+                    f"    found:    {actual[:60]}\n"
+                    "    A line was inserted or removed above it, so every "
+                    f"`history.md:NNNNN` reference below line {lineno} in the "
+                    "issue corpus now points somewhere else. The freeze exists "
+                    "to make that impossible; append the pointer at the BOTTOM."
+                )
+
+    if expect_entries is not None:
+        marker = [i for i, l in enumerate(lines) if l.strip() == FROZEN_MARKER]
+        if len(marker) != 1:
+            problems.append(
+                f"{HISTORY}: {len(marker)} lines carry the freeze pointer, "
+                "expected 1.\n"
+                "    The pointer is the one edit the freeze permits, and it is "
+                "what tells a reader new entries live in "
+                f"`{ENTRIES}/`. Restore it at the BOTTOM of the file — an "
+                "insertion at the top shifts every `history.md:NNNNN` "
+                "reference in the issue corpus."
+            )
+        elif any(i > marker[0] for i in dated):
+            below = [i + 1 for i in dated if i > marker[0]]
+            problems.append(
+                f"{HISTORY}: {len(below)} dated entry heading(s) below the "
+                f"freeze pointer (first at line {below[0]}).\n"
+                f"    This file is frozen; the entry belongs in `{ENTRIES}/` "
+                "as its own file."
+            )
+        if len(dated) != expect_entries:
+            problems.append(
+                f"{HISTORY}: {len(dated)} dated entry headings, expected "
+                f"exactly {expect_entries}, the count at the merge base with "
+                "origin/main (frozen 2026-12-29, H58).\n"
+                f"    {'An entry was added here' if len(dated) > expect_entries else 'An entry went missing'}"
+                f". New entries are one file each under `{ENTRIES}/`; nothing "
+                "is appended to this file. Every other assertion in this "
+                "check passes on a correctly-placed old-style append, which is "
+                "why this count is pinned."
+            )
 
     # The recipe `CLAUDE.md` tells people to run is a RAW grep:
     #
@@ -1180,6 +1633,172 @@ def history_problems(text: str) -> list[str]:
     return problems
 
 
+def entry_problems(name: str, text: str) -> list[str]:
+    """The structural assertions on ONE entry file under `ENTRIES` (H58).
+
+    Pure, and separate from `check_shape`, for the same reason
+    `history_problems` is: the real directory is correct today, so the failing
+    branch of every assertion below would otherwise never execute.
+
+    Four of these are `history_problems`' invariants relocated — the fence, the
+    H26 heading level, the gap-list heading and the committed conflict markers
+    — because they were never really about one 80,000-line file. They were
+    about the shape of an entry, and that shape now lives in a file of its own.
+    Two are new, and both exist to make the directory's ordering a measured
+    property rather than a convention nobody checks: the filename must parse,
+    and its date must be the date the entry itself claims.
+    """
+    problems: list[str] = []
+    where = f"{ENTRIES}/{name}"
+
+    match = ENTRY_FILENAME.match(name)
+    if match is None:
+        problems.append(
+            f"{where}: filename does not match "
+            "`YYYY-MM-DD-<ticket-id>-<slug>.md`.\n"
+            "    The date sorts the directory chronologically and the ticket "
+            "id makes `ls` readable; both are lowercase. "
+            "e.g. `2026-12-29-h58-new-entries-move-to-a-directory.md`."
+        )
+
+    opened_at = unterminated_fence(text)
+    if opened_at is not None:
+        problems.append(
+            f"{where}: unterminated code fence opened at line {opened_at}.\n"
+            "    It blanks the rest of this file to a fence-aware reader, and "
+            "the rest of the concatenated narrative to anything reading "
+            f"`cat {HISTORY} {ENTRIES}/*.md`."
+        )
+
+    lines = _unfenced(text)
+
+    dated = [(i, m) for i, l in enumerate(lines) if (m := DATED_HEADING.match(l))]
+    if not dated:
+        problems.append(
+            f"{where}: no `## YYYY-MM-DD — …` heading.\n"
+            "    An entry opens with its date and ticket, exactly as every "
+            f"entry in `{HISTORY}` does, so the two halves concatenate into "
+            "one outline."
+        )
+    elif len(dated) != 1:
+        problems.append(
+            f"{where}: {len(dated)} dated headings, expected 1.\n"
+            "    One entry, one file — that is the whole mechanism. Lines: "
+            f"{', '.join(str(i + 1) for i, _ in dated[:5])}."
+        )
+
+    misleveled = [i for i, m in dated if len(m.group(1)) != 2]
+    if misleveled:
+        problems.append(
+            f"{where}: dated heading not at `## ` "
+            f"(line {misleveled[0] + 1}: {lines[misleveled[0]][:70]}).\n"
+            "    At `###` the entry nests under whatever precedes it once the "
+            "narrative is read in order; make it `## ` (H26)."
+        )
+
+    if match is not None:
+        try:
+            datetime.date.fromisoformat(match.group("date"))
+        except ValueError:
+            problems.append(
+                f"{where}: `{match.group('date')}` is not a real calendar "
+                "date.\n"
+                "    It matches the filename pattern and still sorts this "
+                "directory wrongly — a month 13 lands after December of the "
+                "same year and before January of the next."
+            )
+
+    if dated and match is not None:
+        heading_date = lines[dated[0][0]].split()[1]
+        if heading_date != match.group("date"):
+            problems.append(
+                f"{where}: the heading is dated {heading_date} but the "
+                f"filename says {match.group('date')}.\n"
+                "    The filename date is what orders this directory, so a "
+                "disagreement makes that ordering a claim rather than a fact."
+            )
+
+    stray_gap = [i for i, l in enumerate(lines) if l == OPEN_ITEMS]
+    if stray_gap:
+        problems.append(
+            f"{where}: opens a `{OPEN_ITEMS}` list at line "
+            f"{stray_gap[0] + 1}.\n"
+            f"    That heading exists exactly once, at the bottom of the "
+            f"frozen `{HISTORY}`, and its own wording scopes it to that "
+            "moment. Record what this change leaves open in the entry's own "
+            "prose. A second one also moves the documented `grep -c` recipe's "
+            "answer off 1."
+        )
+
+    stray_markers = [i + 1 for i, l in enumerate(lines)
+                     if l.startswith(("<" * 7, "|" * 7, "=" * 7, ">" * 7))]
+    if stray_markers:
+        problems.append(
+            f"{where}: conflict markers committed at line(s) "
+            f"{', '.join(map(str, stray_markers[:5]))}."
+        )
+
+    return problems
+
+
+def entries_problems(names: list[str]) -> list[str]:
+    """The assertions about the DIRECTORY, as opposed to a file in it.
+
+    `names` is every entry in `ENTRIES` as `os.listdir` gives it — files and
+    directories both, unsorted.
+    """
+    problems: list[str] = []
+
+    entries = [n for n in names
+               if n.endswith(".md") and n not in ENTRY_EXEMPT]
+    if not entries:
+        # "And verify that it can PASS": a directory with no entry in it is a
+        # mechanism that has been documented and never exercised, and every
+        # per-file assertion above would be vacuously satisfied by it.
+        problems.append(
+            f"{ENTRIES}/ holds no entry files.\n"
+            "    Every per-entry assertion is vacuous against an empty "
+            "directory, so this is the one that notices."
+        )
+
+    if "README.md" not in names:
+        problems.append(
+            f"{ENTRIES}/README.md is missing.\n"
+            "    It is where the naming scheme, the entry template and the "
+            "read-the-whole-narrative recipe live, next to the files they "
+            "describe."
+        )
+
+    strays = sorted(n for n in names
+                    if not n.endswith(".md") and not n.startswith("."))
+    if strays:
+        problems.append(
+            f"{ENTRIES}/ holds {len(strays)} non-`.md` path(s): "
+            f"{', '.join(strays[:5])}.\n"
+            "    Everything here is an entry or this directory's README; "
+            "anything else is skipped by every check above without saying so."
+        )
+
+    # There WAS a `[n[:10] for n in sorted(entries)] != sorted(...)` assertion
+    # here, claiming to catch "lexical order is not date order". It is deleted,
+    # not weakened, and the reason is recorded because deleting a guard needs
+    # one: a fixed-width prefix of a lexically sorted list is always sorted, so
+    # the comparison was TRUE BY CONSTRUCTION and could not fire for any input
+    # whatsoever. Its own comment claimed it would go red if somebody widened
+    # `ENTRY_FILENAME`; measured by `ac-verifier` on this branch, it would not —
+    # 200,000 random names produced zero findings, and replacing the condition
+    # with `if False:` left `check:doc-merge` green. That is exactly the
+    # "guards validating arithmetic the code had just performed itself" shape
+    # CLAUDE.md's "Verify that a check can fail" section names.
+    #
+    # The ordering property is actually held by two assertions that CAN fire,
+    # both in `entry_problems`: the filename must carry a REAL calendar date
+    # (`2026-13-45-...` matches `\d{4}-\d{2}-\d{2}` and is not a date), and
+    # that date must equal the date the entry's own heading claims.
+
+    return problems
+
+
 def check_shape() -> int:
     """Assert the structure the history rule depends on, which nothing read.
 
@@ -1189,24 +1808,50 @@ def check_shape() -> int:
     an entry in half 21,000 lines up, and left a spurious column-0 heading
     parsing as real.
 
-    The trap gets worse every time it is repaired, because each repair is
-    described in a new entry that quotes the string again. Measured on
-    `origin/main`: **6** occurrences of the phrase, exactly **1** of them a
-    heading. So `grep`ping for it and taking any match is now wrong five times
-    out of six, and the odds worsen monotonically.
+    The trap got worse every time it was repaired, because each repair was
+    described in a new entry that quoted the string again. Measured on
+    `origin/main` 2026-08-21: **6** occurrences, exactly **1** a heading;
+    re-measured 2026-12-29 for H58: **7**, still exactly 1. The freeze is what
+    stops that count climbing — an entry written today cannot add a decoy to a
+    file nothing appends to. The number is deliberately NOT asserted here: it
+    is prose about why the check exists; the merge-base entry count and the
+    line anchors are what actually hold.
 
-    Four assertions, all cheap:
+    **H58 moved the append out of this file and the assertions split in two.**
+    `history.md` is frozen; new entries are one file each under `ENTRIES`. What
+    that did to each assertion is written out in `history_problems` and
+    `entry_problems`; the summary is that three of them changed MEANING (from
+    "the append landed in the right place" to "nothing appended here at all"),
+    four RELOCATED to the per-entry file, two are NEW, and exactly one was
+    dropped — see `_real_append_case`.
 
-    1. exactly one line IS the heading (column 0, `## `);
+    On the frozen `docs/decisions/history.md`:
+
+    1. exactly one line IS the gap-list heading (column 0, `## `);
     2. it is the LAST `## ` heading in the file, so nothing was appended after
        it and the gap list is not stranded under a newer entry;
-    3. no committed conflict markers in any append-only doc — a resolution
-       left half-finished, which lints and typechecks clean because these are
-       prose files nothing else reads;
-    4. every dated entry heading is `## `, so no entry parses as a subsection
-       of the one above it (H26).
+    3. every dated entry heading is `## `, so no entry parses as a subsection
+       of the one above it (H26);
+    4. the freeze pointer is present exactly once, with no entry below it;
+    5. the file holds exactly as many dated entries as it does at the MERGE
+       BASE with `origin/main` — i.e. this branch added none. This is the one
+       that catches a correctly-placed old-style append, which 1-4 all pass;
+       6. two line anchors cited by closed issues (`FROZEN_LINE_ANCHORS`) still
+       start with the text those issues quote, which is the one that catches a
+       line inserted near the TOP — invisible to 5, and the edit that would
+       break every `history.md:NNNNN` reference below it.
 
-    **All three skip fenced code blocks, and that is not a loophole — it is
+    Per entry file under `ENTRIES`, and for the directory itself: the filename
+    parses and its date matches the entry's own heading, there is exactly one
+    `## ` dated heading, no unterminated fence, no second gap list, no
+    committed conflict markers, the README is there, and at least one entry
+    exists so the per-file assertions are not vacuous.
+
+    And across both: no committed conflict markers in any append-only doc — a
+    resolution left half-finished, which lints and typechecks clean because
+    these are prose files nothing else reads.
+
+    **They all skip fenced code blocks, and that is not a loophole — it is
     what makes the check usable in a repo whose narrative is largely ABOUT
     merges.** The entry that introduced this check quotes a diff3 hunk, so its
     own code fence contains a column-0 `## Open items …` line and four column-0
@@ -1225,7 +1870,29 @@ def check_shape() -> int:
     if not history.exists():
         print(f"{HISTORY} is missing.", file=sys.stderr)
         return 1
-    problems += history_problems(history.read_text(encoding="utf-8"))
+    base_ref = _git("merge-base", "HEAD", "origin/main")
+    base_text = (_git("show", f"{base_ref.strip()}:{HISTORY}")
+                 if base_ref and base_ref.strip() else None)
+    base_count = dated_entry_count(base_text) if base_text is not None else None
+    problems += history_problems(history.read_text(encoding="utf-8"),
+                                 expect_entries=base_count,
+                                 anchors=FROZEN_LINE_ANCHORS)
+
+    entries_dir = ROOT / ENTRIES
+    if not entries_dir.is_dir():
+        print(f"{ENTRIES}/ is missing; new entries have nowhere to go.",
+              file=sys.stderr)
+        return 1
+    names = sorted(p.name for p in entries_dir.iterdir())
+    problems += entries_problems(names)
+    for name in names:
+        # Non-`.md` paths are reported by `entries_problems` and not read here:
+        # this reads text, and a stray binary would raise rather than report.
+        if (name in ENTRY_EXEMPT or not name.endswith(".md")
+                or not (entries_dir / name).is_file()):
+            continue
+        problems += entry_problems(
+            name, (entries_dir / name).read_text(encoding="utf-8"))
 
     for rel in ATTRIBUTED:
         path = ROOT / rel
@@ -1257,7 +1924,14 @@ def check_shape() -> int:
         for p in problems:
             print(f"  - {p}", file=sys.stderr)
         return 1
-    print(f"append-only doc shape: {HISTORY} ends with its gap list; "
+    entry_count = len([n for n in names
+                       if n.endswith(".md") and n not in ENTRY_EXEMPT])
+    frozen = (f"frozen at {base_count} entries, unchanged from the merge base"
+              if base_count is not None
+              else "entry count NOT CHECKED (no merge base with origin/main)")
+    print(f"append-only doc shape: {HISTORY} {frozen} and still ending with "
+          f"its gap list; {entry_count} "
+          f"entr{'y' if entry_count == 1 else 'ies'} in {ENTRIES}/; "
           f"{len(ATTRIBUTED)} docs routed through `{DRIVER_NAME}`.")
     return 0
 
