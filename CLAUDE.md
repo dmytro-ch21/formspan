@@ -382,6 +382,58 @@ relocated to a third app. And note `fmt:api` has to *test* gofmt's output:
 `gofmt -l` prints offenders and still exits 0, so as the chain's first link it
 could never fail.
 
+**What `check:verify-chain` covers, and what it could not see until H46
+(#1276).** It asserts that every gate declared as a `package.json` script is
+reachable from `verify` — which is a real invariant, and it is what notices a
+dropped link. What it read was `ci.yml` **and nothing else**, so three gates
+that are standalone PR-triggered workflows were structurally invisible to it:
+`Dependency review`, `Secret scan (Gitleaks)` and `Ready PRs contain work`.
+A green local `verify` therefore said less than it read.
+
+That hid a HIGH npm advisory on #1275: pinning `eas-cli@24.8.0` pulled in
+`joi@17.11.0` transitively with two of them, local `verify` was green on
+everything the branch touched, and the failure appeared only as a red check in
+CI — noticed because somebody read the checks rather than trusting the local
+run. (`main` has no `required_status_checks`, verified via the API, so a red
+dependency review blocks nothing mechanically either; it needs a human to
+look.)
+
+Now the check reads **every** workflow, finds every job that produces a check
+run on a pull request, and requires each to be either part of `ci.yml` or
+listed in `CI_ONLY_JOBS` with the reason it cannot be run locally. Adding a
+fourth PR-triggered workflow without doing one or the other fails it. Two
+things about how it decides, because both are easy to get wrong:
+
+- **It cross-checks `EXPECTED_CHECK_RUNS` in `scripts/check-ci-checks.py`
+  against its own parse.** The two derive the PR check count from different
+  places, so a disagreement means one of them is stale and neither can be
+  trusted until it is resolved. A new PR job therefore reds this check until
+  that constant is bumped in the same commit — the same deliberate cost
+  `check:ci-detector` already imposes.
+- **Its workflow reader is line-based and therefore fragile**, because these
+  Python checks are stdlib-only on purpose (`verify` needs no Python toolchain
+  and the CI job needs no `setup-python`). So it carries a positive control:
+  three jobs it MUST find, or it reports the reader as broken rather than
+  reporting an empty world. Without that, a reader that silently matched
+  nothing would make the whole section vacuous — *this file's own
+  absence-reads-as-answer failure, relocated into the check written to close
+  it.*
+
+**`check:new-advisories` is the local half of `Dependency review`, and it is a
+DIFF gate for a measured reason.** The obvious fix — `pnpm audit
+--audit-level=high` in `verify` — was measured against `main` and reports **54
+high and 6 critical**, every one transitive through Expo's own toolchain
+(`@expo/cli` → `node-forge` and friends) and none of them anything this repo
+chose. A gate that is red on `main` the day it ships is one somebody deletes
+within a week, taking the problem with it, and the deletion looks like
+unblocking. `actions/dependency-review-action` avoids that by comparing the
+PR's base to its head and reporting only what the PR *introduces*, so the local
+equivalent does the same: it diffs `pnpm-lock.yaml` against the merge base and
+checks only the packages the branch adds. Pre-existing advisories on the base
+are deliberately not counted. It is an approximation of the CI job, not a
+replacement — npm only, and it needs the registry, so it fails rather than
+passing when the advisory source is unreachable.
+
 **`scripts/*.py` is parsed now** (`check:python`, plus a `Scripts (Python)` CI
 job) — it was not for a long time, and *nothing* in the repo read a `.py` file:
 no CI step, no `verify` link, no ruff/pyproject config anywhere. The content

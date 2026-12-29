@@ -80626,6 +80626,108 @@ input, equals a screen that confidently describes work that will never happen.
 The guard was reviewed. The status function was reviewed. Nothing reviewed the
 pair, because neither file mentions the other.
 
+## 2026-12-29 — H46 (#1276): a check that asserted the chain was complete, while reading one file of nine
+
+`check-verify-chain.py` asserts every gate declared as a `package.json` script
+is reachable from `verify`. That invariant is real and it is what notices a
+dropped link. What the script actually read was `.github/workflows/ci.yml`
+**and nothing else** — one line, `CI = ROOT / ".github/workflows/ci.yml"` —
+so every gate that is a standalone PR-triggered workflow was invisible to it
+by construction.
+
+Three of them exist: `Dependency review`, `Secret scan (Gitleaks)` and
+`Ready PRs contain work`. A green local `verify` therefore meant less than it
+read, and nothing anywhere said so.
+
+**What it cost, which is why this is an `H` with a measurement rather than a
+tidy-up.** On #1275, pinning `eas-cli@24.8.0` pulled in `joi@17.11.0`
+transitively, carrying two HIGH advisories. `joi` is absent from `main`'s
+lockfile entirely, so the branch unambiguously introduced it. Local `verify`
+was green on everything that branch touched, `check:dependabot-scope` passed,
+and the failure surfaced only as a red check in CI — caught because somebody
+read the checks instead of trusting the local run.
+
+**The ticket's own recommended fix would have been deleted within a week, and
+measuring is what caught that.** It proposed `pnpm audit --audit-level=high`
+in `verify`. Run against `main` at `e0664ac3`: **122 advisories, 54 high and 6
+critical**, every one of them transitive through Expo's own toolchain
+(`@expo/cli` → `node-forge`, 100 paths for that one package alone) and none of
+them anything this repo chose or can presently drop. A gate that is red on
+`main` on the day it ships is a gate somebody removes, and the removal reads as
+unblocking rather than as regression — CLAUDE.md's *"And verify that it can
+PASS"* rule, firing on the remedy rather than on the defect.
+
+`actions/dependency-review-action` does not have that problem because it is not
+an absolute gate: it compares the pull request's base against its head and
+reports only what the PR **introduces**. So the local equivalent has to be a
+diff too. `check:new-advisories` diffs `pnpm-lock.yaml` against the merge base
+with `origin/main` and checks only the `name@version` specs the branch adds.
+Verified on the real shape: a base carrying `node-forge@1.3.1` (a genuine HIGH
+on `main`) and a head that additionally carries `joi@17.11.0` yields exactly
+`['joi@17.11.0']` as added, with `node-forge` correctly ignored as
+pre-existing. It is an approximation of the CI job and says so in its own
+docstring — npm only (Go is already covered by the two `govulncheck` links),
+and it **fails rather than passing** when the registry is unreachable, because
+a green answer there would mean "nobody asked", which is not "nothing found".
+
+**The chain check now reads every workflow**, finds every job that produces a
+check run on a pull request, and requires each to be either part of `ci.yml` or
+declared in `CI_ONLY_JOBS` with the reason it cannot run locally. Each of the
+three has a reason that is a property of the gate, not an excuse: dependency
+review needs GitHub's own dependency-graph diff; Gitleaks scans the PR's full
+commit range, which a local tree may have rewritten; and `Ready PRs contain
+work` asks whether a non-draft PR's three-dot diff is non-empty, which is
+unanswerable before a PR exists.
+
+**Two guards around that, and the second is the one that matters.**
+
+The check cross-references `EXPECTED_CHECK_RUNS` in `check-ci-checks.py`
+against its own parse of the workflows. The two derive the PR check count from
+different places — one parses, one carries a measured literal — so a
+disagreement means one is stale and neither can be trusted until it is
+resolved.
+
+And the workflow reader is **line-based**, because these Python checks are
+stdlib-only on purpose (`verify` needs no Python toolchain, the CI job needs no
+`setup-python`). A hand-rolled YAML reader is fragile, so it carries a positive
+control: three jobs it must find, or it reports the reader as broken rather
+than reporting an empty world. Without it, a reader that silently matched
+nothing would make this entire section vacuous — *this file's own
+absence-reads-as-answer failure, reproduced inside the check written to close
+another instance of it.* That control is not decoration: breaking the `jobs:`
+match reds the check with "the workflow reader did not find these known PR
+jobs", naming them.
+
+**Demonstrated rather than argued, five ways, baseline green first and each
+restored and re-confirmed by re-running:**
+
+| | what was done | result |
+|---|---|---|
+| D1 | add a PR-triggered workflow with no local equivalent | red — the cross-check fires first (9 parsed vs 8 declared) |
+| D2 | same, with `EXPECTED_CHECK_RUNS` bumped to 9 so the cross-check passes | red — the undeclared-job guard fires **independently** |
+| D3 | declare that job in `CI_ONLY_JOBS` | **green** — the documented exit actually works |
+| D4 | remove the workflow, leave the manifest entry | red — the staleness guard fires |
+| D5 | break the `jobs:` match in the reader | red — the positive control fires, naming the jobs |
+
+D2 is there because D1 alone would have left the undeclared-job guard masked by
+the cross-check and therefore unproven — a guard whose outcome is redundant
+still needs its own test, or a later mutation reads as dead code. D3 is there
+because of the mirror rule: a gate with no reachable exit is a gate that gets
+ripped out.
+
+**A step is not a job, and the parser has to know it.** The CI self-test step
+added here lands inside `Scripts (Python)`; adding it left the parsed job count
+at 8 and `EXPECTED_CHECK_RUNS` untouched, confirmed after the edit. Only the
+top level of `jobs:` counts — a `name:` under `steps:` is a step name and
+produces no check run.
+
+**What this does not fix.** `main` still has no `required_status_checks`
+(verified via the API), so a red dependency review — in CI or locally — still
+blocks nothing mechanically; it needs somebody to look. And the 60 pre-existing
+high/critical npm advisories in Expo's toolchain are untouched and out of scope
+here: this gate stops the set growing, it does not shrink it. Whether those are
+worth chasing is a separate question and wants its own ticket.
+
 ## Open items / known gaps as of this entry
 
 - **N167: stuck sync rows report nothing off the device.** No count, age or
