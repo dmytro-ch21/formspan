@@ -22,7 +22,10 @@ import (
 // newRecommendationEngineFlag gates ProgressV2 (progression_v2.go, N473/#812)
 // — the flag itself is seeded disabled (featureflag/postgres_test.go pins
 // that default), so a Handler built with a nil FlagSource, or one backed by
-// an unseeded key, always takes the existing v1 Progress path unchanged.
+// an unseeded key, always takes the v1 Progress path. Note that v1 is no
+// longer the UNFIXED path it was: N450 fixed the cross-weight recombination
+// in Progress too, precisely because this flag has never been enabled. The
+// flag still gates everything else v2 does.
 const newRecommendationEngineFlag = "new_recommendation_engine"
 
 // FlagSource is the one feature-flag operation this package needs — not

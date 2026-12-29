@@ -81381,6 +81381,142 @@ repo had ever been ticked.
   already worries about it). Found by the backwards arm, left alone as out of
   scope, and worth a ticket.
 
+## 2026-12-29 — N450 (#753), part 1: the LIVE engine stops inventing a set that was never performed
+
+#753's first finding, fixed in the engine athletes are actually served rather
+than only behind a flag. The reported squat session — three sets of 12 at
+228 lb, one top set of 3 at 335 — came back as **"335 × 8"**, a set nobody
+performed. Measured on that exact fixture before this change, through both
+the pure function and the HTTP endpoint: `target = 335 lb × 8`.
+
+### What was wrong, and where the fix belongs
+
+`Progress` picked the session's heaviest working weight as the anchor and then
+computed EVERY per-set fact from `sets` — every non-warm-up completed set at
+**any** weight in the session. Pairing a rep count drawn from that slice with
+the anchor weight is a recombination across sets that never happened
+together: 12 reps (performed at 228) clamped down to the general ceiling of 8
+(performed nowhere), attached to 335.
+
+**The fix is at the recombination step, not in `repSpread`** — the ticket
+explicitly left that call open and this is the answer. `repSpread`'s contract
+is correct and is about drop-off *across sets at one load*: "a first set of 8
+and a last of 4 is not 8 reps at this weight" is exactly right, and the
+minimum gating progression is the whole of double progression. Nothing about
+that reasoning is wrong; it was being handed the wrong slice. `Progress` now
+derives `atWeight := setsAtWeight(sets, weight)` once and reasons from it.
+
+### Seven call sites, and why the effort gates had to move too
+
+Narrowing only the rep spread would have been a **regression, not a fix**.
+`readyForLoad`'s rep half would never clear while a light ramp set sat in the
+session, so load could never move — and because the stall counter was fixed
+in the same change, an athlete who logs their ramp as working sets would then
+have been **deloaded every third session** for doing so. The seven:
+`repSpread`, `allSetsHadReserve` (`HitTargetEffort`), `anyEffortRecorded`,
+`readyForLoad` (twice), `tookToFailure`, and `WorkingSets`.
+
+`stalledSessionsAt` carries the same fix one level up: the floor it tracks is
+"the reps that held up at THIS load", and it read that from every working set
+at any weight. A 3-rep ramp set became the floor for a session whose 100 kg
+sets all did 5, and the session behind it — with no such ramp set — then read
+as "fewer reps at this load" and broke the run. **Measured: three genuinely
+identical sessions at 100 kg came back as `SessionsAtLoad = 1`**, and the
+deload the athlete was owed never fired.
+
+`WorkingSets` moved for a display reason rather than a reasoning one, and it
+is the one that would have been easy to leave behind: both clients render it
+and the rep spread as ONE phrase — `last: 8–10 across 3 sets` — so a count
+over a wider slice than the spread makes that phrase describe two different
+groups of sets at once. `3–3 across 4 sets` is not a thing that can have
+happened. Contract and both client type docs updated to say what the three
+fields now mean.
+
+### Why v1 was unfrozen, which a previous ticket forbade
+
+N473/#812 shipped phase 1 as `ProgressV2` behind `new_recommendation_engine`
+and pinned v1 as deliberately UNFIXED —
+`TestProgressV1_GoldenSquat_StillReproducesTheOriginalBug`, plus two handler
+tests asserting the bug reached the wire with the flag off. That was right at
+the time: freezing v1 was a staged-rollout safety property, and the frozen
+engine was meant to be a short-lived rollback target.
+
+**It was never short-lived.** The flag is seeded `FALSE` in migration 000002
+and nothing has ever written to it; flipping it is blocked on a product call
+about RIR/RPE calibration (**#940**, open and unassigned — see #753's
+2026-09-08 shadow-replay comment, which found 23% of sets carrying both
+readings conflict at v2's real threshold). Four months on, "v1 unchanged" had
+stopped meaning "a safe rollback target" and started meaning "every athlete
+keeps being told to perform a set nobody performed, indefinitely". So the
+cross-weight recombination — and **only** that finding — is fixed in v1 too.
+The three bug-pinning tests are inverted in place, each carrying why.
+
+Everything else about v2 is untouched and still gated: straight-sets-only,
+finished-sessions-only, required effort, `effort_conflict`, `abstain`, and
+per-unit-system rounding are all still flag-only. The two engines stay
+parallel rather than layered, which is why `setsAtWeight` and its epsilon are
+duplicated in `progression.go` rather than calling v2's identical
+`sameWeightCohort`: a shared tolerance constant is exactly what a future
+session would tune in one engine and unknowingly move in both.
+
+### The golden test, and one fixture that stopped testing what it said
+
+The golden invariant is now asserted on **both** sides of the flag, as a table
+across every branch the reported session shape can reach, plus a narrow test
+naming the literal reported pair. Mutation-verified seven times — each
+narrowing reverted individually, each confirmed to compile and then fail **as
+a test failure**, each restored and re-run green rather than grepped.
+
+Two apparatus failures are worth recording, both the shapes CLAUDE.md's
+*Verify that a check can fail* warns about:
+
+- The first sweep reported `readyForLoad` and `allSetsHadReserve` as
+  SURVIVING. They had not: both appear more than once inside `Progress`, the
+  harness asserted exactly one occurrence, the assert raised, **no mutation
+  was ever applied**, and the green run read as "the mutation was caught".
+  Caught only because the harness asserts its anchor before writing.
+- Adding a `wantHitEffort` column to the new table test silently disarmed a
+  sub-case: the table's `gate` string was doing double duty as a dispatch
+  (`if tc.gate == "anyEffortRecorded"`), and rewording it stopped the setup
+  step firing. Replaced with an explicit `stripTopEffort` field.
+
+`TestCompareEngines_CodeDiffers_BackoffSetPullsV1BelowTheRange` in
+`shadowreplay_test.go` went red, and the reason is the more interesting kind:
+its backoff set sat at 90 kg, so v1's new weight filter excluded it **by
+weight** and both engines agreed. The fixture had been demonstrating
+"v1 folds a backoff set's reps into the rep-range gate" via a coincidence of
+weight rather than via set role. Moved to 100 kg so it isolates the
+genuinely-still-v2-only SET-ROLE filter — the same correction
+`TestProgressV2_StraightSetsOnly_SameWeightBackoffStillExcluded` already
+records for the same reason, one engine over.
+
+### What this leaves open
+
+- **A second, distinct invented-set mechanism is still live in BOTH engines,
+  and the ticket's golden criterion as written does not catch it.** `clampReps`
+  holds a target inside the goal's rep range, and it clamps **upward** as well
+  as down. Measured on #753's own fixture, after this change: v1 returns
+  `335 × 5` and **v2 returns `335 × 5` too**, from a top set of 3 reps at 335.
+  Neither is `335 × 8`, so the ticket's "no branch may ever generate 335 × 8"
+  passes while the prose still says *repeat* beside a number the athlete did
+  not do. This is deliberately NOT fixed here: it is a different mechanism (a
+  range floor, not a cohort), it affects a flag-gated engine as well as the
+  live one, and the configured answer already exists — phase 2's per-item
+  `rep_range_min/max` (N494/#864, merged) would make a 3-rep top set sit
+  inside its own 3–5 range, at which point nothing is manufactured. Needs its
+  own ticket, and a decision on what a goal-range mismatch should emit when no
+  protocol is configured — plausibly abstain, per #753's own "explain the
+  uncertainty and abstain" principle.
+- **v1 still has no `abstain`.** It cannot decline to answer, so on ambiguous
+  evidence it returns its most conservative *number* rather than no number.
+  That is the phase-1 item the flag still gates, and this change does not move
+  it.
+- **The flag itself.** Nothing here flips `new_recommendation_engine` or
+  unblocks #940; it removes one reason to be in a hurry about it, and removes
+  the argument that the flag-off path is a faithful reproduction of the
+  original engine — it no longer is, by design.
+
+
 ## Open items / known gaps as of this entry
 
 - **N167: stuck sync rows report nothing off the device.** No count, age or

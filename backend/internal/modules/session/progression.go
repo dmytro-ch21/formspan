@@ -419,14 +419,28 @@ type Plan struct {
 	LastAssistedReps *int     `json:"last_assisted_reps"`
 	LastRIR          *int     `json:"last_rir"`
 	LastRPE          *float64 `json:"last_rpe"`
-	// LastMinReps and LastMaxReps are the spread across every working set,
-	// belonging to the session rather than to any one set. The minimum is what
-	// gates progression.
-	LastMinReps    *int `json:"last_min_reps"`
-	LastMaxReps    *int `json:"last_max_reps"`
-	WorkingSets    int  `json:"working_sets"`
-	SessionsAtLoad int  `json:"sessions_at_load"`
-	// True when every working set finished at or above the target reserve.
+	// LastMinReps and LastMaxReps are the spread across the working sets
+	// performed AT LastWeightKg — not across every working set in the
+	// session. The minimum is what gates progression.
+	//
+	// N450 narrowed this, and the narrowing is the whole fix: it used to be
+	// the session-wide spread, which meant a rep count achieved at a lighter
+	// weight could be clamped into the rep range and handed back paired with
+	// the top set's weight — a set that was never performed. The spread and
+	// LastWeightKg have to describe the same sets, for the same reason
+	// LastReps and LastWeightKg already did.
+	LastMinReps *int `json:"last_min_reps"`
+	LastMaxReps *int `json:"last_max_reps"`
+	// WorkingSets is how many of those same sets there were — the "across N
+	// sets" that LastMinReps/LastMaxReps is a spread across. Drops excluded,
+	// as everywhere else. N450 narrowed this alongside the spread: the two
+	// are rendered as one sentence by both clients ("last: 8-10 across 3
+	// sets"), so a count drawn from a wider slice than the spread makes that
+	// sentence contradict itself.
+	WorkingSets    int `json:"working_sets"`
+	SessionsAtLoad int `json:"sessions_at_load"`
+	// True when every set at LastWeightKg that reported effort finished at or
+	// above the target reserve.
 	HitTargetEffort bool `json:"hit_target_effort"`
 
 	// InSessionSignal flags when today's own already-logged working sets
@@ -580,6 +594,28 @@ func Progress(in ProgressionInput, now time.Time) (p Plan) {
 
 	top := topSet(sets)
 	weight := *top.WeightKg
+	// N450 — the recombination fix. `weight` above is the session's HEAVIEST
+	// working weight; everything below reasons about what to prescribe AT
+	// that weight. So the sets it may reason from are the sets performed at
+	// that weight, and nothing else.
+	//
+	// Before this, every per-set computation below ran over `sets` — every
+	// non-warm-up set at ANY weight in the session. Pairing a rep count drawn
+	// from that slice with the top set's weight is a recombination across
+	// sets that never happened together: the reported squat session
+	// (12 reps at 228lb, a top single-ish set of 3 at 335lb) came back as
+	// "335 for 8", because 12 clamped down to the general ceiling of 8 and
+	// the 8 was then attached to 335. Measured on this exact fixture before
+	// the change: `target=335lb x 8`, a set the athlete never performed.
+	//
+	// The fix is here rather than in repSpread, deliberately. repSpread's
+	// own contract — the min gates progression, because "a first set of 8
+	// and a last of 4 is not 8 reps at this weight" — is correct and is
+	// about drop-off ACROSS SETS AT ONE LOAD. Nothing about it is wrong; it
+	// was being handed the wrong slice. Narrowing the slice keeps that
+	// reasoning intact and confines the change to the one step that was
+	// actually fusing incomparable evidence. See N450/#753's first finding.
+	atWeight := setsAtWeight(sets, weight)
 	performedAt := last.PerformedAt
 	p.LastPerformedAt = &performedAt
 	p.LastWeightKg = &weight
@@ -600,22 +636,31 @@ func Progress(in ProgressionInput, now time.Time) (p Plan) {
 	// rows, the tile, the history and the feed all called 3. The same
 	// one-screen-two-answers bug this change exists to close, on the one
 	// surface nobody thought to look at. Found in review.
+	//
+	// N450: counted over `atWeight`, not `sets`. The web card renders this
+	// and the rep spread as ONE sentence — "last: 8-10 across 3 sets" — so
+	// now that the spread describes only the sets at this weight, a count
+	// taken over the whole session would make that sentence describe two
+	// different slices at once. ("3-3 across 4 sets" is not a thing that can
+	// have happened.) This restores the alignment that comment is about
+	// rather than abandoning it, under the narrower definition of "the sets
+	// this plan was built from".
 	p.WorkingSets = 0
-	for _, s := range sets {
+	for _, s := range atWeight {
 		if s.SetType != SetTypeDrop {
 			p.WorkingSets++
 		}
 	}
 	p.TargetWeightKg = &weight
 
-	minReps, maxReps := repSpread(sets)
+	minReps, maxReps := repSpread(atWeight)
 	p.LastMinReps, p.LastMaxReps = &minReps, &maxReps
 
 	// Computed before any branch returns. These are statements about the
 	// history, not about the branch taken, so a client rendering "2 sessions
 	// at this weight" must not get 0 merely because the answer happened to be
 	// "it's been a while".
-	p.HitTargetEffort = allSetsHadReserve(sets, targetRIR)
+	p.HitTargetEffort = allSetsHadReserve(atWeight, targetRIR)
 	p.SessionsAtLoad = stalledSessionsAt(in.Recent, weight)
 
 	if now.Sub(last.PerformedAt) > staleAfter {
@@ -629,7 +674,7 @@ func Progress(in ProgressionInput, now time.Time) (p Plan) {
 	}
 
 	// Effort has to be known before anything can be called room.
-	if !anyEffortRecorded(sets) {
+	if !anyEffortRecorded(atWeight) {
 		reps := clampReps(maxReps, rng)
 		p.TargetReps = &reps
 		p.Code = SuggestRepeatUnknownEffort
@@ -640,7 +685,7 @@ func Progress(in ProgressionInput, now time.Time) (p Plan) {
 
 	// A stall outranks everything below: repeating a load that hasn't moved
 	// in three sessions is the definition of the thing a deload fixes.
-	if p.SessionsAtLoad >= stallSessions && !readyForLoad(sets, rng) {
+	if p.SessionsAtLoad >= stallSessions && !readyForLoad(atWeight, rng) {
 		down := roundToPlate(weight * (1 - deloadFraction))
 		if down < weight {
 			reps := rng.High
@@ -654,7 +699,7 @@ func Progress(in ProgressionInput, now time.Time) (p Plan) {
 	}
 
 	// Failure last time is not room, whatever the reps said.
-	if tookToFailure(sets) {
+	if tookToFailure(atWeight) {
 		reps := clampReps(maxReps, rng)
 		p.TargetReps = &reps
 		p.Code = SuggestRepeatHard
@@ -663,7 +708,7 @@ func Progress(in ProgressionInput, now time.Time) (p Plan) {
 	}
 
 	switch {
-	case readyForLoad(sets, rng):
+	case readyForLoad(atWeight, rng):
 		// Top of the range on every working set, with reserve to spare — the
 		// one condition that earns a load increase.
 		add := incrementWithin(in.MovementPattern, weight)
@@ -775,6 +820,36 @@ func workingSetsWithWeight(sets []Set) []Set {
 			continue
 		}
 		out = append(out, s)
+	}
+	return out
+}
+
+// weightCohortEpsilonKgV1 tolerates float noise between two sets that are the
+// "same" weight without admitting two genuinely different loads — the
+// smallest real increment (smallestPlateKg, 1.25) is six orders of magnitude
+// larger, so nothing loadable can collide with it.
+//
+// Deliberately NOT shared with progression_v2.go's identical
+// weightCohortEpsilonKg, for the reason that file's own header states: the
+// two engines are parallel, not layered, so that a change to one cannot
+// silently move the other. A shared tolerance constant is exactly the kind of
+// thing a future session would tune in one engine and unknowingly alter in
+// both. Twelve duplicated lines is the price of that guarantee.
+const weightCohortEpsilonKgV1 = 1e-6
+
+// setsAtWeight is the cohort a prescription for `anchor` may be computed
+// from: the sets actually performed AT that weight. See the N450 note inside
+// Progress for why this exists and why the fix lives there rather than in
+// repSpread.
+//
+// Every caller has already been through workingSetsWithWeight, so WeightKg is
+// non-nil on every set here.
+func setsAtWeight(sets []Set, anchor float64) []Set {
+	out := []Set{}
+	for _, s := range sets {
+		if math.Abs(*s.WeightKg-anchor) < weightCohortEpsilonKgV1 {
+			out = append(out, s)
+		}
 	}
 	return out
 }
@@ -926,7 +1001,14 @@ func stalledSessionsAt(recent []SessionEffort, weight float64) int {
 		if len(sets) == 0 || *topSet(sets).WeightKg != weight {
 			break
 		}
-		min, _ := repSpread(sets)
+		// N450: the same recombination fix as Progress's own. The floor this
+		// tracks is "the reps that held up at THIS load", so it has to be read
+		// from the sets performed at this load — not from every working set in
+		// the session at any weight. Without this a lighter ramp set's rep
+		// count becomes the floor, and the stall counter then breaks (or
+		// doesn't) on a comparison between two numbers that describe different
+		// weights. Feeds SessionsAtLoad, which gates the deload branch.
+		min, _ := repSpread(setsAtWeight(sets, weight))
 		// Walking backwards through history, so a *lower* minimum in an older
 		// session means reps were gained since. That's progress, and the run
 		// of stalled sessions ends here.

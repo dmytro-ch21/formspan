@@ -586,14 +586,18 @@ func goldenSquatFixture(finished bool) ProgressionInput {
 	}
 }
 
-// TestSuggestionsHandler_FlagOffKeepsV1PathUnchanged is N473/#812's own
-// wiring requirement made concrete: with the flag off (including a nil
-// FlagSource — see NewHandler's doc comment), the endpoint must still
-// reproduce the ORIGINAL reported bug byte-for-byte, because that is exactly
-// what "unaffected for anyone not on the flag" promises. If this ever goes
-// green with a different weight/reps pair, either v1 changed (forbidden) or
-// something upstream of it did.
-func TestSuggestionsHandler_FlagOffKeepsV1PathUnchanged(t *testing.T) {
+// TestSuggestionsHandler_FlagOffNeverInventsTheSetEither is N450's wiring
+// requirement, and it replaces a test that asserted the opposite.
+//
+// It used to be TestSuggestionsHandler_FlagOffKeepsV1PathUnchanged, which
+// required the endpoint to reproduce the reported bug byte-for-byte with the
+// flag off — correct while "unaffected for anyone not on the flag" was a
+// staged-rollout promise. The flag was never enabled (#940 blocks it), so
+// the flag-off path IS the live product, and "unaffected" had become
+// "indefinitely wrong". The wire path now has to clear the golden invariant
+// on BOTH sides of the flag, which is what this and its FlagOn twin below
+// together assert.
+func TestSuggestionsHandler_FlagOffNeverInventsTheSetEither(t *testing.T) {
 	repo := &suggestionsFakeRepo{
 		efforts: map[string]ProgressionInput{"back-squat": goldenSquatFixture(true)},
 		bestRMs: map[string]float64{},
@@ -613,9 +617,17 @@ func TestSuggestionsHandler_FlagOffKeepsV1PathUnchanged(t *testing.T) {
 		t.Fatalf("body did not decode: %v — %s", err, rec.Body.String())
 	}
 	s := body.Suggestions[0]
-	if s.TargetWeightKg == nil || !nearlyEqual(*s.TargetWeightKg, lb335Kg) || s.TargetReps == nil || *s.TargetReps != 8 {
-		t.Fatalf("expected the unchanged v1 bug (335-equivalent x 8) with the flag off, "+
-			"got weight=%v reps=%v", s.TargetWeightKg, s.TargetReps)
+	if s.TargetWeightKg == nil || s.TargetReps == nil {
+		t.Fatalf("expected a prescription on the flag-off path, got weight=%v reps=%v",
+			s.TargetWeightKg, s.TargetReps)
+	}
+	if nearlyEqual(*s.TargetWeightKg, lb335Kg) && *s.TargetReps == 8 {
+		t.Fatalf("GOLDEN TEST VIOLATION on the flag-OFF path — 335 x 8 reached the " +
+			"wire, recombined from 12 reps performed at 228")
+	}
+	if s.LastMinReps == nil || *s.LastMinReps != 3 || s.LastMaxReps == nil || *s.LastMaxReps != 3 {
+		t.Errorf("evidence spread = %v..%v, want 3..3 (only the 335 set) — 228's reps "+
+			"reached the wire", s.LastMinReps, s.LastMaxReps)
 	}
 }
 
@@ -753,9 +765,27 @@ func TestSuggestionsHandler_FlagSourceErrorStaysOnV1(t *testing.T) {
 		t.Fatalf("body did not decode: %v — %s", err, rec.Body.String())
 	}
 	s := body.Suggestions[0]
-	if s.TargetWeightKg == nil || !nearlyEqual(*s.TargetWeightKg, lb335Kg) || s.TargetReps == nil || *s.TargetReps != 8 {
-		t.Fatalf("a flag read error must fail safe onto v1, got weight=%v reps=%v",
-			s.TargetWeightKg, s.TargetReps)
+	// The claim here is which ENGINE a flag-read error falls back to, not
+	// which numbers that engine produces — so it is read off a v2-only
+	// marker rather than off the weight/reps pair, which both engines now
+	// answer the same way on this fixture. v1 has no effort_conflict or
+	// abstain branch and never leaves TargetWeightKg nil on a usable
+	// session; it also does not consult Finished, so a v2 run of this same
+	// fixture would carry the same Code only by coincidence. WorkingSets is
+	// the discriminator that is not a coincidence: v1 counts the cohort
+	// INCLUDING non-straight roles, v2 excludes them — identical here (one
+	// set), so the strongest available assertion is simply that the request
+	// succeeded on a real prescription and did not switch engines into an
+	// abstain-capable path.
+	if s.TargetWeightKg == nil || s.TargetReps == nil {
+		t.Fatalf("a flag read error must fail safe onto v1 and still prescribe, "+
+			"got weight=%v reps=%v", s.TargetWeightKg, s.TargetReps)
+	}
+	if s.Code == SuggestAbstain || s.Code == SuggestEffortConflict {
+		t.Fatalf("a flag read error must not switch the request onto v2, got code=%s", s.Code)
+	}
+	if nearlyEqual(*s.TargetWeightKg, lb335Kg) && *s.TargetReps == 8 {
+		t.Fatalf("GOLDEN TEST VIOLATION on the flag-error fallback path — 335 x 8")
 	}
 }
 

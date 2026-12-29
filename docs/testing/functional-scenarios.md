@@ -1048,8 +1048,9 @@ operator-controlled feature flag seeded disabled. Reported bug: `repSpread`
 computed a rep range across every set at ANY weight in a session, so a squat
 session with sets of 12 at 228 and a single top set of 3 at 335 came back as
 "335 × 8" — a set never performed. Every scenario below assumes
-`new_recommendation_engine` is **on**; with it off, the endpoint must behave
-exactly as the section above describes, unchanged.
+`new_recommendation_engine` is **on**; with it off, the endpoint behaves as
+the section above describes **except** for the cohort scenarios N450 has
+since fixed in the live engine too — see the N450 section below.
 
 **The golden scenario, and it anchors everything else**
 - The reported session (12 reps at one weight, fewer reps at a heavier top
@@ -1144,6 +1145,46 @@ exactly as the section above describes, unchanged.
   to test.
 
 ---
+
+### N450 (#753), part 1 — the same cohort fix, in the engine with the flag OFF
+
+Domain: `GET /v1/sessions/suggestions` with `new_recommendation_engine`
+**disabled**, which is every caller today (the flag is seeded disabled and has
+never been enabled). The cross-weight recombination above is fixed in v1's
+`Progress` as well; nothing else about v2 is.
+
+**The golden scenario, on the flag-off path**
+- The reported session (three sets of 12 at 228, one top set of 3 at 335, one
+  finished session) must never come back as 335 paired with 8, with the flag
+  off, with the flag source erroring, or with no flag source configured at
+  all. Test each of the three, and test each with no effort on the top set,
+  with reserve-showing effort, and with a conflicting RIR/RPE pair.
+- `last_min_reps`, `last_max_reps` and `working_sets` must all describe the
+  sets performed at `last_weight_kg` — so the card's "last: N–M across K
+  sets" phrase describes one coherent group. The reported session reads
+  `3–3`, `working_sets: 1`.
+
+**Effort recorded at another weight**
+- A light ramp set with no effort must not prevent a load increase earned by
+  the sets at the working weight.
+- A light set taken to failure must not be read as failure at a heavier
+  weight.
+- Effort logged ONLY at a lighter weight must read as "no effort recorded"
+  for the working weight, not as evidence about it.
+
+**The stall counter**
+- Three sessions at the same working weight with no rep gained must count as
+  three, even when the older sessions also contain a lighter ramp set and the
+  newest does not. Before N450 this counted as one, and the deload never
+  fired.
+
+**Still NOT fixed with the flag off, and a client must not assume otherwise**
+- There is no `abstain` and no `effort_conflict` on the flag-off path: a set
+  carrying a contradictory RIR/RPE pair still lets RIR win silently.
+- A rep count BELOW the goal's range floor is still clamped up to it — a top
+  set of 3 under a 5–8 range still yields a target of 5. This is a separate
+  mechanism from the cohort fix and is unfixed on **both** sides of the flag;
+  see the N450 history entry.
 
 ## Rest timer (`apps/mobile` only)
 

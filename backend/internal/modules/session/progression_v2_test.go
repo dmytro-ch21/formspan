@@ -138,27 +138,108 @@ func TestProgressV2_GoldenSquat_NeverInventsASetThatWasNeverPerformed(t *testing
 	}
 }
 
-// TestProgressV1_GoldenSquat_StillReproducesTheOriginalBug pins v1's
-// Progress as UNCHANGED and UNFIXED — the explicit requirement that anyone
-// not on new_recommendation_engine sees exactly the old behaviour. If this
-// test ever goes red, either v1 was touched (which the ticket forbids) or the
-// fixture stopped reproducing the reported bug shape.
-func TestProgressV1_GoldenSquat_StillReproducesTheOriginalBug(t *testing.T) {
+// TestProgressV1_GoldenSquat_NeverInventsASetThatWasNeverPerformed is the
+// golden test for the LIVE engine — N450/#753's first finding, fixed in
+// Progress itself rather than only behind the flag.
+//
+// **This test replaces one that asserted the opposite.**
+// TestProgressV1_GoldenSquat_StillReproducesTheOriginalBug pinned v1 as
+// deliberately UNFIXED, which was right while v2 was a staged rollout away
+// from being the live engine. It never became one: the flag is seeded FALSE
+// and has never been written to, and flipping it is blocked on #940. A pin
+// holding the live engine at "still reproduces the reported bug" is a pin
+// holding athletes at a prescription nobody performed, so it is inverted
+// here. See the N450 note in Progress and the corrected paragraph at the top
+// of progression_v2.go.
+//
+// Deliberately a table across the same effort configurations the v2 golden
+// above uses, for the same reason it is: the invariant is about the OUTPUT
+// PAIR, so it has to be checked against every branch this session shape can
+// reach, not the one branch a single fixture happens to land on.
+func TestProgressV1_GoldenSquat_NeverInventsASetThatWasNeverPerformed(t *testing.T) {
 	day := 24 * time.Hour
-	in := squatIn("", sess(day, testNow, // sess, not finishedSess: v1 doesn't
-		// care about Finished, and using the v1 helper makes that explicit.
+	rir0, rir2 := 0, 2
+	rpe8 := 8.0
+
+	// The reported shape: three sets of 12 at 228, then one top set of 3 at
+	// 335. sess, not finishedSess — v1 does not read Finished at all, and
+	// using the v1 helper makes that explicit.
+	build := func(topRIR *int, topRPE *float64) ProgressionInput {
+		return squatIn("", sess(day, testNow,
+			straightSet(12, lb228Kg, nil, nil),
+			straightSet(12, lb228Kg, nil, nil),
+			straightSet(12, lb228Kg, nil, nil),
+			straightSet(3, lb335Kg, topRIR, topRPE),
+		))
+	}
+
+	cases := []struct {
+		name     string
+		topRIR   *int
+		topRPE   *float64
+		wantCode SuggestionCode
+	}{
+		{"no effort recorded at all", nil, nil, SuggestRepeatUnknownEffort},
+		{"effort with room", &rir2, nil, ProgressAddReps},
+		// v1 has no effort_conflict branch (that is still v2-only and still
+		// behind the flag), so RIR silently wins here exactly as before —
+		// RIR 0 reads as no reserve, which is the failure branch. The golden
+		// invariant still has to hold on it.
+		{"conflicting RIR/RPE — RIR still wins in v1", &rir0, &rpe8, SuggestRepeatHard},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			p := Progress(build(tc.topRIR, tc.topRPE), testNow)
+			assertNever335For8(t, tc.name, p)
+			if p.Code != tc.wantCode {
+				t.Errorf("code = %q, want %q (reason: %q)", p.Code, tc.wantCode, p.Reason)
+			}
+			// The positive assertion behind the invariant, and the thing
+			// that actually changed: the cohort Progress reasons from is the
+			// sets performed AT 335, so its rep spread is 3, not 12. Before
+			// N450 this read 3..12 and the 12 became the prescription.
+			if p.LastMinReps == nil || *p.LastMinReps != 3 || p.LastMaxReps == nil || *p.LastMaxReps != 3 {
+				t.Errorf("cohort reps = %v..%v, want 3..3 (only the 335 set) — "+
+					"228's reps leaked into the cohort", p.LastMinReps, p.LastMaxReps)
+			}
+			if p.LastWeightKg == nil || !nearlyEqual(*p.LastWeightKg, lb335Kg) {
+				t.Errorf("LastWeightKg = %v, want 335lb-equivalent", p.LastWeightKg)
+			}
+			// The spread and the count are rendered as one sentence by both
+			// clients, so they have to describe the same sets.
+			if p.WorkingSets != 1 {
+				t.Errorf("WorkingSets = %d, want 1 (only the 335 set was performed at 335)", p.WorkingSets)
+			}
+		})
+	}
+}
+
+// TestProgressV1_GoldenSquat_ReproducesTheExactReportedPair is the narrowest
+// possible statement of the reported defect, kept separate from the table
+// above on purpose: the table proves no branch produces the invented pair,
+// and this proves the ONE branch the report actually came from produces the
+// right pair instead of merely a different wrong one.
+//
+// This is the mutation target. Restore `repSpread(sets)` in place of
+// `repSpread(atWeight)` and this goes red with the literal reported numbers.
+func TestProgressV1_GoldenSquat_ReproducesTheExactReportedPair(t *testing.T) {
+	day := 24 * time.Hour
+	p := Progress(squatIn("", sess(day, testNow,
 		straightSet(12, lb228Kg, nil, nil),
 		straightSet(12, lb228Kg, nil, nil),
 		straightSet(12, lb228Kg, nil, nil),
 		straightSet(3, lb335Kg, nil, nil),
-	))
-	p := Progress(in, testNow)
+	)), testNow)
+
 	if p.TargetWeightKg == nil || !nearlyEqual(*p.TargetWeightKg, lb335Kg) {
-		t.Fatalf("expected v1 to still select 335lb-equivalent as the top weight, got %v", p.TargetWeightKg)
+		t.Fatalf("the prescription is still about 335lb-equivalent, got %v", p.TargetWeightKg)
 	}
-	if p.TargetReps == nil || *p.TargetReps != 8 {
-		t.Fatalf("expected v1 to still clamp the rep spread to the general ceiling "+
-			"of 8, got %v — v1 must stay byte-for-byte unchanged behind the flag", p.TargetReps)
+	if p.TargetReps == nil {
+		t.Fatal("expected a rep target on this branch")
+	}
+	if *p.TargetReps == 8 {
+		t.Fatalf("REPORTED BUG REPRODUCED — 335 x 8, recombined from 12 reps "+
+			"performed at 228. code=%s reason=%q", p.Code, p.Reason)
 	}
 }
 
