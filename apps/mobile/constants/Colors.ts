@@ -1073,6 +1073,16 @@ export const activeSportColors: Record<SportKey, string> = isMono
   : sportColors;
 
 /**
+ * The year recap's three mountain layers. Monochrome needs its own ramp here:
+ * `monoSport` is one grey for every sport, and stacked bands of one grey are
+ * one band.
+ */
+export function ridgeColors(mono: boolean): Record<'bjj' | 'strength' | 'running', string> {
+  if (mono) return { bjj: '#5F6B80', strength: monoSport, running: '#DCE1EA' };
+  return { bjj: sportColors.bjj, strength: sportColors.strength, running: sportColors.running };
+}
+
+/**
  * The rest of the sets that live outside `palette` and therefore outside the
  * spread that swaps it.
  *
