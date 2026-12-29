@@ -971,7 +971,7 @@ Replaced the earlier single-set rule (`increase`/`repeat_consolidate`, now gone)
 - No RIR **and** no RPE anywhere in the session → `repeat_unknown_effort`. **It must never guess** — absent effort data is not evidence a set was easy.
 - Last performed over 28 days ago → `repeat_stale`, **and this outranks effort**.
 - Not `weight_reps` → `not_applicable`. Never logged → `no_history`. **These two must be tested with an input built the way the handler builds it** (indexing a map that has no such key), not from a fixture that hardcodes `load_type`. A fixture-shaped test hid a bug where every exercise in a new user's first session was told a barbell squat "isn't measured in weight" — the query only learned an exercise's load type from a set row that existed, so no-history exercises arrived with an empty load type and hit the `not_applicable` guard first.
-- **`target_reps` is always inside `rep_range`**, including on the "repeat what you did" branches. The range belongs to the *current* workout's goal while the history may come from a block with a different one, so a 15-rep hypertrophy set re-read under a powerlifting goal must not return "range 3–5, target 15".
+- **`target_reps` is never above `rep_range.high`**, including on the "repeat what you did" branches. The range belongs to the *current* workout's goal while the history may come from a block with a different one, so a 15-rep hypertrophy set re-read under a powerlifting goal must not return "range 3–5, target 15". It **can** be below `rep_range.low` (W29): the floor never raises a target.
 - **`sessions_at_load` and `hit_target_effort` describe the history, not the branch taken.** They must be populated even on `repeat_stale` / `repeat_unknown_effort`, which return early.
 - **An unusable newest session must not erase a real one behind it.** The SQL admits a row with any measure; the rule needs reps *and* weight. A weight-only row on a weighted lift passes one filter and fails the other, so the rule walks forward to the first usable session rather than reading only the newest.
 - **Uncompleted sets are plan, not performance** — a template opened and abandoned must not become the next session's prescription.
@@ -1199,14 +1199,9 @@ never been enabled). The cross-weight recombination above is fixed in v1's
 **Still NOT fixed with the flag off, and a client must not assume otherwise**
 - There is no `abstain` and no `effort_conflict` on the flag-off path: a set
   carrying a contradictory RIR/RPE pair still lets RIR win silently.
-- A rep count BELOW the rep range's floor is still clamped UP to it, on both
-  sides of the flag. A top set of 3 at 335 yields 335 × 5 under the general
-  goal, 335 × 12 under endurance, and — with the flag on and a configured item
-  range of 8–12 — **335 × 8 literally**. A scenario asserting "never 335 × 8"
-  as a bare output check will therefore fail against v2-with-a-protocol and is
-  not the invariant to write; the invariant that holds is that reps performed
-  at one weight cannot influence a target at another. See the N450 history
-  entry; the floor clamp needs its own ticket.
+- ~~A rep count below the range floor is clamped up to it.~~ Fixed by W29
+  (#1313): a top set of 3 at 335 now yields 3 reps (4 with reserve) on both
+  engines and every goal, so "never 335 × 8" is a valid bare output check.
 
 ## Rest timer (`apps/mobile` only)
 
@@ -15425,7 +15420,7 @@ on screen. That, and only that, is what moved.
   (e.g. a Kinder Chocolate bar, `009800512041`). Confirm the amount field
   opens already at the packet's own gram figure (25 for this product), with
   a matching portion chip selected and labelled with the box's own words
-  ("2 pieces (25 g)") — not "100 g".
+  ("2 pieces (25 g)") — not "100 g" (since W28 shown as "1 portion (25 g)").
 - Confirm the "Per 100 g" note above the amount field is present and
   unchanged regardless of the packet serving shown — it is the arithmetic
   basis, not the suggested amount.
@@ -16251,7 +16246,7 @@ written labels, not two components disagreeing.
 
 - Scan a barcode for a product with a real printed serving (a Kinder bar,
   `009800512041`). Confirm the "Amount" row shows the packet's own serving
-  (e.g. "2 pieces (25 g)") IMMEDIATELY — before ever tapping it — not a
+  (since W28, "1 portion (25 g)") IMMEDIATELY — before ever tapping it — not a
   dash or a placeholder.
 - Confirm the nutrition grid below the Amount row already reflects that
   default (hero calorie number, Total Fat / Sat Fat / Cholesterol / Sodium
@@ -16295,6 +16290,10 @@ written labels, not two components disagreeing.
   already fetches and displays elsewhere (`add.tsx`'s food-detail screen).
 
 ## N426 follow-up — a "pieces" unit, plus a keyboard and an affordance bug (`apps/mobile/components/FoodQuantity.tsx`, `apps/mobile/lib/foodQuantity.ts`, `apps/mobile/components/food/AmountSheet.tsx`, `apps/mobile/app/food/scan.tsx`)
+
+> **Superseded by W28 (#1305):** the "pieces" unit and pill are gone; a scanned
+> package opens in **portions**. See "Scanned packages open in portions" at the
+> end of this file. The keyboard and affordance scenarios here still apply.
 
 ### Happy path
 
@@ -25516,3 +25515,32 @@ and an iPad run will pass them vacuously.
   (`lib/__tests__/horizontalInsets.test.ts`) is file-level: it holds that the
   padding is declared and that no new `<Modal>` arrives unexamined, not that any
   particular element clears the bar.
+
+### Back in the iPhone Duo side bar (N586, #1280)
+
+- **Happy path** — on a folded Duo, open Library, Your day, Your target, Phase
+  and a roadmap: Back is in the right-hand column, there is no second Back at the
+  top left, it returns to the previous screen, and the title and share bell are
+  drawn whole and the bell opens Sharing.
+- **Edge case** — unfold while one of those screens is open, and fold again:
+  there is exactly one Back control throughout.
+- **Unchanged** — on a phone that does not move bars to the side, each of those
+  screens keeps its own Back at the top left.
+
+### A suggestion never asks for reps you have not done (W29, #1313)
+
+- **Happy path** — log 3 reps at a heavy weight under a goal whose range starts
+  higher: next time the suggestion at that weight is 3 (4 with reserve), never
+  the bottom of the range.
+- **Edge case** — a very high-rep set under a low-rep goal is still capped at
+  the top of the range.
+- **Edge case** — every rep assisted: a weight and no rep target.
+
+### Scanned packages open in portions (W28, #1305)
+
+- **Happy path** — scan a single-serving package: it opens at 1 portion with that
+  portion's weight and nutrition. Step to 1.5 and the totals scale; log, and the
+  food log shows the same figures.
+- **Edge case** — switch to grams and back: the amount is unchanged.
+- **Edge case** — scan a package with no serving size: it asks for grams, says
+  why, and offers no portions.

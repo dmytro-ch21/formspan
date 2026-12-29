@@ -516,11 +516,10 @@ func TestProgress_NoHistoryReachesTheFirstTimerBranch(t *testing.T) {
 	}
 }
 
-// The contract says target_reps is "always inside rep_range". Four branches
-// echoed the last session's reps unclamped, so a 15-rep set logged in a
-// hypertrophy block and re-read under a powerlifting goal came back as
-// "3-5 range, target 15".
-func TestProgress_TargetRepsStayInsideTheRange(t *testing.T) {
+// The range caps a target from above: a 15-rep set logged in a hypertrophy
+// block and re-read under a powerlifting goal must not come back as "3-5
+// range, target 15". It does not raise one from below (W29).
+func TestProgress_TargetRepsNeverExceedTheRange(t *testing.T) {
 	day := 24 * time.Hour
 	cases := map[string]ProgressionInput{
 		"stale":    progIn("powerlifting", sess(90*day, testNow, set(15, 60, ptrInt(2), nil))),
@@ -535,8 +534,8 @@ func TestProgress_TargetRepsStayInsideTheRange(t *testing.T) {
 			t.Errorf("%s: nil target reps", name)
 			continue
 		}
-		if *p.TargetReps < p.RepRange.Low || *p.TargetReps > p.RepRange.High {
-			t.Errorf("%s: target %d is outside the %d-%d range (%s)",
+		if *p.TargetReps > p.RepRange.High {
+			t.Errorf("%s: target %d is above the %d-%d range (%s)",
 				name, *p.TargetReps, p.RepRange.Low, p.RepRange.High, p.Code)
 		}
 	}

@@ -253,14 +253,10 @@ func TestProgressV1_GoldenSquat_ReproducesTheExactReportedPair(t *testing.T) {
 		t.Fatalf("REPORTED BUG REPRODUCED — 335 x 8, recombined from 12 reps "+
 			"performed at 228. code=%s reason=%q", p.Code, p.Reason)
 	}
-	// Asserted exactly, not merely "not 8". 3 reps were performed at 335 and
-	// the general goal's range floor is 5, so 5 is what clampReps yields —
-	// see the known residue recorded on this in docs/decisions/history.md.
-	// Pinning the literal value is what stops "not 8" passing for a second
-	// wrong answer, which is what this test's own comment claims it does.
-	if *p.TargetReps != 5 {
-		t.Fatalf("target reps = %d, want 5 (3 performed, clamped up to the general "+
-			"range floor). code=%s", *p.TargetReps, p.Code)
+	// Asserted exactly, not merely "not 8": 3 reps were performed at 335, and
+	// the range floor does not raise that (W29).
+	if *p.TargetReps != 3 {
+		t.Fatalf("target reps = %d, want 3. code=%s", *p.TargetReps, p.Code)
 	}
 }
 
@@ -301,7 +297,7 @@ func TestProgressV1_GoldenSquat_DeloadBranchAlsoHolds(t *testing.T) {
 // TestProgress_AStaleSessionRepeatsTheRepsDoneAtThatWeight isolates the stale
 // branch's own slice, which the golden table cannot: on the reported fixture
 // the top set has the FEWEST reps, so the session minimum and the cohort
-// minimum are the same number and the branch's clampReps(minReps, …) gives
+// minimum are the same number and the branch's capReps(minReps, …) gives
 // the same answer either way. ac-verifier found exactly that — mutating the
 // stale branch left the whole package green.
 //

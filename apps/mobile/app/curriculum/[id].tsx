@@ -30,6 +30,7 @@ import { proposeFocus, proposeOneFocus, type FocusProposal } from '@/lib/roadmap
 import { buildRoadmap, percent, type Lesson, type Milestone } from '@/lib/roadmapView';
 import { subscribeSync, syncState } from '@/lib/sync';
 import { useAuthToken } from '@/lib/useAuthToken';
+import { useRailBack } from '@/lib/useRailBack';
 import { PRESS_OPACITY } from '@/constants/Motion';
 
 /**
@@ -104,6 +105,7 @@ export default function CurriculumScreen() {
   const getToken = useAuthToken();
   const accent = useAccent();
   const router = useRouter();
+  const railBack = useRailBack('Roadmap');
   const insets = useSafeAreaInsets();
 
   const [curriculum, setCurriculum] = useState<Curriculum | null>(null);
@@ -426,8 +428,8 @@ export default function CurriculumScreen() {
   if (error && !curriculum) {
     return (
       <View style={[styles.fallback, { paddingTop: insets.top + 12 }]}>
-        <Stack.Screen options={{ headerShown: false }} />
-        <BackButton onPress={goBack} />
+        <Stack.Screen options={railBack.screenOptions} />
+        {railBack.inRail ? <RNView /> : <BackButton onPress={goBack} />}
         <Text style={styles.error}>{error}</Text>
       </View>
     );
@@ -435,8 +437,8 @@ export default function CurriculumScreen() {
   if (!curriculum || !view) {
     return (
       <View style={[styles.fallback, { paddingTop: insets.top + 12 }]}>
-        <Stack.Screen options={{ headerShown: false }} />
-        <BackButton onPress={goBack} />
+        <Stack.Screen options={railBack.screenOptions} />
+        {railBack.inRail ? <RNView /> : <BackButton onPress={goBack} />}
         <ActivityIndicator style={styles.loading} />
       </View>
     );
@@ -453,7 +455,7 @@ export default function CurriculumScreen() {
 
   return (
     <View style={styles.screen}>
-      <Stack.Screen options={{ headerShown: false }} />
+      <Stack.Screen options={railBack.screenOptions} />
       <ScrollView
         contentContainerStyle={[
           styles.scroll,
@@ -462,7 +464,7 @@ export default function CurriculumScreen() {
         testID="curriculum-screen"
       >
         <RNView style={styles.topRow}>
-          <BackButton onPress={goBack} />
+          {railBack.inRail ? <RNView /> : <BackButton onPress={goBack} />}
           <Pressable
             onPress={openMenu}
             disabled={busy}
