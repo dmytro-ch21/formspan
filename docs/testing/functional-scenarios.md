@@ -25544,3 +25544,13 @@ and an iPad run will pass them vacuously.
 - **Edge case** — switch to grams and back: the amount is unchanged.
 - **Edge case** — scan a package with no serving size: it asks for grams, says
   why, and offers no portions.
+
+## Year recap endpoint (`GET /v1/recaps/{year}`, N591)
+
+- **Happy path** — with `year_recap` on, a finished year with 12+ sessions over
+  6+ weeks returns `edition: full`, one entry per week and a shape name.
+- **Edge cases** — 0 to 2 sessions: 404. 3 to 11, or under 6 active weeks:
+  `trailhead`. A session left running 7 hours counts 6. An unfinished session
+  is ignored. Before 1 January in `tz`: 404.
+- **Auth** — signed out: 401. Another athlete's sessions never change the
+  answer. Flag off: 404 even with data.
