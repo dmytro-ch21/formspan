@@ -1,5 +1,4 @@
 import { useAuth } from '@clerk/clerk-expo';
-import { clearSessionToken } from '@/lib/session';
 import { Stack, useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import { Alert, Platform, ScrollView, StyleSheet, Switch, View as RNView } from 'react-native';
@@ -41,6 +40,7 @@ import { HRMonitorPairing } from '@/components/settings/HRMonitorPairing';
 import { HealthConnectRefusalLine } from '@/components/settings/HealthConnectRefusalLine';
 import { StepsPermissionRow } from '@/components/settings/StepsPermissionRow';
 import { PressableScale } from '@/components/ui/PressableScale';
+import { signOutHere } from '@/lib/signOut';
 
 /**
  * Settings as grouped rows that drill down, rather than one flat screen of
@@ -205,41 +205,26 @@ export default function SettingsScreen() {
         <Row
           label="Sign out"
           danger
-          last
           onPress={() =>
             Alert.alert('Sign out?', 'Anything not yet synced stays on this device.', [
               { text: 'Cancel', style: 'cancel' },
               {
                 text: 'Sign out',
                 style: 'destructive',
-                // Cleared on BOTH sides of signOut, deliberately.
-                //
-                // Before, so no request slips through with the old token while
-                // the session tears down. After, because until `signOut()`
-                // actually completes Clerk will still happily mint a fresh
-                // token — so an outbox drain running concurrently could
-                // re-populate the cache and the keychain in the gap. The
-                // second clear closes that window; the epoch counter in
-                // session.ts closes the in-flight variant of it.
-                //
-                // `signOut()` is awaited rather than fire-and-forget: rejecting
-                // it unhandled (it can, offline) was its own small bug.
                 onPress: () => {
-                  void (async () => {
-                    await clearSessionToken();
-                    try {
-                      await signOut();
-                    } catch {
-                      // Offline sign-out can fail. The local credential is
-                      // already gone, which is the part that matters here.
-                    }
-                    await clearSessionToken();
-                  })();
+                  void signOutHere(signOut);
                 },
               },
             ])
           }
           testID="settings-sign-out"
+        />
+        <Row
+          label="Delete account"
+          danger
+          last
+          onPress={() => router.push('/account/delete')}
+          testID="settings-delete-account"
         />
       </Section>
 

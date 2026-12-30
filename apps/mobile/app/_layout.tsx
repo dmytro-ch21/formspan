@@ -1,4 +1,5 @@
 import { ClerkProvider, useAuth, useSignUp } from '@clerk/clerk-expo';
+import { DeletionPendingGate } from '@/components/account/DeletionPendingGate';
 import { useAuthToken } from '@/lib/useAuthToken';
 import { clearTelemetryForSignOut, installTelemetry } from '@/lib/telemetryClient';
 import { initSounds } from '@/lib/sounds';
@@ -341,6 +342,8 @@ function RootLayoutNav() {
   return (
     <View style={styles.root}>
       {isLoaded ? <RootStack /> : null}
+      {/* N600. Over the whole app, so no screen is reachable underneath. */}
+      {isSignedIn && userId ? <DeletionPendingGate userId={userId} /> : null}
       {splashDone ? null : (
         <AnimatedSplash ready={isLoaded} onFinish={() => setSplashDone(true)} />
       )}
@@ -428,6 +431,7 @@ function RootStack() {
         {/* A sheet, so swiping down closes the story. */}
         <Stack.Screen name="recap" options={{ presentation: 'modal', headerShown: false }} />
         <Stack.Screen name="settings/units" options={{ title: 'Units' }} />
+        <Stack.Screen name="account/delete" options={{ title: 'Delete account' }} />
         <Stack.Screen name="profile/edit" options={{ title: 'Edit profile' }} />
         {/* The check-in for one day. Titled here so the back button from it
             reads sensibly rather than "[date]". */}

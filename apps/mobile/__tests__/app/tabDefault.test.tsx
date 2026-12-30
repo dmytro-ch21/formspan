@@ -74,6 +74,8 @@ import * as TabsLayoutModule from '../../app/(tabs)/_layout';
 jest.unmock('expo-router');
 
 let mockOS: 'ios' | 'android' = 'ios';
+// The root layout mounts it over the app (N600); it is tested on its own.
+jest.mock('@/components/account/DeletionPendingGate', () => ({ DeletionPendingGate: () => null }));
 jest.mock('react-native/Libraries/Utilities/Platform', () => {
   const base = {
     select: (spec: Record<string, unknown>) =>
