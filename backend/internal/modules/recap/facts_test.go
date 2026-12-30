@@ -25,14 +25,14 @@ func TestTheSportCardsNeedFiveSessionsOfThatSport(t *testing.T) {
 		want bool
 	}{{4, false}, {5, true}, {6, true}} {
 		mat, iron := full(), full()
-		mat.AddFacts(logged("bjj", c.n), Facts{})
-		iron.AddFacts(logged("strength", c.n), Facts{TonnageKg: 1200})
+		mat.AddFacts(time.UTC, logged("bjj", c.n), Facts{})
+		iron.AddFacts(time.UTC, logged("strength", c.n), Facts{TonnageKg: 1200})
 		if (mat.Mat != nil) != c.want || (iron.Iron != nil) != c.want {
 			t.Errorf("%d sessions: mat %v iron %v", c.n, mat.Mat, iron.Iron)
 		}
 	}
 	r := full()
-	r.AddFacts(logged("bjj", 5), Facts{})
+	r.AddFacts(time.UTC, logged("bjj", 5), Facts{})
 	if *r.Mat != (Mat{Minutes: 450, Sessions: 5}) || r.Iron != nil {
 		t.Errorf("mat %+v iron %+v", r.Mat, r.Iron)
 	}
@@ -44,8 +44,8 @@ func TestNoCardSaysZero(t *testing.T) {
 	for i := range empty {
 		empty[i].EndedAt = empty[i].StartedAt
 	}
-	mat.AddFacts(empty, Facts{})
-	iron.AddFacts(logged("strength", 5), Facts{})
+	mat.AddFacts(time.UTC, empty, Facts{})
+	iron.AddFacts(time.UTC, logged("strength", 5), Facts{})
 	if mat.Mat != nil || iron.Iron != nil {
 		t.Errorf("mat %+v iron %+v", mat.Mat, iron.Iron)
 	}
@@ -57,7 +57,7 @@ func TestMatMinutesAreTheWholeMinutesDone(t *testing.T) {
 		s[i].EndedAt = s[i].EndedAt.Add(11 * time.Second)
 	}
 	r := full()
-	r.AddFacts(s, Facts{})
+	r.AddFacts(time.UTC, s, Facts{})
 	// 450 minutes and 55 seconds.
 	if r.Mat.Minutes != 450 {
 		t.Errorf("minutes = %d", r.Mat.Minutes)
@@ -75,7 +75,7 @@ func TestMatMinutesAreCappedPerSession(t *testing.T) {
 	s := logged("bjj", 5)
 	s[0].EndedAt = s[0].StartedAt.Add(20 * time.Hour)
 	r := full()
-	r.AddFacts(s, Facts{})
+	r.AddFacts(time.UTC, s, Facts{})
 	if r.Mat.Minutes != 6*60+4*90 {
 		t.Errorf("minutes = %d", r.Mat.Minutes)
 	}
@@ -87,7 +87,7 @@ func TestTheGameCardNeedsFiveLandingsInThreeSessions(t *testing.T) {
 		want             bool
 	}{{4, 3, false}, {5, 2, false}, {5, 3, true}, {6, 4, true}} {
 		r := full()
-		r.AddFacts(nil, Facts{TopTechnique: &Game{Technique: "Armbar", Landed: c.landed, Sessions: c.sessions}})
+		r.AddFacts(time.UTC, nil, Facts{TopTechnique: &Game{Technique: "Armbar", Landed: c.landed, Sessions: c.sessions}})
 		if (r.Game != nil) != c.want {
 			t.Errorf("%d in %d: %v", c.landed, c.sessions, r.Game)
 		}
@@ -97,7 +97,7 @@ func TestTheGameCardNeedsFiveLandingsInThreeSessions(t *testing.T) {
 func TestATrailheadHasAPromotionAndNoSportCards(t *testing.T) {
 	r := &Recap{Edition: EditionTrailhead}
 	p := &Promotion{Belt: "blue", PromotedOn: "2025-05-01"}
-	r.AddFacts(logged("bjj", 9), Facts{Promotion: p, TopTechnique: &Game{Landed: 9, Sessions: 9}})
+	r.AddFacts(time.UTC, logged("bjj", 9), Facts{Promotion: p, TopTechnique: &Game{Landed: 9, Sessions: 9}})
 	if r.Promotion != p || r.Mat != nil || r.Iron != nil || r.Game != nil {
 		t.Errorf("%+v", r)
 	}

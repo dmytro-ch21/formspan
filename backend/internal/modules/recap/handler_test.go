@@ -105,7 +105,7 @@ func TestGetAsksForTheCallersLocalYear(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := slices.Sorted(maps.Keys(body)); !slices.Equal(got, []string{
-		"edition", "from", "game", "iron", "mat", "promotion", "ridge", "to", "totals", "year",
+		"badges", "edition", "from", "game", "iron", "mat", "promotion", "ridge", "to", "totals", "year",
 	}) {
 		t.Errorf("keys = %v", got)
 	}
@@ -131,5 +131,41 @@ func TestGetServesTheCardsForThatYear(t *testing.T) {
 	}
 	if repo.factsYear != 2026 || !repo.factsFrom.Equal(repo.from) || !repo.factsTo.Equal(repo.to) {
 		t.Errorf("facts for %d, %s..%s", repo.factsYear, repo.factsFrom, repo.factsTo)
+	}
+}
+
+// Nothing in the response says that there are badges not earned: the list holds
+// the earned ones, each with these four fields, and is empty otherwise.
+func TestGetNamesOnlyEarnedBadges(t *testing.T) {
+	berlin := zone(t, "Europe/Berlin")
+	after := time.Date(2027, 1, 2, 0, 0, 0, 0, time.UTC)
+	read := func(f Facts) []map[string]any {
+		t.Helper()
+		repo := &fakeRepo{sessions: weekly(60, 60, 60), facts: f}
+		w := get(handler(repo, flag{on: true}, after), "2026", "?tz=Europe/Berlin")
+		var body struct {
+			Badges []map[string]any `json:"badges"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+			t.Fatal(err)
+		}
+		if body.Badges == nil {
+			t.Fatalf("badges is not a list: %s", w.Body)
+		}
+		return body.Badges
+	}
+	if got := read(Facts{}); len(got) != 0 {
+		t.Errorf("nothing earned: %v", got)
+	}
+	// Dated where the athlete is: already 2026 in Berlin.
+	got := read(Facts{FirstLanding: &Proof{SessionID: "s1", StartedAt: time.Date(2026, 1, 1, 0, 0, 0, 0, berlin)}})
+	if len(got) != 1 {
+		t.Fatalf("one earned: %v", got)
+	}
+	if keys := slices.Sorted(maps.Keys(got[0])); !slices.Equal(keys, []string{"achieved_on", "basis", "kind", "session_id"}) {
+		t.Errorf("keys = %v", keys)
+	}
+	if got[0]["achieved_on"] != "2026-01-01" {
+		t.Errorf("day = %v", got[0]["achieved_on"])
 	}
 }
