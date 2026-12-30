@@ -376,3 +376,12 @@ describe('fibre', () => {
     );
   });
 });
+
+jest.mock('@/components/food/AddToMeal', () => {
+  const { Text } = jest.requireActual<typeof import('react-native')>('react-native');
+  return {
+    AddToMeal: ({ food, testID }: { food: { id: string }; testID?: string }) => (
+      <Text testID={testID}>{`add ${food.id}`}</Text>
+    ),
+  };
+});

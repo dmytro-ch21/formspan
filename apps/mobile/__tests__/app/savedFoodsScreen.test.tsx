@@ -333,9 +333,9 @@ describe('Recently shared', () => {
     await render(<SavedFoodsScreen />);
     await waitFor(() => expect(screen.getByTestId('saved-foods-recently-shared')).toBeTruthy());
     expect(screen.getByText('Recently shared')).toBeTruthy();
-    // In the spotlight AND in the full list, each with the from-line.
+    // In the spotlight only: the list below does not repeat it.
     expect(screen.getByTestId('recent-saved-foods-from-s1')).toHaveTextContent('from @ana_bjj · 5 Sep');
-    expect(screen.getByTestId('saved-foods-from-s1')).toHaveTextContent('from @ana_bjj · 5 Sep');
+    expect(screen.queryByTestId('saved-foods-from-s1')).toBeNull();
     // The spotlight's row edits the same food.
     await fireEvent.press(screen.getByTestId('recent-saved-foods-edit-s1'));
     expect(mockPush).toHaveBeenCalledWith({ pathname: '/food/saved/[id]', params: { id: 's1' } });
@@ -346,7 +346,9 @@ describe('Recently shared', () => {
     mockLocalFoods.mockResolvedValue([anon]);
     mockRecentlyShared.mockResolvedValue([anon]);
     await render(<SavedFoodsScreen />);
-    await waitFor(() => expect(screen.getByTestId('saved-foods-from-a1')).toHaveTextContent('Shared with you · 5 Sep'));
+    await waitFor(() =>
+      expect(screen.getByTestId('recent-saved-foods-from-a1')).toHaveTextContent('Shared with you · 5 Sep'),
+    );
   });
 
   it('is hidden while searching, and the search result still says who sent it', async () => {
@@ -508,4 +510,23 @@ it('always offers the way to everything shared with you', async () => {
   await waitFor(() => expect(screen.getByTestId('saved-foods-empty')).toBeTruthy());
   await fireEvent.press(screen.getByTestId('saved-foods-all-shared'));
   expect(mockPush).toHaveBeenCalledWith('/food/saved/shared');
+});
+
+jest.mock('@/components/food/AddToMeal', () => {
+  const { Text } = jest.requireActual<typeof import('react-native')>('react-native');
+  return {
+    AddToMeal: ({ food, testID }: { food: { id: string }; testID?: string }) => (
+      <Text testID={testID}>{`add ${food.id}`}</Text>
+    ),
+  };
+});
+
+it('offers to add every saved food to a meal, once each', async () => {
+  mockLocalFoods.mockResolvedValue([food(), food({ id: 's9', name: 'Bowl' })]);
+  mockRecentlyShared.mockResolvedValue([food({ id: 's9', name: 'Bowl' })]);
+  await render(<SavedFoodsScreen />);
+  await act(async () => {});
+  expect(screen.getByTestId(`saved-foods-add-${food().id}`)).toBeTruthy();
+  expect(screen.getByTestId('recent-saved-foods-add-s9')).toBeTruthy();
+  expect(screen.queryByTestId('saved-foods-add-s9')).toBeNull();
 });

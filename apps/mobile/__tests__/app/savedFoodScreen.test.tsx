@@ -326,3 +326,12 @@ it('asks about sharing again for a food that arrived without a clean sync', asyn
   await waitFor(() => expect(mockSyncState).toHaveBeenCalled());
   mockSync = { lastSyncAt: null, syncing: false };
 });
+
+jest.mock('@/components/food/AddToMeal', () => {
+  const { Text } = jest.requireActual<typeof import('react-native')>('react-native');
+  return {
+    AddToMeal: ({ food, testID }: { food: { id: string }; testID?: string }) => (
+      <Text testID={testID}>{`add ${food.id}`}</Text>
+    ),
+  };
+});

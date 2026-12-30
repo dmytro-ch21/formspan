@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 
 import SharedFoodsScreen from '../../app/food/saved/shared';
 import type { Food } from '@/lib/nutrition';
@@ -174,4 +174,21 @@ it('claims neither empty nor complete while a sync is running', async () => {
   await view.rerender(<SharedFoodsScreen />);
   await waitFor(() => expect(screen.getByText('Checking for more…')).toBeTruthy());
   expect(screen.queryByText(/only food shared with you/)).toBeNull();
+});
+
+jest.mock('@/components/food/AddToMeal', () => {
+  const { Text } = jest.requireActual<typeof import('react-native')>('react-native');
+  return {
+    AddToMeal: ({ food, testID }: { food: { id: string }; testID?: string }) => (
+      <Text testID={testID}>{`add ${food.id}`}</Text>
+    ),
+  };
+});
+
+it('offers to add each shared food to a meal', async () => {
+  mockShared.mockResolvedValue({ foods: [food(1), food(2)], total: 2, pulled: true });
+  await render(<SharedFoodsScreen />);
+  await act(async () => {});
+  expect(screen.getByTestId(`shared-foods-add-${food(1).id}`)).toBeTruthy();
+  expect(screen.getByTestId(`shared-foods-add-${food(2).id}`)).toBeTruthy();
 });

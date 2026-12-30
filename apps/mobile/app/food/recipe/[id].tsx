@@ -48,6 +48,7 @@ import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, StyleSheet, TextInput, View } from 'react-native';
 
+import { AddToMeal } from '@/components/food/AddToMeal';
 import { KeyboardAwareScrollView } from '@/components/KeyboardAwareScroll';
 import { ShareToFriend } from '@/components/ShareToFriend';
 import { SwipeToDelete } from '@/components/SwipeToDelete';
@@ -247,6 +248,9 @@ export default function RecipeScreen() {
   if (picking && userId) {
     return (
       <KeyboardAwareScrollView contentContainerStyle={styles.scroll}>
+      {load.status === 'editing' && !touched ? (
+        <AddToMeal food={load.food} label="Add to a meal" wide testID="recipe-add-to-meal" />
+      ) : null}
         <Stack.Screen options={{ title: 'Add an ingredient' }} />
         <IngredientPicker
           userId={userId}

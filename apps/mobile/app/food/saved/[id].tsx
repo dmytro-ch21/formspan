@@ -34,6 +34,7 @@ import { Redirect, Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, StyleSheet, TextInput, View } from 'react-native';
 
+import { AddToMeal } from '@/components/food/AddToMeal';
 import { KeyboardAwareScrollView } from '@/components/KeyboardAwareScroll';
 import { ShareToFriend } from '@/components/ShareToFriend';
 import { Text } from '@/components/Themed';
@@ -300,6 +301,8 @@ export default function EditSavedFoodScreen() {
       contentContainerStyle={styles.scroll}
       keyboardShouldPersistTaps="handled"
     >
+      {/* The stored food is what gets added, so not while edits are unsaved. */}
+      {!touched && <AddToMeal food={food} label="Add to a meal" wide testID="saved-add-to-meal" />}
       <Stack.Screen options={{ title: food.name }} />
 
       {/* THE RULE, ON THE SCREEN. See the docstring — an athlete changing a
