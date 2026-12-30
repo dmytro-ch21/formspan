@@ -29,16 +29,19 @@ no signal, and shows 20 at a time (`SHARED_FOODS_PAGE_SIZE`). "Show more"
 re-reads from the top with a larger limit rather than by offset, so a share
 arriving between taps cannot drop or repeat a row. "Nothing has been shared"
 and "that is all of them" are only said once a whole pull has succeeded
-(`PREF_FOODS_PULLED_AT`) and no sync is running; accepting a shared food clears
-that mark until the next whole pull, so a failed one cannot leave the old claim
-standing.
+(`PREF_FOODS_PULLED_AT`) and no sync is running; accepting a shared food on
+this phone clears that mark until a whole pull that started afterwards. A share
+accepted on the web or another phone does not, so "that is all" means as of the
+last pull.
+
+A migration fills `shared_by_user_id`/`shared_at` for food accepted before N532,
+from the accepted `shares` rows. A share the recipient cleared has no row left
+and stays out of this list; the food is still in Saved foods.
 
 **Left open.**
 - A food renamed on another device while the pages are being walked can be
   returned by neither page. That pull drops it from the phone and the next
   restores it. It needs over 200 foods and a rename within the pull.
-- A food accepted before N532 has no `shared_at`, so it is not in this list.
-  It is in Saved foods.
 - The web recipes pages still read one unpaged answer (the same 50) and filter
   it, so a recipe past the fiftieth food is missing there. Not changed here.
 - Nothing here has been seen on a device.

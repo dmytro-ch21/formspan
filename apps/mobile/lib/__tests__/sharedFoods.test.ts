@@ -154,6 +154,19 @@ it('stops calling the list complete once something new is known to be waiting', 
   expect(await pulled()).not.toBeNull();
 });
 
+it('does not let a pull that was already under way call the list complete', async () => {
+  serverFoods = [serverFood(1)];
+  const answer = mockApi.getMockImplementation()!;
+  mockApi.mockImplementation(async (t: unknown, url: string) => {
+    // Accepted while the list was being read.
+    if (url.startsWith('/nutrition/foods?')) await forgetSavedFoodsPulled(USER);
+    return answer(t, url);
+  });
+  await syncFood(USER, token);
+  expect(await cached()).toEqual(['f0001']);
+  expect(await pulled()).toBeNull();
+});
+
 describe('sharedFoods', () => {
   it('pages without dropping or repeating a row at any boundary', async () => {
     // Two and a half pages, and the ties that make a boundary ambiguous: every

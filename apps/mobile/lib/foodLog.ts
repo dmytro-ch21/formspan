@@ -975,12 +975,16 @@ export async function sharedFoods(
   return { foods: rows.map(hydrate), total: count?.n ?? rows.length };
 }
 
+/** Counts the calls below, so a pull already in flight can tell it is stale. */
+let savedFoodsBehind = 0;
+
 /**
  * Something was just added to the server's copy that this phone does not hold
  * yet, so it may no longer say its saved list is everything (N587). The next
  * complete pull says so again.
  */
 export async function forgetSavedFoodsPulled(userId: string): Promise<void> {
+  savedFoodsBehind += 1;
   const db = await getDb();
   await db.runAsync(
     `DELETE FROM prefs WHERE user_id = ? AND key = ?`,
@@ -1678,11 +1682,15 @@ async function push(userId: string, getToken: TokenGetter): Promise<FoodSyncResu
   // what the `dirty = 0` guard in `cacheFoods` is for.
   if (!stalled && result.errorKind !== 'offline') {
     try {
+      const behindAtStart = savedFoodsBehind;
       const pulled = await api.listAllFoods(getToken);
       await cacheFoods(userId, pulled.foods, pulled.complete);
       // Only a COMPLETE pull lets a screen say "that is everything" or "nothing
-      // has been shared with you" (N587).
-      if (pulled.complete) await writePref(userId, PREF_FOODS_PULLED_AT, stamp());
+      // has been shared with you" (N587). Not one that was already under way when
+      // something was accepted: it may have read the list before the copy existed.
+      if (pulled.complete && behindAtStart === savedFoodsBehind) {
+        await writePref(userId, PREF_FOODS_PULLED_AT, stamp());
+      }
     } catch (err) {
       // A failed pull is not a failed sync — everything owed has already gone,
       // and the recents list is built from local entries and does not need
