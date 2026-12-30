@@ -14116,7 +14116,8 @@ paths:
                     type: array
                     items: { $ref: "#/components/schemas/NutritionFood" }
                   next_cursor:
-                    type: [string, "null"]
+                    type: string
+                    nullable: true
                     description: Null when this is the last page.
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
