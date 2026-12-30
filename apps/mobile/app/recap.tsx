@@ -249,7 +249,7 @@ const styles = StyleSheet.create({
     alignSelf: 'center',
     justifyContent: 'center',
   },
-  zones: { ...StyleSheet.absoluteFillObject, flexDirection: 'row' },
+  zones: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, flexDirection: 'row' },
   zoneBack: { flex: 1 },
   zoneNext: { flex: 2 },
   content: { gap: Spacing.md },
