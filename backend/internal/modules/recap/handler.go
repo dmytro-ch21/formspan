@@ -81,7 +81,7 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 		apihttp.WriteInternal(w, r, "recap", err)
 		return
 	}
-	rec.AddFacts(sessions, facts)
+	rec.AddFacts(loc, sessions, facts)
 	apihttp.WriteJSON(w, http.StatusOK, rec)
 }
 

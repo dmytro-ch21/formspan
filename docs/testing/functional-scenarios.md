@@ -25669,3 +25669,19 @@ and an iPad run will pass them vacuously.
 - **Agreement** — kilograms and mat time match History when every session is
   finished and under 6 hours.
 - **Auth** — another athlete's sessions, tags and promotion never appear.
+
+## Year recap badges (`GET /v1/recaps/{year}`, N596)
+
+- **Happy path** — a first landing this year, a technique worked on and landed
+  in a later session, a lift above everything before it 28+ days into training
+  it, and a week of deload-only strength sessions give four `badges`, oldest
+  first, each with a day and a `session_id`.
+- **Edge** — nothing earned: `badges` is `[]` and nothing else mentions badges.
+  A blue belt gets no `first_landing`. 27 days, or an equal or heavier earlier
+  set, gives no `new_peak`. A week with one normal strength session is not
+  light. A landing logged in an earlier year counts against this one.
+- **Deletion** — delete the only session proving a badge and reload: it is gone.
+  Delete one of several landings: the badge moves to the next.
+- **Edge** — assisted pull-up and dip machines, warm-ups, unticked and assisted
+  reps never make a peak. A trailhead recap still has its badges.
+- **Auth** — another athlete's sessions, tags and belt never add or remove one.

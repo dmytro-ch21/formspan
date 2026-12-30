@@ -46,9 +46,13 @@ const (
 
 // Session is one ended session, as far as a recap needs to know it.
 type Session struct {
+	ID        string
 	Sport     string
 	StartedAt time.Time
 	EndedAt   time.Time
+	// Intent is what the athlete meant the session to be: normal, light or
+	// deload.
+	Intent string
 }
 
 // duration is how long the session counts for.
@@ -60,8 +64,9 @@ type Repository interface {
 	// EndedSessions returns the user's ended strength, BJJ and running
 	// sessions that started in [from, to).
 	EndedSessions(ctx context.Context, userID string, from, to time.Time) ([]Session, error)
-	// Facts reads what the cards need: sets and tags from the user's ended
-	// sessions in [from, to), and a promotion dated in the calendar year.
+	// Facts reads what the cards and badges need: sets and tags from the user's
+	// ended sessions in [from, to), a promotion dated in the calendar year, and
+	// as much earlier history as it takes to call something a first or a best.
 	Facts(ctx context.Context, userID string, year int, from, to time.Time) (Facts, error)
 }
 
@@ -78,6 +83,9 @@ type Recap struct {
 	Iron      *Iron      `json:"iron"`
 	Game      *Game      `json:"game"`
 	Promotion *Promotion `json:"promotion"`
+	// Badges holds only what was earned, so it is empty rather than absent
+	// when there is nothing.
+	Badges []Badge `json:"badges"`
 }
 
 type Ridge struct {

@@ -106,12 +106,14 @@ func report(ctx context.Context, tx pgx.Tx, year int, w io.Writer) error {
 	// in both.
 	eligible, full := []string{}, []string{}
 	periods := map[string]period{}
+	recaps := map[string]*recap.Recap{}
 	for user, list := range sessions {
 		rec, ok := recap.Build(year, time.UTC, list)
 		if !ok {
 			continue
 		}
 		eligible = append(eligible, user)
+		recaps[user] = rec
 		editions[rec.Edition]++
 		shapes[rec.Ridge.Shape]++
 		if rec.Edition != "full" {
@@ -176,34 +178,38 @@ func report(ctx context.Context, tx pgx.Tx, year int, w io.Writer) error {
 		) top WHERE landed >= 5 AND n >= 3`)
 	count("promotion this year", eligible, `SELECT user_id FROM bjj_promotions WHERE promoted_on >= $2 AND promoted_on < $3`)
 
+	// A failed count leaves the transaction unusable, so report that one.
+	if firstErr != nil {
+		return firstErr
+	}
+
 	fmt.Fprintln(w, "badges")
+	// Counted by the endpoint's own queries and rules, so the two cannot drift.
+	repo := recap.NewPostgresRepository(tx)
+	holders := map[string]int{}
 	earned := map[string]int{}
-	badge := func(name, query string) {
-		for _, user := range count(name, eligible, query) {
+	for _, user := range eligible {
+		list, err := repo.EndedSessions(ctx, user, from, to)
+		if err != nil {
+			return failed("badges", err)
+		}
+		facts, err := repo.Facts(ctx, user, year, from, to)
+		if err != nil {
+			return failed("badges", err)
+		}
+		recaps[user].AddFacts(time.UTC, list, facts)
+		for _, b := range recaps[user].Badges {
+			holders[b.Kind]++
 			earned[user]++
 		}
 	}
-	// Hidden above white belt. No promotion row counts as white.
-	badge("first logged landing", `
-		SELECT t.user_id FROM bjj_session_tags t JOIN sessions s ON s.id = t.session_id
-		WHERE t.event = 'scored' AND s.ended_at IS NOT NULL
-		  AND NOT EXISTS (SELECT 1 FROM bjj_promotions p WHERE p.user_id = t.user_id AND p.belt <> 'white')
-		GROUP BY t.user_id HAVING min(s.started_at) >= $2 AND min(s.started_at) < $3`)
-	badge("drilled, then landed", `
-		SELECT d.user_id FROM bjj_session_tags d JOIN sessions ds ON ds.id = d.session_id
-		JOIN bjj_session_tags t ON t.user_id = d.user_id AND t.technique_id = d.technique_id AND t.event = 'scored'
-		JOIN sessions s ON s.id = t.session_id
-		WHERE d.event = 'drilled' AND ds.ended_at IS NOT NULL AND s.started_at > ds.started_at AND `+inYear)
-	badge("new peak (28+ days after)", `
-		WITH l AS (`+lifts+`)
-		SELECT a.user_id FROM l a JOIN l b ON a.user_id = b.user_id AND a.exercise_id = b.exercise_id
-		WHERE b.started_at <= a.started_at - interval '28 days'
-		GROUP BY a.user_id, a.exercise_id, a.session_id, a.weight_kg HAVING a.weight_kg > max(b.weight_kg)`)
-	badge("took the light week", `
-		SELECT s.user_id FROM sessions s WHERE `+inYear+` AND s.sport = 'strength'
-		GROUP BY s.user_id, date_trunc('week', s.started_at AT TIME ZONE 'UTC') HAVING bool_and(s.intent = 'deload')`)
-	if firstErr != nil {
-		return firstErr
+	for _, b := range []struct{ name, kind string }{
+		{"first logged landing", recap.BadgeFirstLanding},
+		{"drilled, then landed", recap.BadgeDrilledLanded},
+		{"new peak (28+ days after)", recap.BadgeNewPeak},
+		{"took the light week", recap.BadgeLightWeek},
+	} {
+		fmt.Fprintf(w, "%-48s %d\n", b.name, holders[b.kind])
 	}
 
 	// The "What you earned" card: the badges above overlap, so their totals do

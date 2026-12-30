@@ -39,7 +39,7 @@ components:
   schemas:
     Recap:
       type: object
-      required: [year, from, to, edition, ridge, totals, mat, iron, game, promotion]
+      required: [year, from, to, edition, ridge, totals, mat, iron, game, promotion, badges]
       properties:
         year: { type: integer }
         from: { type: string, format: date, description: Day of the first session. }
@@ -122,6 +122,42 @@ components:
             stripes: { type: integer }
             degree: { type: integer }
             promoted_on: { type: string, format: date }
+        badges:
+          type: array
+          description: >
+            Earned badges only, oldest first, in both editions; empty when there
+            are none. Nothing says what else could have been earned. Derived on
+            read, so deleting the session that proves one removes it. A client
+            ignores kinds it does not know.
+          items:
+            type: object
+            required: [kind, achieved_on, basis, session_id]
+            properties:
+              kind:
+                type: string
+                enum: [first_landing, drilled_landed, new_peak, light_week]
+                description: >
+                  `first_landing`: the first landing ever logged is in this
+                  year; never given with a promotion above white belt recorded.
+                  `drilled_landed`: the first landing of a technique that came
+                  in a later session than a finished one it was worked on in,
+                  where that landing is in this year; of several techniques,
+                  the one with the most such sessions before.
+                  `new_peak`: the heaviest unassisted working set of an exercise
+                  in the year's finished sessions, above everything logged
+                  before it, with the exercise
+                  trained 28 days or more earlier; of several, the exercise
+                  trained in the most sessions this year. Assisted machines do
+                  not count.
+                  `light_week`: the first week, Monday to Sunday and cut at the
+                  new year, in which every finished strength session had the
+                  deload intent.
+              achieved_on: { type: string, format: date, description: "In the zone asked for." }
+              basis:
+                type: string
+                enum: [measured, reported]
+                description: "`measured` for what was on the bar, `reported` for the athlete's own tags and intent."
+              session_id: { type: string, description: "The finished session that proves it; for `light_week`, the week's first." }
     NutritionMacros:
       type: object
       description: >

@@ -64,15 +64,29 @@ type Facts struct {
 	// TonnageKg is History's figure for the year's strength sessions.
 	TonnageKg float64
 	Lifts     []LiftSet
+	// OtherLifts is the same reading of everything else logged before the year
+	// ended: earlier years, and sessions never finished. No badge is dated or
+	// linked to one; it shows how long an exercise has been trained, and that a
+	// lift is not a new best.
+	OtherLifts []LiftSet
+	// FirstLanding is the first session the athlete ever logged landing
+	// something in, and nil if that session was never finished.
+	FirstLanding *Proof
+	// AboveWhite is whether any promotion past white belt is recorded.
+	AboveWhite bool
+	// DrilledLanded is where, this year, a technique was first landed after
+	// being worked on in earlier sessions: the one with the most of those.
+	DrilledLanded *Proof
 	// TopTechnique is the most-landed one, whether or not it passes the gate.
 	TopTechnique *Game
 	Promotion    *Promotion
 }
 
-// AddFacts fills the cards in. The sport cards belong to the full edition only;
-// a promotion is shown in both.
-func (r *Recap) AddFacts(sessions []Session, f Facts) {
+// AddFacts fills the cards and badges in. The sport cards belong to the full
+// edition only; a promotion and the badges are shown in both.
+func (r *Recap) AddFacts(loc *time.Location, sessions []Session, f Facts) {
 	r.Promotion = f.Promotion
+	r.Badges = badges(r.Year, loc, sessions, f)
 	if r.Edition != EditionFull {
 		return
 	}
