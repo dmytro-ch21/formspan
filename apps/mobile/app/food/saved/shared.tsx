@@ -9,7 +9,7 @@
  * It reads the phone's own copy, so it works with no signal. What it must not
  * do is let that copy pass for the whole truth: "nothing has been shared" and
  * "that is all of them" are only said once the list has been pulled whole
- * (`PREF_FOODS_PULLED_AT`).
+ * (`PREF_FOODS_PULLED_AT`) and no sync is still running.
  */
 
 import { useAuth } from '@clerk/clerk-expo';
@@ -112,7 +112,11 @@ export default function SharedFoodsScreen() {
         ) : null}
 
         {data && data.total === 0 ? (
-          data.pulled ? (
+          syncing ? (
+            <Text style={styles.note} testID="shared-foods-checking">
+              Checking for shared food…
+            </Text>
+          ) : data.pulled ? (
             <Text style={styles.note} testID="shared-foods-empty">
               No food has been shared with you yet. When you accept a food or a meal a friend
               sends, it is listed here.
@@ -135,7 +139,13 @@ export default function SharedFoodsScreen() {
                   onPress={() => router.push(savedFoodHref(f))}
                   style={styles.row}
                   accessibilityRole="button"
-                  accessibilityLabel={`Edit ${f.name}${from ? `, ${from}` : ''}`}
+                  // The label replaces the row's text for a screen reader, so
+                  // everything on the row has to be in it.
+                  accessibilityLabel={`Edit ${f.name}${f.kind === 'recipe' ? ', recipe' : ''}, ${Math.round(
+                    f.kcal,
+                  )} kcal, protein ${Math.round(f.protein_g)} g, carbs ${Math.round(
+                    f.carb_g,
+                  )} g, fat ${Math.round(f.fat_g)} g${from ? `, ${from}` : ''}`}
                   testID={`shared-foods-row-${f.id}`}
                 >
                   <RNView style={styles.rowMain}>
@@ -174,7 +184,9 @@ export default function SharedFoodsScreen() {
             </RNView>
           ) : (
             <Text style={[styles.footerText, styles.footer]} testID="shared-foods-end">
-              {data.pulled
+              {syncing
+                ? 'Checking for more…'
+                : data.pulled
                 ? data.total === 1
                   ? 'That is the only food shared with you.'
                   : `That is all ${data.total} foods shared with you.`

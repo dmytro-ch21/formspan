@@ -155,7 +155,10 @@ const FOODS_PULL_MAX_PAGES = 100;
 export async function listAllFoods(
   getToken: TokenGetter,
 ): Promise<{ foods: Food[]; complete: boolean }> {
-  // By id, so a row that moved between two pages (renamed mid-pull) is one row.
+  // By id, so a row renamed mid-pull and returned on two pages is one row. The
+  // other direction is not covered: one renamed from a later page to before the
+  // cursor is returned by neither, so this pull drops it from the cache and the
+  // next brings it back.
   const byId = new Map<string, Food>();
   let cursor: string | null = null;
   for (let page = 0; page < FOODS_PULL_MAX_PAGES; page++) {

@@ -87,6 +87,15 @@ func TestFoodPagesReturnEveryRowExactlyOnce(t *testing.T) {
 	}
 }
 
+func TestAFoodPageOfNothingIsEmptyRatherThanAPanic(t *testing.T) {
+	r := repoFor(t, uid)
+	seedPages(t, r, uid)
+	got, next, err := r.ListFoods(ctx(), uid, "", nil, 0)
+	if err != nil || len(got) != 0 || next != nil {
+		t.Fatalf("got %d rows, next=%v, err=%v", len(got), next, err)
+	}
+}
+
 // The reason the cursor is a value and the query a keyset: deleting the food a
 // page ended on must neither skip its neighbour nor end the list early.
 func TestFoodPagesSurviveADeleteAtTheBoundary(t *testing.T) {

@@ -390,6 +390,9 @@ func (r *PostgresRepository) ListFoods(ctx context.Context, userID, q string, af
 	// characters into wildcards and quietly returns the wrong rows — a bug that
 	// looks like broken search rather than like an escaping mistake. Backslash
 	// first, or it re-escapes the escapes it just added.
+	if limit < 1 {
+		return []Food{}, nil, nil // no row to take a next cursor from
+	}
 	esc := strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`)
 	pattern := "%" + esc.Replace(strings.ToLower(strings.TrimSpace(q))) + "%"
 	// Keyset rather than OFFSET: a row deleted between two pages shifts every

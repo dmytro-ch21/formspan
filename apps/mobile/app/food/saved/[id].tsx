@@ -185,7 +185,10 @@ export default function EditSavedFoodScreen() {
     return () => {
       live = false;
     };
-  }, [userId, id, lastSyncAt]);
+    // `food?.id`: a food that arrived after the screen opened has to be asked
+    // about again, or Share stays on "Loading…" when the run that brought it
+    // had a failure elsewhere and so never moved `lastSyncAt`.
+  }, [userId, id, lastSyncAt, food?.id]);
 
   const save = useCallback(async () => {
     if (!userId || !food || saving) return;

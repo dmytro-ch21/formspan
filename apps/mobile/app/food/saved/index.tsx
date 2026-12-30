@@ -460,7 +460,7 @@ const styles = StyleSheet.create({
   loading: { marginTop: 24 },
   empty: { fontSize: 13, color: vola.textMuted, lineHeight: 19, paddingVertical: 16 },
 
-  sharedLink: { paddingVertical: 8 },
+  sharedLink: { minHeight: 44, justifyContent: 'center' },
   sharedLinkText: { fontSize: 14, fontWeight: '600', color: vola.text },
 
   section: { gap: 0 },

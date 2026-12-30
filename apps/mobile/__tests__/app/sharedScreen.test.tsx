@@ -59,6 +59,11 @@ jest.mock('@/lib/sync', () => ({
   }),
 }));
 
+const mockForgetPulled = jest.fn(async (..._a: unknown[]) => {});
+jest.mock('@/lib/foodLog', () => ({
+  forgetSavedFoodsPulled: (...a: unknown[]) => mockForgetPulled(...a),
+}));
+
 const mockPush = jest.fn();
 // `useFocusEffect` is needed even though this screen never calls it —
 // `KeyboardAwareScrollView` does, and without a stub every test here dies at
@@ -398,4 +403,28 @@ it('links to the food shared with you', async () => {
   await render(<SharedScreen />);
   await fireEvent.press(await screen.findByTestId('shared-food-link'));
   expect(mockPush).toHaveBeenCalledWith('/food/saved/shared');
+});
+
+// N587: until the pull that follows lands, the phone's list is behind.
+it('marks the saved list as behind when food is accepted, and not for a plan', async () => {
+  mockForgetPulled.mockClear();
+  mockInbox.mockResolvedValue([card({ id: 's1' })]);
+  const plan = await render(<SharedScreen />);
+  await fireEvent.press(await screen.findByTestId('share-accept-s1'));
+  await waitFor(() => expect(mockRequestSync).toHaveBeenCalledWith('share-accepted'));
+  expect(mockForgetPulled).not.toHaveBeenCalled();
+  await plan.unmount();
+
+  mockInbox.mockResolvedValue([card({ id: 's2', resource_type: 'nutrition_food' })]);
+  await render(<SharedScreen />);
+  await fireEvent.press(await screen.findByTestId('share-accept-s2'));
+  await waitFor(() => expect(mockForgetPulled).toHaveBeenCalledTimes(1));
+});
+
+it('marks the saved list as behind after Accept all takes in food', async () => {
+  mockForgetPulled.mockClear();
+  mockInbox.mockResolvedValue([card({ id: 's1' }), card({ id: 's2', resource_type: 'nutrition_day' })]);
+  await render(<SharedScreen />);
+  await fireEvent.press(await screen.findByTestId('share-accept-all'));
+  await waitFor(() => expect(mockForgetPulled).toHaveBeenCalledTimes(1));
 });

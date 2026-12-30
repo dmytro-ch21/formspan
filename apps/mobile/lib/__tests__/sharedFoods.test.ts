@@ -6,7 +6,7 @@
  * actually do.
  */
 
-import { localFoods, sharedFoods, syncFood } from '../foodLog';
+import { forgetSavedFoodsPulled, localFoods, sharedFoods, syncFood } from '../foodLog';
 import type { Food } from '../nutrition';
 import { PREF_FOODS_PULLED_AT, readPref } from '../prefs';
 import { SHARED_FOODS_PAGE_SIZE } from '../savedFoodsSort';
@@ -142,6 +142,16 @@ describe('the pull holds every saved food, not the first page of them', () => {
     expect(await cached()).toEqual(['f0001']);
     expect(await pulled()).not.toBeNull();
   });
+});
+
+it('stops calling the list complete once something new is known to be waiting', async () => {
+  serverFoods = [serverFood(1)];
+  await syncFood(USER, token);
+  expect(await pulled()).not.toBeNull();
+  await forgetSavedFoodsPulled(USER);
+  expect(await pulled()).toBeNull();
+  await syncFood(USER, token);
+  expect(await pulled()).not.toBeNull();
 });
 
 describe('sharedFoods', () => {

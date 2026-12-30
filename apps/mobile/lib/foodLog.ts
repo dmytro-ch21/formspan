@@ -975,6 +975,19 @@ export async function sharedFoods(
   return { foods: rows.map(hydrate), total: count?.n ?? rows.length };
 }
 
+/**
+ * Something was just added to the server's copy that this phone does not hold
+ * yet, so it may no longer say its saved list is everything (N587). The next
+ * complete pull says so again.
+ */
+export async function forgetSavedFoodsPulled(userId: string): Promise<void> {
+  const db = await getDb();
+  await db.runAsync(
+    `DELETE FROM prefs WHERE user_id = ? AND key = ?`,
+    userId, PREF_FOODS_PULLED_AT,
+  );
+}
+
 /** One saved food, for the screen that corrects it. Null when it is not here. */
 export async function localFood(userId: string, id: string): Promise<Food | null> {
   const db = await getDb();

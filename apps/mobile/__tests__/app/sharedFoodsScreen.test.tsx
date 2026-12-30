@@ -159,3 +159,19 @@ it('reports a failed read as an error, not as an empty list', async () => {
   await waitFor(() => expect(screen.getByTestId('shared-foods-error')).toBeTruthy());
   expect(screen.queryByTestId('shared-foods-empty')).toBeNull();
 });
+
+// The pref is from an earlier pull. While one is running (the one an accept
+// asked for), neither claim is true yet.
+it('claims neither empty nor complete while a sync is running', async () => {
+  mockSync = { syncing: true, lastSyncAt: null };
+  holding([]);
+  const view = await render(<SharedFoodsScreen />);
+  await waitFor(() => expect(screen.getByTestId('shared-foods-checking')).toBeTruthy());
+  expect(screen.queryByTestId('shared-foods-empty')).toBeNull();
+
+  holding([food(1)]);
+  mockSync = { syncing: true, lastSyncAt: 1 };
+  await view.rerender(<SharedFoodsScreen />);
+  await waitFor(() => expect(screen.getByText('Checking for more…')).toBeTruthy());
+  expect(screen.queryByText(/only food shared with you/)).toBeNull();
+});

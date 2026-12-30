@@ -308,3 +308,21 @@ it('shows a food that arrives after the screen opened, and does not reload over 
   expect(screen.getByTestId('saved-name').props.value).toBe('Typed by me');
   mockSync = { lastSyncAt: null, syncing: false };
 });
+
+// A run with a failure elsewhere never moves `lastSyncAt`; the food it brought
+// still has to be asked about, or Share stays on "Loading…".
+it('asks about sharing again for a food that arrived without a clean sync', async () => {
+  mockSync = { lastSyncAt: null, syncing: true };
+  mockLocalFood.mockResolvedValue(null);
+  mockSyncState.mockResolvedValue(null);
+  const view = await render(<EditSavedFoodScreen />);
+  await waitFor(() => expect(screen.getByText('Fetching this food…')).toBeTruthy());
+
+  mockSyncState.mockClear();
+  mockLocalFood.mockResolvedValue(saved());
+  mockSync = { lastSyncAt: null, syncing: false };
+  await view.rerender(<EditSavedFoodScreen />);
+  await waitFor(() => expect(screen.getByTestId('saved-name')).toBeTruthy());
+  await waitFor(() => expect(mockSyncState).toHaveBeenCalled());
+  mockSync = { lastSyncAt: null, syncing: false };
+});
