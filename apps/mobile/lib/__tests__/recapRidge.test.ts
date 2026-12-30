@@ -1,5 +1,5 @@
 import { ridgeColors, sportColors } from '@/constants/Colors';
-import { ridge, svgPoints, type RecapWeek } from '@/lib/recapRidge';
+import { columnOn, ridge, svgPoints, type RecapWeek } from '@/lib/recapRidge';
 
 const size = { width: 360, rise: 280, ground: 56 };
 const week = (bjj = 0, strength = 0, running = 0): RecapWeek => ({
@@ -199,5 +199,26 @@ describe('ridgeColors', () => {
     const c = ridgeColors(true);
     expect(contrast(c.bjj, c.strength)).toBeGreaterThan(1.6);
     expect(contrast(c.strength, c.running)).toBeGreaterThan(1.6);
+  });
+});
+
+describe('columnOn', () => {
+  // 1 January 2026 was a Thursday, so the first week is cut short.
+  const columns = ['2026-01-01', '2026-01-05', '2026-01-12'].map((start, x) => ({
+    start,
+    x,
+    y: 0,
+  }));
+  const on = (day: string) => columnOn(columns, day)?.start;
+
+  it('finds the week a day is in, and nothing outside the mountain', () => {
+    expect([on('2026-01-01'), on('2026-01-05'), on('2026-01-11'), on('2026-01-18')]).toEqual([
+      '2026-01-01',
+      '2026-01-05',
+      '2026-01-05',
+      '2026-01-12',
+    ]);
+    expect(on('2025-12-31')).toBeUndefined();
+    expect(on('2026-01-19')).toBeUndefined();
   });
 });

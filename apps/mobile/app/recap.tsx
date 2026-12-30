@@ -19,6 +19,8 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { Belt } from '@/components/Belt';
+import { LiftBlocks } from '@/components/recap/LiftBlocks';
 import { RidgeArt } from '@/components/recap/RidgeArt';
 import { Text } from '@/components/Themed';
 import { Icon } from '@/components/ui/Icon';
@@ -37,6 +39,7 @@ import {
   type Recap,
 } from '@/lib/recapStore';
 import { useAuthToken } from '@/lib/useAuthToken';
+import { useUnits } from '@/lib/useUnits';
 
 export default function RecapScreen() {
   const { userId } = useAuth();
@@ -44,6 +47,7 @@ export default function RecapScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const accent = useAccent();
+  const { units, unitsReady } = useUnits();
   const year = recapYear();
 
   // `undefined` until something answers; `null` once the server says there is none.
@@ -72,7 +76,8 @@ export default function RecapScreen() {
     };
   }, [userId, getToken, year]);
 
-  const cards = recap ? storyCards(recap) : [];
+  // No weight is printed before the athlete's unit is known.
+  const cards = recap && unitsReady ? storyCards(recap, units) : [];
   const at = Math.min(index, Math.max(0, cards.length - 1));
   const card = cards[at];
   const last = at === cards.length - 1;
@@ -201,10 +206,29 @@ function Card({ card, recap }: { card: StoryCard; recap: Recap }) {
   return (
     <View accessible accessibilityLabel={cardSentence(card)} style={styles.content}>
       <Text style={styles.kicker}>{card.kicker}</Text>
+      {card.kind === 'promotion' && (
+        <View style={styles.belt}>
+          <Belt belt={card.belt} stripes={card.stripes} degree={card.degree} width={260} />
+        </View>
+      )}
       <Text style={styles.title} testID="recap-title">
         {card.title}
       </Text>
       <Text style={styles.line}>{card.line}</Text>
+      {card.kind === 'iron' && card.lift && <LiftBlocks {...card.lift} />}
+      {card.kind === 'iron' && card.total && <Text style={styles.line}>{card.total}</Text>}
+      {(card.kind === 'mat' ||
+        card.kind === 'iron' ||
+        card.kind === 'game' ||
+        card.kind === 'promotion') && (
+        <RidgeArt
+          weeks={recap.ridge.weeks}
+          lit={card.kind === 'iron' ? 'strength' : 'bjj'}
+          markDay={card.kind === 'promotion' ? card.promotedOn : undefined}
+          rise={FOOT.rise}
+          ground={FOOT.ground}
+        />
+      )}
       {(card.kind === 'peak' || card.kind === 'poster' || card.kind === 'opening') && (
         <RidgeArt
           weeks={recap.ridge.weeks}
@@ -232,6 +256,9 @@ function Card({ card, recap }: { card: StoryCard; recap: Recap }) {
   );
 }
 
+/** The small mountain at the foot of a fact card. */
+const FOOT = { rise: 88, ground: 14 };
+
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: vola.bg },
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
@@ -253,6 +280,7 @@ const styles = StyleSheet.create({
   zoneBack: { flex: 1 },
   zoneNext: { flex: 2 },
   content: { gap: Spacing.md },
+  belt: { alignItems: 'center', marginVertical: Spacing.md },
   kicker: { ...Typography.meta, color: vola.textMuted, textAlign: 'center' },
   title: { ...Typography.display, color: vola.text, textAlign: 'center' },
   line: { ...Typography.body, color: vola.textMuted, textAlign: 'center' },
