@@ -8,7 +8,7 @@ vi.mock("@clerk/nextjs/server", () => ({
   clerkMiddleware: (handler: unknown) => handler,
   createRouteMatcher: (patterns: string[]) => {
     gate.patterns = patterns;
-    return () => false;
+    return () => true;
   },
 }));
 
@@ -28,5 +28,13 @@ describe("the sign-in gate", () => {
     await import("../../proxy");
     expect(gated).toContain("recap");
     for (const name of gated) expect(gate.patterns).toContain(`/${name}(.*)`);
+  });
+
+  it("makes a listed page require sign-in", async () => {
+    const { default: middleware } = await import("../../proxy");
+    const protect = vi.fn();
+    const run = middleware as unknown as (auth: unknown, req: unknown) => Promise<void>;
+    await run({ protect }, {});
+    expect(protect).toHaveBeenCalled();
   });
 });
