@@ -323,7 +323,8 @@ a workflow runs the whole chain.
 down to 100 max most important"*). `scripts/bat.py` lists them by name and fails
 if one is renamed, removed or skipped, or if the list passes 100; type checks
 and app builds are unchanged, lint runs once, and the server's Docker image is
-built and scanned nightly, not on pull requests. Everything else, including web, admin and engine
+built and scanned nightly, and on a pull request only when the image's inputs
+change. Everything else, including web, admin and engine
 tests, runs nightly on `main` (`.github/workflows/full-suite.yml`), which opens
 an issue when it fails. So a break outside the list merges and shows up the next
 morning. A check with no rule in `scripts/verify-affected.py` runs on every

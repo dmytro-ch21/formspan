@@ -310,29 +310,38 @@ def uncommented(text):
     return "\n".join(line for line in text.split("\n") if not line.lstrip().startswith("#"))
 
 
+# The server image checks: nightly, and on pull requests that change the image.
+IMAGE_RUNS = ("docker build -f Dockerfile -t vola-api:ci .",
+              "python3 scripts/check-base-image-eol.py --from-scan trivy-image.json")
 # What the nightly run has to run, since pull requests no longer do.
 NIGHTLY_RUNS = ("pnpm run test:mobile", "pnpm run test:web", "pnpm run test:admin",
                 "pnpm run check:test-clock", "python3 scripts/check-api-tests.py --mode all",
-                "go test -count=1 -timeout 3m ./...", "docker build -f Dockerfile -t vola-api:ci .",
-                "python3 scripts/check-base-image-eol.py --from-scan trivy-image.json")
+                "go test -count=1 -timeout 3m ./...", *IMAGE_RUNS)
 OTHER_SUITES = (r"go test|test:(?:web|admin|mobile|engine|contract|api[\w:]*)|check-api-tests\.py --mode \w+"
                 r"|(?:npx|exec) (?:jest|vitest)|pnpm (?:--filter \S+|--dir \S+) test|pnpm(?: run)? verify(?![\w:])")
 
 
+def missing_runs(code, commands, where):
+    return [f"{where} no longer runs `{cmd}`" for cmd in commands
+            if not re.search(rf"^\s*(?:- )?run:\s*{re.escape(cmd)}\s*$", code, re.M)]
+
+
 def nightly_problems(text):
     code = uncommented(text)
-    problems = [f"the nightly run no longer runs `{cmd}`" for cmd in NIGHTLY_RUNS
-                if not re.search(rf"^\s*(?:- )?run:\s*{re.escape(cmd)}\s*$", code, re.M)]
+    problems = missing_runs(code, NIGHTLY_RUNS, "the nightly run")
     if 'exit-code: "1"' not in code:
         problems.append("the nightly image scan no longer fails on a vulnerability")
     return problems
 
 
 def workflow_problems(text):
-    """ci.yml must run both halves, and no other test suite."""
+    """ci.yml must run both halves and the image checks, and no other test suite."""
     code = uncommented(text)
     problems = [f"ci.yml does not run `bat.py {mode}`" for mode in ("mobile", "backend")
                 if not re.search(rf"^\s*(?:- )?run:\s*python3 scripts/bat\.py {mode}\s*$", code, re.M)]
+    problems += missing_runs(code, IMAGE_RUNS, "ci.yml")
+    if 'exit-code: "1"' not in code:
+        problems.append("ci.yml's image scan no longer fails on a vulnerability")
     problems += [f"ci.yml runs another test suite on pull requests: `{m}`"
                  for m in re.findall(rf"(?<![\w-])(?:{OTHER_SUITES})", code)]
     return problems
@@ -342,12 +351,15 @@ def self_test():
     workflows = ROOT / ".github/workflows"
     failures = (list_problems() + workflow_problems((workflows / "ci.yml").read_text())
                 + nightly_problems((workflows / "full-suite.yml").read_text()))
-    good = "run: python3 scripts/bat.py mobile\nrun: python3 scripts/bat.py backend\n"
+    good = "".join(f"run: {cmd}\n" for cmd in (
+        "python3 scripts/bat.py mobile", "python3 scripts/bat.py backend", *IMAGE_RUNS)) + 'exit-code: "1"\n'
     for label, ok in (
         ("a complete workflow passes", not workflow_problems(good)),
         ("an echoed mention is not a run", workflow_problems(good.replace("run: python3", "run: echo # python3", 1))),
         ("an extra suite is noticed", all(workflow_problems(good + f"run: {cmd}\n") for cmd in (
             "pnpm run test:web", "pnpm run test:engine", "npx jest", "pnpm --filter web test", "pnpm run verify"))),
+        ("a dropped image check is noticed", len(workflow_problems(good.replace(IMAGE_RUNS[0], "true"))) == 1
+         and len(workflow_problems(good.replace('exit-code: "1"', 'exit-code: "0"'))) == 1),
         ("an emptied nightly is noticed", len(nightly_problems("run: true\n")) == len(NIGHTLY_RUNS) + 1),
         ("a test that did not run is missing", len(mobile_missing({"testResults": []})) == sum(map(len, MOBILE.values()))),
         ("a skipped Go test is not a pass", not backend_results(

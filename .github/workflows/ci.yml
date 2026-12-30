@@ -47,6 +47,9 @@ jobs:
       TEST_DATABASE_URL: postgres://vola:vola_test@localhost:5432/vola_test?sslmode=disable
     steps:
       - uses: actions/checkout@v7
+        # The parent commit too, to see what this change touches.
+        with:
+          fetch-depth: 2
 
       - uses: actions/setup-go@v7
         with:
@@ -149,7 +152,50 @@ jobs:
         working-directory: engine
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.7.0 ./...
 
-      # The Docker image is built and scanned nightly (full-suite.yml).
+      # The server image is built and scanned only when its inputs change, and
+      # every night in full-suite.yml, which explains each of the scans below.
+      - name: Did the server image change?
+        id: image
+        working-directory: .
+        # HEAD^1 is the base of a pull request's merge commit, and the previous
+        # commit after a squash merge. If the diff cannot be read, scan anyway.
+        run: |
+          inputs='^(backend/(Dockerfile|\.dockerignore|go\.mod|go\.sum)|scripts/(check-base-image-eol\.py|alpine-eol\.json)|\.github/workflows/ci\.yml)$'
+          if files=$(git diff --name-only HEAD^1 HEAD) && ! grep -qE "$inputs" <<<"$files"; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build Docker image
+        if: steps.image.outputs.changed == 'true'
+        id: docker_build
+        run: docker build -f Dockerfile -t vola-api:ci .
+
+      - name: Trivy report for the base-image EOL check (JSON)
+        if: steps.image.outputs.changed == 'true'
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: vola-api:ci
+          format: json
+          output: trivy-image.json
+          exit-code: "0"
+          scanners: vuln
+
+      - name: Base image is still a supported Alpine branch
+        if: steps.image.outputs.changed == 'true'
+        working-directory: .
+        run: python3 scripts/check-base-image-eol.py --from-scan trivy-image.json
+
+      - name: Container vulnerability scan (Trivy)
+        if: ${{ !cancelled() && steps.docker_build.outcome == 'success' }}
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: vola-api:ci
+          format: table
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "1"
 
   web:
     name: Web (Next.js)
