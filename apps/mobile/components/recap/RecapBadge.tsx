@@ -48,7 +48,7 @@ export function RecapBadge({ kind, size }: { kind: BadgeKind; size: number }) {
   );
 }
 
-const SIZE = [168, 104, 88, 88];
+const SIZE = [168, 92, 88, 88];
 
 export function BadgeWall({ badges, fixedText }: { badges: EarnedBadge[]; fixedText: boolean }) {
   const size = SIZE[badges.length - 1] ?? SIZE[SIZE.length - 1];

@@ -361,7 +361,7 @@ it.each([1, 2, 3, 4])('lays out %i earned badges, on screen and in the image', a
   const widths = kinds.map((kind) => drawn(`badge-${kind}`)!.props.width);
   expect(new Set(widths).size).toBe(1);
   expect(widths).toHaveLength(n);
-  expect(widths[0]).toBe([168, 104, 88, 88][n - 1]);
+  expect(widths[0]).toBe([168, 92, 88, 88][n - 1]);
   for (const kind of kinds) expect(image().getByTestId(`badge-${kind}`, hidden)).toBeTruthy();
   for (const text of image().getAllByText(/\S/, hidden)) {
     expect(text.props.allowFontScaling).toBe(false);
