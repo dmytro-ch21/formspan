@@ -41,11 +41,13 @@
 package objectstore
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"sort"
 	"strings"
@@ -153,6 +155,27 @@ func (s *Store) PresignDelete(key string, expires time.Duration, now time.Time) 
 //
 // Short by design at the call site: a leaked URL is a leaked photo until it
 // expires, and nothing about the read path benefits from a long life.
+// Delete removes one object, server-side. A missing object is success.
+func (s *Store) Delete(ctx context.Context, key string) error {
+	url, err := s.PresignDelete(key, time.Minute, time.Now())
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, url, nil)
+	if err != nil {
+		return err
+	}
+	res, err := (&http.Client{Timeout: 15 * time.Second}).Do(req)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	if res.StatusCode >= 300 && res.StatusCode != http.StatusNotFound {
+		return fmt.Errorf("objectstore: delete returned %d", res.StatusCode)
+	}
+	return nil
+}
+
 func (s *Store) PresignGet(key string, expires time.Duration, now time.Time) (string, error) {
 	if s == nil {
 		return "", ErrNotConfigured

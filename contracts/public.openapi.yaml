@@ -2677,6 +2677,23 @@ components:
             role `SessionMetrics.sample_count` already plays at the whole-
             session level.
 
+    AccountDeletion:
+      type: object
+      required: [pending, erased]
+      properties:
+        pending:
+          type: boolean
+        requested_at:
+          type: string
+          format: date-time
+        due_at:
+          type: string
+          format: date-time
+          description: When the data is erased if the request is not cancelled.
+        erased:
+          type: boolean
+          description: >
+            The data is gone and only the sign-in remains to be removed.
     Error:
       type: object
       required: [error]
@@ -7478,6 +7495,56 @@ components:
             $ref: "#/components/schemas/Error"
 
 paths:
+  /v1/account/deletion:
+    get:
+      summary: Whether the caller's account is waiting to be deleted
+      operationId: getAccountDeletion
+      responses:
+        "200":
+          description: The caller's deletion status; `pending` false if none.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AccountDeletion"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+    post:
+      summary: Delete the caller's account in 30 days
+      description: >
+        Schedules the erasure of everything stored under the caller's id, and
+        the removal of their sign-in. Until then the account is hidden from
+        other athletes and the request can be cancelled. Asking again keeps
+        the first date. Takes no body: it can only ever act on the caller.
+      operationId: requestAccountDeletion
+      responses:
+        "200":
+          description: The scheduled deletion.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AccountDeletion"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+    delete:
+      summary: Cancel the caller's pending account deletion
+      operationId: cancelAccountDeletion
+      responses:
+        "200":
+          description: Nothing is pending any more (also if nothing was).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AccountDeletion"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          description: >
+            The data has already been erased, so there is nothing to restore
+            (`already_exists`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
   /healthz:
     get:
       summary: Liveness check

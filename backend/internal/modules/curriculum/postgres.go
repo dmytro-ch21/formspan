@@ -31,7 +31,9 @@ func NewPostgresRepository(pool *pgxpool.Pool) *PostgresRepository {
 // same rule expressed twice is the shape that produced a cross-user
 // enumeration bug in two other modules here, each time by one query being
 // updated and the other not.
-const visibleTo = `(c.visibility = 'public' OR c.owner_user_id = $1)`
+// The public arm also hides what an account waiting to be deleted had
+// published (N600).
+const visibleTo = `((c.visibility = 'public' AND NOT EXISTS (SELECT 1 FROM account_deletions d WHERE d.user_id = c.owner_user_id)) OR c.owner_user_id = $1)`
 
 func (r *PostgresRepository) List(ctx context.Context, userID string) ([]Curriculum, error) {
 	rows, err := r.pool.Query(ctx, `

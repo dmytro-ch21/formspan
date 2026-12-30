@@ -126,6 +126,10 @@ MOBILE = {
 }
 
 BACKEND = {
+    'modules/account': [
+        'TestEveryPersonColumnIsErased',
+        'TestEraseRemovesEverythingOfTheirsAndNothingElse',
+    ],
     'modules/session': [
         'TestCreateAndGet_RecordsEveryMeasure',
         'TestSummarise_ExcludesWarmups',

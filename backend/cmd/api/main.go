@@ -19,6 +19,7 @@ import (
 	_ "time/tzdata"
 
 	"github.com/dmytro-ch21/vola/backend/internal/modules/accomplishment"
+	"github.com/dmytro-ch21/vola/backend/internal/modules/account"
 	"github.com/dmytro-ch21/vola/backend/internal/modules/activity"
 	"github.com/dmytro-ch21/vola/backend/internal/modules/biometric"
 	"github.com/dmytro-ch21/vola/backend/internal/modules/bjj"
@@ -334,6 +335,8 @@ func main() {
 	featureFlagHandler := featureflag.NewHandler(featureFlagRepo)
 	recapHandler := recap.NewHandler(recap.NewPostgresRepository(pool), featureFlagRepo)
 	recapReleaseHandler := recap.NewReleaseHandler(featureFlagRepo)
+	accountRepo := account.NewPostgresRepository(pool)
+	accountHandler := account.NewHandler(accountRepo)
 	activityHandler := activity.NewHandler(activity.NewPostgresRepository(pool))
 	exerciseRepo := exercise.NewPostgresRepository(pool)
 	exerciseHandler := exercise.NewHandler(exerciseRepo, os.Getenv("MEDIA_BASE_URL"))
@@ -877,6 +880,9 @@ func main() {
 	mux.Handle("GET /v1/shares/sent", verifier.RequireAuth(http.HandlerFunc(shareHandler.Sent)))
 	mux.Handle("POST /v1/shares/{id}/accept", verifier.RequireAuth(http.HandlerFunc(shareHandler.Accept)))
 	mux.Handle("DELETE /v1/shares/{id}", verifier.RequireAuth(http.HandlerFunc(shareHandler.Delete)))
+	mux.Handle("GET /v1/account/deletion", verifier.RequireAuth(http.HandlerFunc(accountHandler.Get)))
+	mux.Handle("POST /v1/account/deletion", verifier.RequireAuth(http.HandlerFunc(accountHandler.Request)))
+	mux.Handle("DELETE /v1/account/deletion", verifier.RequireAuth(http.HandlerFunc(accountHandler.Cancel)))
 	mux.Handle("GET /v1/profile", verifier.RequireAuth(http.HandlerFunc(profileHandler.Get)))
 	mux.Handle("POST /v1/profile", verifier.RequireAuth(http.HandlerFunc(profileHandler.Create)))
 	mux.Handle("PATCH /v1/profile", verifier.RequireAuth(http.HandlerFunc(profileHandler.Update)))
@@ -1047,6 +1053,17 @@ func main() {
 	// having to synthesize an OS signal.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	// N600: carry out deletions whose grace period has run out.
+	var deleteStored account.DeleteObject
+	if photoStore != nil {
+		deleteStored = photoStore.Delete
+	}
+	identity := account.NewClerk(os.Getenv("CLERK_SECRET_KEY"))
+	if identity == nil {
+		logger.Error("CLERK_SECRET_KEY is not set: deleted accounts will keep their sign-in")
+	}
+	go account.NewWorker(accountRepo, identity, deleteStored, logger).Run(ctx, time.Hour)
 
 	logger.Info("api listening", "port", port, "slow_request_ms", slowRequestAfter.Milliseconds())
 	if err := runUntilShutdown(ctx, srv, ln, shutdownTimeout, logger); err != nil {

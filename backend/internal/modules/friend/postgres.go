@@ -44,10 +44,16 @@ func NewPostgresRepository(pool *pgxpool.Pool) *PostgresRepository {
 // resolve turns a handle into a user id, matching the lookup endpoint's
 // semantics exactly: lower() so the expression index serves it, ErrNotFound
 // for anything absent.
+// An account waiting to be deleted is hidden from everyone else (N600). The
+// rows stay, so cancelling brings the friendships back as they were.
+func notLeaving(userID string) string {
+	return ` AND NOT EXISTS (SELECT 1 FROM account_deletions d WHERE d.user_id = ` + userID + `)`
+}
+
 func (r *PostgresRepository) resolve(ctx context.Context, username string) (string, error) {
 	var id string
 	err := r.pool.QueryRow(ctx,
-		`SELECT user_id FROM profiles WHERE lower(username) = lower($1)`, username).Scan(&id)
+		`SELECT user_id FROM profiles p WHERE lower(username) = lower($1)`+notLeaving("p.user_id"), username).Scan(&id)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return "", ErrNotFound
@@ -191,7 +197,8 @@ const cardSelect = `
 	SELECT p.user_id, COALESCE(p.username, ''), p.display_name, p.has_avatar, %s
 	FROM friendships f
 	JOIN profiles p ON p.user_id = CASE WHEN f.user_a = $1 THEN f.user_b ELSE f.user_a END
-	WHERE (f.user_a = $1 OR f.user_b = $1)`
+	WHERE (f.user_a = $1 OR f.user_b = $1)
+	  AND NOT EXISTS (SELECT 1 FROM account_deletions d WHERE d.user_id = p.user_id)`
 
 // setCardAvatar fills in c's AvatarKey from a raw user id, iff hasAvatar —
 // the same has_avatar-gated construction profile.GetByUsername uses, so a
@@ -297,7 +304,7 @@ func (r *PostgresRepository) FriendID(ctx context.Context, callerID, username st
 		  ON (f.user_a = LEAST(p.user_id, $1) AND f.user_b = GREATEST(p.user_id, $1))
 		WHERE lower(p.username) = lower($2)
 		  AND p.user_id <> $1
-		  AND f.status = 'accepted'`, callerID, username).Scan(&id)
+		  AND f.status = 'accepted'`+notLeaving("p.user_id"), callerID, username).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", false, nil
 	}
@@ -326,7 +333,7 @@ func (r *PostgresRepository) PendingCount(ctx context.Context, callerID string) 
 			SELECT 1 FROM friendships
 			WHERE (user_a = $1 OR user_b = $1)
 			  AND status = 'pending'
-			  AND requested_by <> $1
+			  AND requested_by <> $1`+notLeaving("requested_by")+`
 			LIMIT $2
 		) capped`, callerID, maxBadgeCount).Scan(&n)
 	if err != nil {
@@ -353,7 +360,7 @@ func (r *PostgresRepository) FriendIDs(ctx context.Context, callerID string) ([]
 		SELECT CASE WHEN user_a = $1 THEN user_b ELSE user_a END
 		FROM friendships
 		WHERE (user_a = $1 OR user_b = $1)
-		  AND status = 'accepted'
+		  AND status = 'accepted'`+notLeaving("CASE WHEN user_a = $1 THEN user_b ELSE user_a END")+`
 		ORDER BY accepted_at DESC
 		LIMIT 500`, callerID)
 	if err != nil {
