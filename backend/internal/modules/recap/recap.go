@@ -16,6 +16,11 @@ const (
 	// FlagKey gates the whole endpoint. A missing flag reads as off.
 	FlagKey = "year_recap"
 
+	// FirstYear is the first year there is a recap for. The phone asks for last
+	// year from 1 January on and all year long, so without a floor imported or
+	// backdated 2025 workouts would make a 2025 recap the moment the flag is on.
+	FirstYear = 2026
+
 	// minSessions is the fewest sessions that make a recap at all. Under it
 	// there is nothing to show, and nothing says so to the athlete.
 	minSessions = 3

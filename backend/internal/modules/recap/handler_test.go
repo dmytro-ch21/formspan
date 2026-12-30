@@ -72,6 +72,7 @@ func TestGet(t *testing.T) {
 	}{
 		{"ready", "2026", "?tz=Europe/Berlin", flag{on: true}, newYear, three, 200},
 		{"flag off", "2026", "?tz=Europe/Berlin", flag{}, newYear, three, 404},
+		{"before the first recap year", "2025", "?tz=Europe/Berlin", flag{on: true}, newYear, three, 404},
 		{"year not over there", "2026", "?tz=Europe/Berlin", flag{on: true}, eve, three, 404},
 		// The same instant is already the new year in Auckland.
 		{"year over in Auckland", "2026", "?tz=Pacific/Auckland", flag{on: true}, eve, three, 200},
