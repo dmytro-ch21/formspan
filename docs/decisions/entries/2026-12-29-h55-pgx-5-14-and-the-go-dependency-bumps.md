@@ -37,3 +37,7 @@ would have paid a daily estimate for our rate limit (F16). `newOpenAI` sets the
 
 anthropic-sdk-go (the non-default provider) now also retries a 200 whose body
 drops part-way, so one call can be billed up to three times. Left as is.
+
+**otel is at 1.47.0, above what anything requires.** The new anthropic-sdk-go
+imports the tracing API, which made 1.44.0 reachable and govulncheck flag it
+(GO-2026-6974). Nothing registers a tracer provider.
