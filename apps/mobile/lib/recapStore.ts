@@ -55,6 +55,36 @@ export function recapYear(now: Date = new Date()): number {
   return now.getFullYear() - 1;
 }
 
+/**
+ * The recap to show today: this year's if it has been opened early (N601),
+ * otherwise the finished year's.
+ */
+export async function readShownRecap(
+  userID: string,
+  now: Date = new Date(),
+): Promise<StoredRecap & { year: number }> {
+  const current = now.getFullYear();
+  const early = await readRecap(userID, current, now);
+  if (early.recap) return { ...early, year: current };
+  return { ...(await readRecap(userID, recapYear(now), now)), year: recapYear(now) };
+}
+
+/** Asks the server about this year first, then the finished one. */
+export async function refreshShownRecap(
+  userID: string,
+  tz: string,
+  getToken: TokenGetter,
+  now: Date = new Date(),
+): Promise<'fresh' | 'none' | 'failed'> {
+  // One token for both requests: asking again after the first could hand back
+  // another athlete's, if the account changed while it was in flight.
+  let token: ReturnType<TokenGetter> | undefined;
+  const once: TokenGetter = () => (token ??= getToken());
+  const early = await refreshRecap(userID, now.getFullYear(), tz, once);
+  if (early === 'fresh') return early;
+  return refreshRecap(userID, recapYear(now), tz, once);
+}
+
 /** Guards the render against a payload this build cannot draw. */
 function parse(payload: string | null): Recap | null {
   if (!payload) return null;
@@ -66,7 +96,11 @@ function parse(payload: string | null): Recap | null {
   }
 }
 
-export async function readRecap(userID: string, year: number): Promise<StoredRecap> {
+export async function readRecap(
+  userID: string,
+  year: number,
+  now: Date = new Date(),
+): Promise<StoredRecap> {
   const db = await getDb();
   const row = await db.getFirstAsync<{
     payload: string | null;
@@ -79,7 +113,9 @@ export async function readRecap(userID: string, year: number): Promise<StoredRec
   );
   return {
     recap: parse(row?.payload ?? null),
-    dismissed: row?.dismissed === 1,
+    // 2 is a dismissal made while the year was still running (N601): it does
+    // not hide the announcement once the year has ended.
+    dismissed: row?.dismissed === 1 || (row?.dismissed === 2 && year === now.getFullYear()),
     fetchedAt: row?.fetched_at ?? null,
   };
 }
@@ -142,10 +178,15 @@ export async function refreshRecap(
   }
 }
 
-export async function dismissRecap(userID: string, year: number): Promise<void> {
+export async function dismissRecap(
+  userID: string,
+  year: number,
+  now: Date = new Date(),
+): Promise<void> {
   const db = await getDb();
   await db.runAsync(
-    'UPDATE recap_cache SET dismissed = 1 WHERE user_id = ? AND year = ?',
+    'UPDATE recap_cache SET dismissed = ? WHERE user_id = ? AND year = ?',
+    year === now.getFullYear() ? 2 : 1,
     userID,
     year,
   );

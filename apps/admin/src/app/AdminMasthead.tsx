@@ -37,6 +37,7 @@ const SECTIONS = [
   { key: "content", href: "/content", label: "Techniques" },
   { key: "exercises", href: "/content/exercises", label: "Exercises" },
   { key: "health", href: "/health", label: "Health" },
+  { key: "recap", href: "/recap", label: "Recap" },
 ] as const;
 
 export type ConsoleSection = (typeof SECTIONS)[number]["key"];

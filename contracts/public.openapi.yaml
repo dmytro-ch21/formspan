@@ -37,6 +37,15 @@ components:
       description: Clerk-issued session token, verified server-side via Clerk's JWKS.
 
   schemas:
+    RecapRelease:
+      type: object
+      required: [state, year]
+      properties:
+        state: { type: string, enum: ["off", scheduled, live] }
+        year:
+          type: integer
+          description: The year `live` opens early, the current UTC year.
+
     Recap:
       type: object
       required: [year, from, to, edition, ridge, totals, mat, iron, game, promotion, badges]
@@ -14874,8 +14883,9 @@ paths:
 
 
         **404 means there is no recap**, whether the `year_recap` flag is off,
-        the year has not finished in `tz`, it is before 2026 (the first year
-        with a recap), or it holds fewer than three ended sessions. It carries no bodyweight, nutrition, heart-rate, note or
+        the year has not finished in `tz` and an admin has not opened it early
+        (PUT /admin/recap), it is before 2026 (the first year with a recap), or
+        it holds fewer than three ended sessions. It carries no bodyweight, nutrition, heart-rate, note or
         location field.
       tags: [Recaps]
       parameters:
@@ -14897,6 +14907,41 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
+
+  /admin/recap:
+    get:
+      operationId: getRecapRelease
+      summary: Whether the year recap is off, scheduled or live
+      tags: [Recaps]
+      responses:
+        "200":
+          description: The current choice.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RecapRelease" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    put:
+      operationId: setRecapRelease
+      summary: Turn the year recap off, leave it to open on 1 January, or open it now
+      description: >
+        `live` opens the running year only, so the choice does not carry into
+        the next one. `year` must be the current UTC year.
+      tags: [Recaps]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RecapRelease" }
+      responses:
+        "200":
+          description: The choice as saved.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RecapRelease" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
 
   /trackers:
     get:

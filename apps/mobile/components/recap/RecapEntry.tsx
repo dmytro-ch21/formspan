@@ -19,9 +19,8 @@ import { useAccent } from '@/lib/AccentProvider';
 import { localZone } from '@/lib/history';
 import {
   dismissRecap,
-  readRecap,
-  recapYear,
-  refreshRecap,
+  readShownRecap,
+  refreshShownRecap,
   type StoredRecap,
 } from '@/lib/recapStore';
 import { useAuthToken } from '@/lib/useAuthToken';
@@ -33,26 +32,25 @@ export function RecapEntry({ dismissable = false }: { dismissable?: boolean }) {
   const getToken = useAuthToken();
   const router = useRouter();
   const accent = useAccent();
-  const year = recapYear();
   // Carries the athlete it was read for, so an account switch shows nothing
   // rather than the previous athlete's card for one frame.
-  const [state, setState] = useState<(StoredRecap & { userId: string }) | null>(null);
+  const [state, setState] = useState<(StoredRecap & { userId: string; year: number }) | null>(null);
 
   useFocusEffect(
     useCallback(() => {
       if (!userId) return;
       let alive = true;
       const show = async () => {
-        const stored = await readRecap(userId, year);
+        const stored = await readShownRecap(userId);
         if (alive) setState({ ...stored, userId });
       };
       // Kept answer first, then the server's.
       show()
         .then(async () => {
           // These screens are focused all day; asking once an hour is enough.
-          const { fetchedAt } = await readRecap(userId, year);
+          const { fetchedAt } = await readShownRecap(userId);
           if (fetchedAt && Date.now() - Date.parse(fetchedAt) < RECHECK_MS) return;
-          await refreshRecap(userId, year, localZone(), getToken);
+          await refreshShownRecap(userId, localZone(), getToken);
           await show();
         })
         // A card that cannot be read is not shown; nothing else depends on it.
@@ -60,11 +58,12 @@ export function RecapEntry({ dismissable = false }: { dismissable?: boolean }) {
       return () => {
         alive = false;
       };
-    }, [userId, getToken, year]),
+    }, [userId, getToken]),
   );
 
   if (!state || state.userId !== userId || !state.recap) return null;
   if (dismissable && state.dismissed) return null;
+  const { year } = state;
 
   return (
     <View style={[styles.card, { borderColor: accent.ink }]}>

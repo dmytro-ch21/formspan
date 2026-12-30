@@ -7,8 +7,10 @@ import {
   countUnsyncedForRecap,
   dismissRecap,
   readRecap,
+  readShownRecap,
   recapYear,
   refreshRecap,
+  refreshShownRecap,
   type Recap,
 } from '../recapStore';
 import { migratedFixture, type FixtureDb } from './support/sqlite';
@@ -123,4 +125,57 @@ it('counts only the sessions this recap could be missing', async () => {
   add('another-athlete', { user_id: 'b' });
   add('not-a-recap-sport', { sport: 'mobility' });
   expect(await countUnsyncedForRecap('a', 2026)).toBe(1);
+});
+
+describe('a year opened before it ends', () => {
+  const december = new Date(2026, 11, 20);
+  const notFound = () => Promise.reject(new ApiError('no recap', 'not_found', 404));
+  const shown = () => readShownRecap('a', december);
+  const ask = () => refreshShownRecap('a', 'Europe/Berlin', getToken, december);
+
+  it('shows this year when the server has it, without asking for last year', async () => {
+    mockApi.mockResolvedValue(recap);
+    expect(await ask()).toBe('fresh');
+    expect(mockApi).toHaveBeenCalledTimes(1);
+    expect(await shown()).toMatchObject({ year: 2026, recap });
+  });
+
+  it('falls back to the finished year, and drops this one once it is closed again', async () => {
+    mockApi.mockResolvedValue(recap);
+    await ask();
+    const last = { ...recap, year: 2025 };
+    mockApi.mockImplementation((...a: unknown[]) =>
+      String(a[1]).startsWith('/recaps/2026') ? notFound() : Promise.resolve(last),
+    );
+    await ask();
+    expect(await shown()).toMatchObject({ year: 2025, recap: last });
+  });
+
+  it('still asks for the finished year when this year’s request fails', async () => {
+    mockApi.mockImplementation((...a: unknown[]) =>
+      String(a[1]).startsWith('/recaps/2026') ? Promise.reject(new Error('500')) : Promise.resolve({ ...recap, year: 2025 }),
+    );
+    expect(await ask()).toBe('fresh');
+    expect(await shown()).toMatchObject({ year: 2025 });
+  });
+
+  // Waving away the December preview must not hide January's announcement.
+  it('announces the finished year again after an early dismissal', async () => {
+    mockApi.mockResolvedValue(recap);
+    await ask();
+    await dismissRecap('a', 2026, december);
+    expect((await shown()).dismissed).toBe(true);
+    const january = new Date(2027, 0, 2);
+    expect(await readShownRecap('a', january)).toMatchObject({ year: 2026, dismissed: false });
+    await dismissRecap('a', 2026, january);
+    expect((await readShownRecap('a', january)).dismissed).toBe(true);
+  });
+
+  it('keeps showing what it had when there is no signal', async () => {
+    mockApi.mockResolvedValue(recap);
+    await ask();
+    mockApi.mockRejectedValue(new Error('offline'));
+    expect(await ask()).toBe('failed');
+    expect(await shown()).toMatchObject({ year: 2026, recap });
+  });
 });

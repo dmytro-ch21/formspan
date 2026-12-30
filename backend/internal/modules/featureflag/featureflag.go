@@ -6,11 +6,9 @@
 // in-development feature) and apply to every caller the same way.
 //
 // Global boolean flags only, no percentage rollout or per-user targeting —
-// add that if a real use case shows up. Read-only for now: there's no
-// write endpoint yet, flags are toggled via direct SQL until there's an
-// actual reason (an admin-console screen, more than a handful of changes
-// a month) to justify a backend admin-authorization concept and a write
-// path.
+// add that if a real use case shows up. There is no general write endpoint: a
+// switch is changed by SQL, by a migration, or by a module's own admin route
+// (the year recap's, internal/modules/recap/release.go).
 package featureflag
 
 import (
@@ -23,6 +21,13 @@ type Flag struct {
 	Enabled     bool      `json:"enabled"`
 	Description string    `json:"description"`
 	UpdatedAt   time.Time `json:"updated_at"`
+}
+
+// Change is one switch to write. Description is kept only when the switch is new.
+type Change struct {
+	Key         string
+	Enabled     bool
+	Description string
 }
 
 type Repository interface {

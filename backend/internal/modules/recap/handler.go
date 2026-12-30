@@ -26,7 +26,8 @@ func NewHandler(repo Repository, flags Flags) *Handler {
 	return &Handler{repo: repo, flags: flags, now: time.Now}
 }
 
-// Get returns the caller's recap for a finished year.
+// Get returns the caller's recap for a finished year, or for the running one
+// once an admin has opened it.
 //
 // "There is no recap" is one answer, 404, whether the feature is off, the year
 // has not finished where the athlete is, or there is too little to show. A
@@ -61,9 +62,24 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 	}
 
 	end := time.Date(year+1, 1, 1, 0, 0, 0, 0, loc)
-	if year < FirstYear || h.now().Before(end) {
+	if year < FirstYear {
 		notFound(w)
 		return
+	}
+	if h.now().Before(end) {
+		// An admin may open the year that is running (release.go). One that has
+		// not started yet has nothing to open.
+		early := false
+		if year <= h.now().In(loc).Year() {
+			if early, err = h.flags.Enabled(r.Context(), EarlyKey(year)); err != nil {
+				apihttp.WriteInternal(w, r, "recap", err)
+				return
+			}
+		}
+		if !early {
+			notFound(w)
+			return
+		}
 	}
 	start := time.Date(year, 1, 1, 0, 0, 0, 0, loc)
 	sessions, err := h.repo.EndedSessions(r.Context(), claims.UserID, start, end)

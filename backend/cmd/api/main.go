@@ -333,6 +333,7 @@ func main() {
 	featureFlagRepo := featureflag.NewPostgresRepository(pool)
 	featureFlagHandler := featureflag.NewHandler(featureFlagRepo)
 	recapHandler := recap.NewHandler(recap.NewPostgresRepository(pool), featureFlagRepo)
+	recapReleaseHandler := recap.NewReleaseHandler(featureFlagRepo)
 	activityHandler := activity.NewHandler(activity.NewPostgresRepository(pool))
 	exerciseRepo := exercise.NewPostgresRepository(pool)
 	exerciseHandler := exercise.NewHandler(exerciseRepo, os.Getenv("MEDIA_BASE_URL"))
@@ -753,6 +754,9 @@ func main() {
 
 	// The year recap (N588): the caller's own finished year, behind a flag.
 	mux.Handle("GET /v1/recaps/{year}", verifier.RequireAuth(http.HandlerFunc(recapHandler.Get)))
+	// The admin console's switch for it (N601).
+	mux.Handle("GET /v1/admin/recap", verifier.RequireAdmin(http.HandlerFunc(recapReleaseHandler.Get)))
+	mux.Handle("PUT /v1/admin/recap", verifier.RequireAdmin(http.HandlerFunc(recapReleaseHandler.Put)))
 
 	// The competitive record: what you entered, in which division, and how it
 	// went.

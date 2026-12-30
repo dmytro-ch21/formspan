@@ -705,3 +705,16 @@ export async function updateExercise(id: string, body: ExerciseWrite): Promise<E
   );
   return data.exercise;
 }
+
+export type RecapReleaseState = "off" | "scheduled" | "live";
+
+/** Whether the year recap is open, and the year "live" would open early. */
+export type RecapRelease = { state: RecapReleaseState; year: number };
+
+export async function getRecapRelease(): Promise<RecapRelease> {
+  return adminFetch<RecapRelease>("/admin/recap");
+}
+
+export async function setRecapRelease(release: RecapRelease): Promise<RecapRelease> {
+  return adminFetch<RecapRelease>("/admin/recap", { method: "PUT", body: release });
+}

@@ -57,3 +57,23 @@ func (r *PostgresRepository) List(ctx context.Context) ([]Flag, error) {
 	}
 	return flags, nil
 }
+
+// Set writes several switches in one statement, so all of them change or none
+// does. The keys must differ.
+func (r *PostgresRepository) Set(ctx context.Context, changes ...Change) error {
+	keys := make([]string, len(changes))
+	enabled := make([]bool, len(changes))
+	descriptions := make([]string, len(changes))
+	for i, c := range changes {
+		keys[i], enabled[i], descriptions[i] = c.Key, c.Enabled, c.Description
+	}
+	_, err := r.pool.Exec(ctx, `
+		INSERT INTO feature_flags (key, enabled, description)
+		SELECT * FROM unnest($1::text[], $2::boolean[], $3::text[])
+		ON CONFLICT (key) DO UPDATE SET enabled = EXCLUDED.enabled, updated_at = now()`,
+		keys, enabled, descriptions)
+	if err != nil {
+		return fmt.Errorf("featureflag: set %v: %w", keys, err)
+	}
+	return nil
+}
