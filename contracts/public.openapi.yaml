@@ -14822,8 +14822,8 @@ paths:
 
 
         **404 means there is no recap**, whether the `year_recap` flag is off,
-        the year has not finished in `tz`, or it holds fewer than three ended
-        sessions. It carries no bodyweight, nutrition, heart-rate, note or
+        the year has not finished in `tz`, it is before 2026 (the first year
+        with a recap), or it holds fewer than three ended sessions. It carries no bodyweight, nutrition, heart-rate, note or
         location field.
       tags: [Recaps]
       parameters:

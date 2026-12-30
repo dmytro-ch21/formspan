@@ -25551,7 +25551,8 @@ and an iPad run will pass them vacuously.
   6+ weeks returns `edition: full`, one entry per week and a shape name.
 - **Edge cases** — 0 to 2 sessions: 404. 3 to 11, or under 6 active weeks:
   `trailhead`. A session left running 7 hours counts 6. An unfinished session
-  is ignored. Before 1 January in `tz`: 404.
+  is ignored. Before 1 January in `tz`: 404. Any year before 2026: 404, even
+  with plenty of sessions.
 - **Auth** — signed out: 401. Another athlete's sessions never change the
   answer. Flag off: 404 even with data.
 

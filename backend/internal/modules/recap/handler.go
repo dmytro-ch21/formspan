@@ -61,7 +61,7 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 	}
 
 	end := time.Date(year+1, 1, 1, 0, 0, 0, 0, loc)
-	if h.now().Before(end) {
+	if year < FirstYear || h.now().Before(end) {
 		notFound(w)
 		return
 	}

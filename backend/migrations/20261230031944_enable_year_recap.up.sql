@@ -1,5 +1,6 @@
--- N588 (#1317): turn the year recap on. GET /v1/recaps/{year} still answers 404
--- until that year is over, so nothing shows before 1 January.
+-- N588 (#1317): turn the year recap on. GET /v1/recaps/{year} answers 404 until
+-- that year is over and for any year before 2026, so nothing shows before
+-- 1 January 2027.
 --
 -- A migration runs everywhere it is applied, not only on staging. To turn the
 -- recap off again, set enabled = FALSE on this row.
