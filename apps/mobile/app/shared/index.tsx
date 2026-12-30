@@ -268,8 +268,8 @@ export default function SharedScreen() {
       );
       if (accepted.length > 0) {
         playSound('success');
-        const food = inbox.some(
-          (c) => accepted.includes(c.id) && c.resource_type.startsWith('nutrition_'),
+        const food = accepted.some(({ id }) =>
+          inbox.find((c) => c.id === id)?.resource_type.startsWith('nutrition_'),
         );
         if (food) await foodNotPulledYet();
         requestSync('share-accepted');
