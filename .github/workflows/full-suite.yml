@@ -29,9 +29,12 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm run test:mobile
       - run: pnpm run test:web
+        if: ${{ !cancelled() }}
       - run: pnpm run test:admin
+        if: ${{ !cancelled() }}
       - name: Tests that depend on what day it is (clock shift)
         run: pnpm run check:test-clock
+        if: ${{ !cancelled() }}
 
   backend:
     name: Every backend and engine test
@@ -63,7 +66,8 @@ jobs:
       - run: go run ./cmd/migrate up
         working-directory: backend
       - run: python3 scripts/check-api-tests.py --mode all
-      - run: go test -timeout 3m ./...
+      - run: go test -count=1 -timeout 3m ./...
+        if: ${{ !cancelled() }}
         working-directory: engine
 
   report:

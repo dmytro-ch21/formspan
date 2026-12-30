@@ -61,6 +61,7 @@ MOBILE = {
         'leaves the row dirty when an edit lands mid-push',
     ],
     'gripPush': [
+        'carries the repair into the sets push that follows',
         'does not mark the row clean when an edit landed during a SUCCESSFUL push',
     ],
     'historyBackfill': [
@@ -75,6 +76,15 @@ MOBILE = {
         'a fresh install ends up at the current schema version',
         're-running migrate on the SAME database is idempotent',
         'upgrades a v7-shaped database by adding the ownership columns',
+    ],
+    'bjjPush': [
+        'finishes the session BEFORE pushing the reflection',
+    ],
+    'tombstonePush': [
+        'deletes on the server, then locally, for a synced session',
+    ],
+    'pullClobber': [
+        "REFUSES the server's copy over an unsent edit",
     ],
     'sessionSummary': [
         'a lift reads duration, sets and tonnage',
@@ -130,11 +140,15 @@ BACKEND = {
         'TestProgressV2_GoldenSquat_NeverInventsASetThatWasNeverPerformed',
         'TestProgress_UnknownEffortNeverAddsLoad',
     ],
+    'modules/feed': [
+        'TestAFriendWhoNeverOptedInIsInvisible',
+    ],
     'modules/workout': [
         'TestCreate_IsIdempotentForSameOwner',
         'TestWrites_AreOwnerOnly',
     ],
     'modules/nutrition': [
+        'TestTheGuardsEachBlockOnTheirOwn',
         'TestSaveEntryIsAnUpsertOnTheClientID',
         'TestOneAthletesEvidenceIsNeverAnothers',
         'TestReorderingAnotherAthletesEntryIsNotFound',
@@ -215,7 +229,12 @@ def mobile():
             print("bat: jest wrote no report")
             return code or 1
         report = json.loads(out.read_text())
-    return verdict("phone", code, mobile_missing(report), report["numPassedTests"])
+    ran, listed = report["numPassedTests"], sum(map(len, MOBILE.values()))
+    # `-t` matches the end of a name, so another test can match a listed one.
+    if ran > listed:
+        print(f"bat: {ran} tests ran for {listed} listed; a new test's name ends like a listed one")
+        code = code or 1
+    return verdict("phone", code, mobile_missing(report), ran)
 
 
 def backend_results(lines):
@@ -247,7 +266,8 @@ def backend():
     # packages would otherwise run twice and count past the cap.
     for pkg, tests in BACKEND.items():
         run = subprocess.run(
-            ["go", "test", "-p", "1", "-timeout", "3m", "-json", "-run", f"^({'|'.join(tests)})$", f"./internal/{pkg}"],
+            # -count=1: a cached result ignores the database and the API spec.
+            ["go", "test", "-count=1", "-p", "1", "-timeout", "3m", "-json", "-run", f"^({'|'.join(tests)})$", f"./internal/{pkg}"],
             cwd=ROOT / "backend", capture_output=True, text=True,
             env={**os.environ, "REQUIRE_TEST_DATABASE": "1"})
         lines += run.stdout.splitlines(keepends=True)
@@ -284,23 +304,45 @@ def list_problems():
     return problems
 
 
+def uncommented(text):
+    return "\n".join(line for line in text.split("\n") if not line.lstrip().startswith("#"))
+
+
+# What the nightly run has to run, since pull requests no longer do.
+NIGHTLY_RUNS = ("pnpm run test:mobile", "pnpm run test:web", "pnpm run test:admin",
+                "pnpm run check:test-clock", "python3 scripts/check-api-tests.py --mode all",
+                "go test -count=1 -timeout 3m ./...")
+OTHER_SUITES = (r"go test|test:(?:web|admin|mobile|engine|contract|api[\w:]*)|check-api-tests\.py --mode \w+"
+                r"|(?:npx|exec) (?:jest|vitest)|pnpm (?:--filter \S+|--dir \S+) test|pnpm(?: run)? verify(?![\w:])")
+
+
+def nightly_problems(text):
+    code = uncommented(text)
+    return [f"the nightly run no longer runs `{cmd}`" for cmd in NIGHTLY_RUNS
+            if not re.search(rf"^\s*(?:- )?run:\s*{re.escape(cmd)}\s*$", code, re.M)]
+
+
 def workflow_problems(text):
     """ci.yml must run both halves, and no other test suite."""
-    code = "\n".join(line for line in text.split("\n") if not line.lstrip().startswith("#"))
+    code = uncommented(text)
     problems = [f"ci.yml does not run `bat.py {mode}`" for mode in ("mobile", "backend")
-                if not re.search(rf"^[^#\n]*scripts/bat\.py {mode}\s*$", code, re.M)]
-    problems += [f"ci.yml runs another test suite on pull requests: `{m}`" for m in
-                 re.findall(r"\b(go test|test:(?:web|admin|mobile|api[\w:]*)|check-api-tests\.py --mode \w+)\b", code)]
+                if not re.search(rf"^\s*(?:- )?run:\s*python3 scripts/bat\.py {mode}\s*$", code, re.M)]
+    problems += [f"ci.yml runs another test suite on pull requests: `{m}`"
+                 for m in re.findall(rf"(?<![\w-])(?:{OTHER_SUITES})", code)]
     return problems
 
 
 def self_test():
-    failures = list_problems() + workflow_problems((ROOT / ".github/workflows/ci.yml").read_text())
+    workflows = ROOT / ".github/workflows"
+    failures = (list_problems() + workflow_problems((workflows / "ci.yml").read_text())
+                + nightly_problems((workflows / "full-suite.yml").read_text()))
     good = "run: python3 scripts/bat.py mobile\nrun: python3 scripts/bat.py backend\n"
     for label, ok in (
         ("a complete workflow passes", not workflow_problems(good)),
         ("an echoed mention is not a run", workflow_problems(good.replace("run: python3", "run: echo # python3", 1))),
-        ("an extra suite is noticed", workflow_problems(good + "run: pnpm run test:web\n")),
+        ("an extra suite is noticed", all(workflow_problems(good + f"run: {cmd}\n") for cmd in (
+            "pnpm run test:web", "pnpm run test:engine", "npx jest", "pnpm --filter web test", "pnpm run verify"))),
+        ("an emptied nightly is noticed", len(nightly_problems("run: true\n")) == len(NIGHTLY_RUNS)),
         ("a test that did not run is missing", len(mobile_missing({"testResults": []})) == sum(map(len, MOBILE.values()))),
         ("a skipped Go test is not a pass", not backend_results(
             ['{"Action":"skip","Package":"' + MODULE + 'contract","Test":"TestX"}\n'])[0]),
