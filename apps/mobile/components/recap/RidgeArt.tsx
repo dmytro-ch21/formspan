@@ -21,6 +21,9 @@ import { monthShort } from '@/lib/recapStory';
 
 const LABEL: Record<RidgeSport, string> = { bjj: 'Mat', strength: 'Bar', running: 'Road' };
 const SIZE = { width: 360, rise: 260, ground: 40 };
+const MARK_RADIUS = 6;
+// Its radius and a little for the outline.
+const MARK_ROOM = MARK_RADIUS + 2;
 /** Closer than this, two month names run into each other. */
 const LABEL_GAP = 40;
 
@@ -33,6 +36,7 @@ export function RidgeArt({
   markDay,
   rise = SIZE.rise,
   ground = SIZE.ground,
+  fixedText = false,
 }: {
   weeks: RecapWeek[];
   markPeak?: boolean;
@@ -45,11 +49,16 @@ export function RidgeArt({
   markDay?: string;
   rise?: number;
   ground?: number;
+  /** For an exported image, which must not grow with the phone's text size. */
+  fixedText?: boolean;
 }) {
   const shape = ridge(weeks, { width: SIZE.width, rise, ground });
   if (!shape) return null;
   const colors = ridgeColors(isMono);
   const marked = markPeak ? shape.peak : markDay ? columnOn(shape.columns, markDay) : undefined;
+  // The biggest week reaches the top of the drawing, so a dot on it needs room
+  // above or its upper half is cut off.
+  const headroom = marked ? MARK_ROOM : 0;
   const present = RIDGE_LAYERS.filter((s) => weeks.some((w) => w[`${s}_min`] > 0));
   // With none of the lit sport to draw, greying the rest would leave nothing
   // to see.
@@ -68,9 +77,12 @@ export function RidgeArt({
     // The card's sentence says all of this; the drawing is not read out.
     <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
       <Svg
+        testID="ridge-svg"
         width="100%"
-        viewBox={`0 0 ${shape.width} ${shape.height}`}
-        style={{ aspectRatio: shape.width / shape.height }}
+        // The sides too: in a long year the first and last weeks are closer to
+        // the edge than the dot is wide.
+        viewBox={`${-headroom} ${-headroom} ${shape.width + 2 * headroom} ${shape.height + headroom}`}
+        style={{ aspectRatio: (shape.width + 2 * headroom) / (shape.height + headroom) }}
       >
         <Rect
           x={0}
@@ -109,7 +121,7 @@ export function RidgeArt({
             testID="ridge-mark"
             cx={marked.x}
             cy={marked.y}
-            r={6}
+            r={MARK_RADIUS}
             fill={vola.text}
             stroke={vola.bg}
           />
@@ -121,11 +133,12 @@ export function RidgeArt({
             <Text
               key={c.start}
               maxFontSizeMultiplier={1.3}
+              allowFontScaling={!fixedText}
               style={[
                 Typography.meta,
                 {
                   position: 'absolute',
-                  left: `${Math.min(92, (c.x / shape.width) * 100 - 3)}%`,
+                  left: `${Math.min(92, ((c.x + headroom) / (shape.width + 2 * headroom)) * 100 - 3)}%`,
                   color: vola.textMuted,
                 },
               ]}
@@ -147,7 +160,9 @@ export function RidgeArt({
         {(silhouette || lit ? [] : present).map((s) => (
           <View key={s} style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
             <View style={{ width: 10, height: 10, backgroundColor: colors[s] }} />
-            <Text style={[Typography.meta, { color: vola.textMuted }]}>{LABEL[s]}</Text>
+            <Text allowFontScaling={!fixedText} style={[Typography.meta, { color: vola.textMuted }]}>
+              {LABEL[s]}
+            </Text>
           </View>
         ))}
       </View>

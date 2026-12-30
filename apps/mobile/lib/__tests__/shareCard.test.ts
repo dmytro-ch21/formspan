@@ -159,6 +159,25 @@ describe('shareCard', () => {
  * this suite can validate on its own. Acceptance criterion 2's device pass
  * is what that number answers to.
  */
+describe('shareCard — a story-shaped card', () => {
+  it('captures 1080 wide by the height asked for, under its own title', async () => {
+    jest.useFakeTimers();
+    const { captureRef } = jest.requireMock('react-native-view-shot');
+    const Sharing = jest.requireMock('expo-sharing');
+    captureRef.mockReset().mockResolvedValue('file:///tmp/story.png');
+    Sharing.shareAsync.mockClear();
+
+    await shareCard({ current: {} } as never, { height: 1920, dialogTitle: 'Share your year' });
+
+    const opts = captureRef.mock.calls[0][1];
+    const scale = PixelRatio.get();
+    expect([opts.width * scale, opts.height * scale]).toEqual([1080, 1920]);
+    expect(Sharing.shareAsync.mock.calls[0][1].dialogTitle).toBe('Share your year');
+    jest.runAllTimers();
+    jest.useRealTimers();
+  });
+});
+
 describe('shareCard — temp file release', () => {
   const uri = 'file:///tmp/card.png';
 
