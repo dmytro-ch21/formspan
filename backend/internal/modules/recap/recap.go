@@ -46,10 +46,18 @@ type Session struct {
 	EndedAt   time.Time
 }
 
+// duration is how long the session counts for.
+func (s Session) duration() time.Duration {
+	return min(max(s.EndedAt.Sub(s.StartedAt), 0), maxSession)
+}
+
 type Repository interface {
 	// EndedSessions returns the user's ended strength, BJJ and running
 	// sessions that started in [from, to).
 	EndedSessions(ctx context.Context, userID string, from, to time.Time) ([]Session, error)
+	// Facts reads what the cards need: sets and tags from the user's ended
+	// sessions in [from, to), and a promotion dated in the calendar year.
+	Facts(ctx context.Context, userID string, year int, from, to time.Time) (Facts, error)
 }
 
 // Recap is the wire shape. Dates are calendar days in the athlete's zone.
@@ -60,6 +68,11 @@ type Recap struct {
 	Edition string `json:"edition"`
 	Ridge   Ridge  `json:"ridge"`
 	Totals  Totals `json:"totals"`
+	// A nil card is one there is not enough logged for.
+	Mat       *Mat       `json:"mat"`
+	Iron      *Iron      `json:"iron"`
+	Game      *Game      `json:"game"`
+	Promotion *Promotion `json:"promotion"`
 }
 
 type Ridge struct {
@@ -121,7 +134,7 @@ func Build(year int, loc *time.Location, sessions []Session) (*Recap, bool) {
 			w = &sports{}
 			weeks[monday(day)] = w
 		}
-		d := min(max(s.EndedAt.Sub(s.StartedAt), 0), maxSession)
+		d := s.duration()
 		switch s.Sport {
 		case "bjj":
 			w.bjj += d

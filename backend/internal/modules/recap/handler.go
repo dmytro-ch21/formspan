@@ -65,8 +65,8 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 		notFound(w)
 		return
 	}
-	sessions, err := h.repo.EndedSessions(r.Context(), claims.UserID,
-		time.Date(year, 1, 1, 0, 0, 0, 0, loc), end)
+	start := time.Date(year, 1, 1, 0, 0, 0, 0, loc)
+	sessions, err := h.repo.EndedSessions(r.Context(), claims.UserID, start, end)
 	if err != nil {
 		apihttp.WriteInternal(w, r, "recap", err)
 		return
@@ -76,6 +76,12 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 		notFound(w)
 		return
 	}
+	facts, err := h.repo.Facts(r.Context(), claims.UserID, year, start, end)
+	if err != nil {
+		apihttp.WriteInternal(w, r, "recap", err)
+		return
+	}
+	rec.AddFacts(sessions, facts)
 	apihttp.WriteJSON(w, http.StatusOK, rec)
 }
 

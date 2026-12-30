@@ -25572,3 +25572,16 @@ and an iPad run will pass them vacuously.
   of the first athlete's recap appears.
 - **Device** — VoiceOver reads each card as one sentence and can move, close
   and dismiss; large text does not clip the buttons; Duo both screens.
+
+## Year recap fact cards (`GET /v1/recaps/{year}`, N595)
+
+- **Happy path** — 5+ BJJ and 5+ strength sessions in a full edition give `mat`
+  and `iron`; a lift trained 6+ times that rose gives `iron.lift`; a technique
+  landed 5+ times over 3+ sessions gives `game`; a promotion dated in the year
+  gives `promotion`.
+- **Edge** — one below any gate gives null for that card only. A trailhead
+  recap has a promotion and no sport cards. Warm-ups, unticked sets, assisted
+  reps and assisted machines never make a lift.
+- **Agreement** — kilograms and mat time match History when every session is
+  finished and under 6 hours.
+- **Auth** — another athlete's sessions, tags and promotion never appear.
