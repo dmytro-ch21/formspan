@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -108,44 +109,18 @@ const (
 
 // NewPool opens a connection pool — explicitly configured per the constants
 // above rather than left to pgxpool.New's undocumented defaults — and
-// confirms the database is actually reachable (Ping) under a bounded
-// timeout before returning, so callers fail fast at startup (within
-// bootstrapPingTimeout) rather than hanging indefinitely against a dead
-// database.
+// confirms the database is actually reachable under a bounded timeout before
+// returning, so callers fail fast at startup (within bootstrapPingTimeout)
+// rather than hanging indefinitely against a dead database.
 //
-// pgxpool.NewWithConfig itself, not just Ping, is called with the bounded
-// context — and that is load-bearing, not a style choice. With minConns > 0,
-// NewWithConfig spawns a background goroutine that pre-fills minConns idle
-// connections using EXACTLY the context passed to it; against an
-// unreachable database that goroutine hangs for as long as that context
-// stays alive. Passing the caller's original (often unbounded) ctx straight
-// through — as an earlier version of this function did — meant that on the
-// error path pool.Close() would then deadlock inside its own
-// destructWG.Wait(), waiting forever for that same unbounded pre-fill
-// attempt to give up. Mutation-caught: database_test.go's
-// TestNewPool_BootstrapPing_HonorsBoundedTimeout hung well past
-// bootstrapPingTimeout against a listener that accepts but never answers,
-// until both calls below were bound to the same deadline. Sharing one
-// context for both means the idle pre-fill and the readiness ping are
-// cancelled together, so a dead database can no longer wedge shutdown as
-// well as startup.
-//
-// One accepted side effect of sharing bootCtx, caught in review: on a
-// SUCCESSFUL boot, `defer cancel()` fires the moment Ping returns — almost
-// immediately, not after the full bootstrapPingTimeout — and the minConns
-// idle pre-fill (started concurrently, in the background) is often still in
-// flight at that instant. Cancelling bootCtx aborts whichever of those
-// pre-fill connections hadn't finished dialing yet, so minConns is not
-// always fully warm the moment NewPool returns. This self-heals within
-// healthCheckPeriod (pgxpool's own periodic checkMinConns top-up, which
-// runs on its own context.Background() independent of bootCtx — see
-// pgxpool/pool.go — so it is unaffected by this cancellation), and no error
-// is surfaced either way (NewWithConfig doesn't propagate the pre-fill's
-// own return value). Accepted rather than engineered around: the
-// alternative (delaying cancel until the pre-fill goroutine also finishes)
-// would reintroduce exactly the unbounded-wait risk this function exists to
-// remove, to buy back at most a few idle connections for at most one
-// health-check interval.
+// The check runs on its own single connection, BEFORE the pool exists, and
+// that order is load-bearing. Since pgx 5.12 the pool's background minConns
+// pre-fill ignores the cancellation and deadline of the context handed to
+// NewWithConfig and carries its own 60-second timeout instead. A failed ping
+// through the pool then returns on time, but the pool.Close() that must
+// follow it waits for the pre-fill to give up: NewPool took 60s, not 10s,
+// against a listener that accepts and never answers (H55/#1295). With no
+// pool created on the failure path, there is nothing to wait for.
 func NewPool(ctx context.Context, databaseURL string) (*pgxpool.Pool, error) {
 	config, err := pgxpool.ParseConfig(databaseURL)
 	if err != nil {
@@ -157,17 +132,28 @@ func NewPool(ctx context.Context, databaseURL string) (*pgxpool.Pool, error) {
 	config.MaxConnIdleTime = maxConnIdleTime
 	config.HealthCheckPeriod = healthCheckPeriod
 
-	bootCtx, cancel := context.WithTimeout(ctx, bootstrapPingTimeout)
-	defer cancel()
+	if err := bootstrapPing(ctx, config.ConnConfig.Copy()); err != nil {
+		return nil, fmt.Errorf("database: bootstrap ping (%s timeout): %w", bootstrapPingTimeout, err)
+	}
 
-	pool, err := pgxpool.NewWithConfig(bootCtx, config)
+	pool, err := pgxpool.NewWithConfig(ctx, config)
 	if err != nil {
 		return nil, fmt.Errorf("database: create pool: %w", err)
 	}
-
-	if err := pool.Ping(bootCtx); err != nil {
-		pool.Close()
-		return nil, fmt.Errorf("database: bootstrap ping (%s timeout): %w", bootstrapPingTimeout, err)
-	}
 	return pool, nil
+}
+
+// bootstrapPing connects once, pings and disconnects, all inside
+// bootstrapPingTimeout.
+func bootstrapPing(ctx context.Context, config *pgx.ConnConfig) error {
+	ctx, cancel := context.WithTimeout(ctx, bootstrapPingTimeout)
+	defer cancel()
+
+	conn, err := pgx.ConnectConfig(ctx, config)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = conn.Close(ctx) }()
+
+	return conn.Ping(ctx)
 }

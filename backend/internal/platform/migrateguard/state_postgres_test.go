@@ -50,7 +50,10 @@ func stateFixture(t *testing.T) string {
 		t.Fatalf("TEST_DATABASE_URL is not a URL: %v", err)
 	}
 	q := u.Query()
-	q.Set("options", "-c search_path="+schema)
+	// A run-time parameter of its own, not options=-c search_path=...: pgx
+	// 5.11+ parses URIs as libpq does, where `+` is a literal, and
+	// url.Values.Encode writes a space as `+` (H55/#1295).
+	q.Set("search_path", schema)
 	u.RawQuery = q.Encode()
 	return u.String()
 }
