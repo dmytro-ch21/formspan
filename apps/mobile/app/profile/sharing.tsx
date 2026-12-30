@@ -53,9 +53,13 @@ function Sharing() {
   const [error, setError] = useState<string | null>(null);
   // Choices made before the first save, which a refetch must not undo.
   const edited = useRef(false);
+  // Bumped by every flip and save: a read that started before one says nothing
+  // about what is true after it.
+  const version = useRef(0);
 
   const load = useCallback(() => {
     setError(null);
+    const at = version.current;
     Promise.all([
       fetchPageSettings(getToken),
       // No profile yet is an ordinary first run, not a failure.
@@ -68,15 +72,17 @@ function Sharing() {
       ),
     ])
       .then(([s, name]) => {
-        setSettings((was) => (was && edited.current ? was : s));
         setUsername(name);
+        if (version.current !== at) return;
+        setSettings((was) => (was && edited.current ? was : s));
       })
       .catch(() => setError('Couldn’t load your settings. Check your connection.'));
   }, [getToken]);
 
   useFocusEffect(load);
 
-  const save = async (next: PageSettings, previous: PageSettings) => {
+  const save = async (next: PageSettings) => {
+    version.current++;
     setSettings(next);
     setBusy(true);
     setError(null);
@@ -84,8 +90,19 @@ function Sharing() {
       setSettings(await savePageSettings(getToken, next));
       edited.current = false;
     } catch {
-      setSettings(previous);
-      setError('Couldn’t save. What friends see has not changed.');
+      // The server may have saved it and lost the reply, so ask rather than
+      // show the old switches as if they were still true.
+      try {
+        setSettings(await fetchPageSettings(getToken));
+        edited.current = false;
+        setError('Couldn’t save that. These switches are what friends see now.');
+      } catch {
+        setSettings(null);
+        edited.current = false;
+        setError(
+          'Couldn’t confirm the change, so friends may see either setting. Try again with a connection.',
+        );
+      }
     } finally {
       setBusy(false);
     }
@@ -94,8 +111,9 @@ function Sharing() {
   const flip = (key: SectionKey) => {
     if (!settings) return;
     const next = { ...settings, [key]: !settings[key] };
-    if (settings.confirmed) void save(next, settings);
+    if (settings.confirmed) void save(next);
     else {
+      version.current++;
       edited.current = true;
       setSettings(next);
     }
@@ -155,7 +173,7 @@ function Sharing() {
       {settings && !settings.confirmed && (
         <Button
           label={busy ? 'Saving…' : 'Save'}
-          onPress={() => void save(settings, settings)}
+          onPress={() => void save(settings)}
           disabled={busy}
           fullWidth
           testID="profile-sharing-save"

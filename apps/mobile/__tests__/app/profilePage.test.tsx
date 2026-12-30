@@ -158,16 +158,55 @@ describe('the switches', () => {
     });
   });
 
-  it('puts a switch back when the save fails, and says so', async () => {
+  const failingSave = (after: () => Promise<object>) => {
+    let saved = false;
     mockApi.mockImplementation(async (method: string) => {
-      if (method === 'PUT') throw new Error('offline');
-      return settings(true);
+      if (method === 'PUT') {
+        saved = true;
+        throw new Error('offline');
+      }
+      return saved ? after() : settings(true);
+    });
+  };
+
+  it.each([
+    ['the server did not take it', true],
+    ['the server took it and the reply was lost', false],
+  ])('shows what the server holds after a failed save when %s', async (_name, held) => {
+    failingSave(async () => ({ ...settings(true), records: held }));
+    await render(<ProfileSharingScreen />);
+    await waitFor(() => screen.getByTestId('profile-section-records'));
+    await press('profile-section-records');
+    expect(on('records')).toBe(held);
+    expect(screen.getByText(/what friends see now/)).toBeTruthy();
+  });
+
+  it('shows no switch state at all when it cannot be confirmed', async () => {
+    failingSave(async () => {
+      throw new Error('offline');
     });
     await render(<ProfileSharingScreen />);
     await waitFor(() => screen.getByTestId('profile-section-records'));
     await press('profile-section-records');
-    expect(on('records')).toBe(true);
-    expect(screen.getByText('Couldn’t save. What friends see has not changed.')).toBeTruthy();
+    expect(screen.queryByTestId('profile-section-records')).toBeNull();
+    expect(screen.getByText(/friends may see either setting/)).toBeTruthy();
+    expect(screen.getByText('Try again')).toBeTruthy();
+  });
+
+  it('ignores a read that answers after a flip', async () => {
+    let answerLate: (v: object) => void = () => {};
+    let reads = 0;
+    mockApi.mockImplementation(async (method: string, _path: string, body?: string) => {
+      if (method === 'PUT') return { ...JSON.parse(body!), confirmed: true };
+      return ++reads === 1 ? settings(true) : new Promise((r) => (answerLate = r));
+    });
+    const view = await render(<ProfileSharingScreen />);
+    await waitFor(() => screen.getByTestId('profile-section-records'));
+    mockRefocus.current++;
+    await view.rerender(<ProfileSharingScreen />);
+    await press('profile-section-records');
+    await act(async () => answerLate(settings(true)));
+    expect(on('records')).toBe(false);
   });
 
   it('keeps unsaved choices when the screen is shown again', async () => {
