@@ -33,9 +33,9 @@ import { localZone } from '@/lib/history';
 import { cardSentence, storyCards, type StoryCard } from '@/lib/recapStory';
 import {
   countUnsyncedForRecap,
-  readRecap,
+  readShownRecap,
   recapYear,
-  refreshRecap,
+  refreshShownRecap,
   type Recap,
 } from '@/lib/recapStore';
 import { useAuthToken } from '@/lib/useAuthToken';
@@ -48,25 +48,30 @@ export default function RecapScreen() {
   const insets = useSafeAreaInsets();
   const accent = useAccent();
   const { units, unitsReady } = useUnits();
-  const year = recapYear();
 
   // `undefined` until something answers; `null` once the server says there is none.
   const [recap, setRecap] = useState<Recap | null | undefined>(undefined);
   const [failed, setFailed] = useState(false);
   const [pending, setPending] = useState(0);
   const [index, setIndex] = useState(0);
+  // The finished year, or this one once it has been opened early.
+  const [year, setYear] = useState(() => recapYear());
 
   useEffect(() => {
     if (!userId) return;
     let alive = true;
     const load = async () => {
-      const cached = await readRecap(userId, year);
-      if (alive && cached.recap) setRecap(cached.recap);
-      const result = await refreshRecap(userId, year, localZone(), getToken);
-      const now = await readRecap(userId, year);
-      const owed = await countUnsyncedForRecap(userId, year);
+      const cached = await readShownRecap(userId);
+      if (alive && cached.recap) {
+        setYear(cached.year);
+        setRecap(cached.recap);
+      }
+      const result = await refreshShownRecap(userId, localZone(), getToken);
+      const now = await readShownRecap(userId);
+      const owed = await countUnsyncedForRecap(userId, now.year);
       if (!alive) return;
       setPending(owed);
+      setYear(now.year);
       if (result !== 'failed' || now.recap) setRecap(now.recap);
       else setFailed(true);
     };
@@ -74,7 +79,7 @@ export default function RecapScreen() {
     return () => {
       alive = false;
     };
-  }, [userId, getToken, year]);
+  }, [userId, getToken]);
 
   // No weight is printed before the athlete's unit is known.
   const cards = recap && unitsReady ? storyCards(recap, units) : [];

@@ -27,8 +27,8 @@ const mockRefresh = jest.fn(async () => 'fresh' as 'fresh' | 'none' | 'failed');
 const mockDismiss = jest.fn(async () => {});
 jest.mock('@/lib/recapStore', () => ({
   recapYear: () => 2026,
-  readRecap: async () => mockStored,
-  refreshRecap: () => mockRefresh(),
+  readShownRecap: async () => ({ ...mockStored, year: 2026 }),
+  refreshShownRecap: () => mockRefresh(),
   dismissRecap: (...a: unknown[]) => mockDismiss(...(a as [])),
   countUnsyncedForRecap: async () => 2,
 }));
