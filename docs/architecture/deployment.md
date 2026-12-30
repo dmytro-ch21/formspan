@@ -1,6 +1,6 @@
 # Environments & deployment
 
-**Last verified against the live Railway project: 2026-09-14**, read-only — `railway status --json` and one HTTP request to each public domain (the recipe is under *Re-verifying this section*, below). In this file, **built** means the code and config exist in this repo, **live** means it is running on Railway and answering requests, and **planned** means the agreed direction, not created anywhere yet. Nothing re-checks this automatically, so if that date is old, re-verify before acting on anything in the next section.
+**Last verified: 2026-12-29 for what GitHub and the public domains can show** — deployments of `api`, `web` and `admin`, and an HTTP request to each. Facts that only the Railway project itself shows (what `production` holds, volumes, images, custom domains, buckets) were **last measured 2026-09-14** with `railway status --json` and have not been re-measured since. Both recipes are under *Re-verifying this section*, below. In this file, **built** means the code and config exist in this repo, **live** means it is running on Railway and answering requests, and **planned** means the agreed direction, not created anywhere yet. Nothing re-checks this automatically, so if that date is old, re-verify before acting on anything in the next section.
 
 ## Development — built
 
@@ -19,25 +19,25 @@ Config comes from real env vars / `.env.local` (see `backend/.env.example` and `
 
 ## Staging & production — staging is live, production is empty
 
-Railway project `formspan` exists — still under its pre-rename name; the VOLA rename covered the repo and code, not the external service accounts. It has two environments, `staging` and `production` (no permanent Railway environment for local dev, that's the section above). **`staging` runs every service that has code behind it. `production` has no services at all** — it holds one volume, `postgres-volume-mMgH`, with no service instance attached, so there is no production Postgres and no production API.
+Railway project `formspan` exists — still under its pre-rename name; the VOLA rename covered the repo and code, not the external service accounts. It has two environments, `staging` and `production` (no permanent Railway environment for local dev, that's the section above). **`staging` runs every service that has code behind it. `production` has no services at all** — on 2026-09-14 it held one volume, `postgres-volume-mMgH`, with no service instance attached, so there is no production Postgres and no production API. On 2026-12-29 GitHub still had no deployment record for any environment but `formspan / staging`.
 
-Topology as measured on 2026-09-14:
+Topology:
 
 | Service (Railway name) | Public? | State |
 |---|---:|---|
 | `api` (`api.vola-fitness-platform`) | Yes | **live on `staging`** — `railway/api.toml`, Dockerfile build. `https://apivola-fitness-platform-staging.up.railway.app/v1/readyz` answers 200 |
 | `web` (`web.vola-fitness-platform`) | Yes | **live on `staging`** — `railway/web.toml`, Nixpacks build. `https://webvola-fitness-platform-staging.up.railway.app/` answers 200 |
 | `admin` (`admin.vola-fitness-platform`) | Yes, authenticated | **live on `staging`** — `railway/admin.toml`, Nixpacks build. `https://adminvola-fitness-platform-staging.up.railway.app/` answers 200 |
-| `postgres` (`Postgres`) | No | **live on `staging`** — Railway's `postgres-ssl:18` template image on a volume, migrated by `api`'s pre-deploy (see *Migrations* below). Shared for dev/staging testing purposes for now; no separate `production` Postgres yet. |
+| `postgres` (`Postgres`) | No | **live on `staging`** — Railway's `postgres-ssl:18` template image on a volume (image measured 2026-09-14), migrated by `api`'s pre-deploy (see *Migrations* below). Shared for dev/staging testing purposes for now; no separate `production` Postgres yet. |
 | `admin-api` | No | planned — no `admin-api` binary exists. The console's `/v1/admin/*` endpoints are served by `api` today. |
 | `worker` | No | planned — no worker binary exists yet |
 | `scheduler` | No, cron | planned — no scheduler binary exists yet |
 | `redis` | No | planned — not needed yet |
-| object storage | — | **not on Railway: Cloudflare R2.** A public-read bucket serves the exercise catalog's media (`MEDIA_BASE_URL`, see *Exercise media* below); a private bucket holds check-in photos and avatars (`R2_*`, presigned by `backend/internal/platform/objectstore`). Whether `staging` has these variables set was not checked on 2026-09-14 — the verification deliberately reads no service variables. |
+| object storage | — | **not on Railway: Cloudflare R2.** A public-read bucket serves the exercise catalog's media (`MEDIA_BASE_URL`, see *Exercise media* below); a private bucket holds check-in photos, belt-promotion photos and avatars (`R2_*`, presigned by `backend/internal/platform/objectstore`). Whether `staging` has these variables set has not been checked — verification deliberately reads no service variables. |
 
-(`backend/cmd` builds `api`, `migrate`, `seed`, `exportcontent` and `shadowreplay` — none of the planned binaries. `engine/`'s dev engine is not deployed either.)
+(`backend/cmd` builds `api`, `migrate`, `seed`, `exportcontent`, `shadowreplay` and `recapcalibrate` — none of the planned binaries. `engine/`'s dev engine is not deployed either.)
 
-**`api`, `web` and `admin` deploy automatically on every push to `main`.** Measured: `1a4abb47` landed on `main` at 08:26:25Z on 2026-09-13, and all three services' deployments of that commit were created at 08:26:27Z, recording branch `main`. Each deployment reads its config from the repo — Railway records `/railway/api.toml`, `/railway/web.toml` and `/railway/admin.toml` — so a change to those files ships with the merge that contains it. There is no staging branch between a merge and `staging`.
+**`api`, `web` and `admin` deploy automatically on every push to `main`.** Measured 2026-12-29: `main`'s head, `5bca8a83`, carries a successful Railway commit status for each of the three services, within about ten minutes of landing. Each deployment reads its config from the repo — on 2026-09-14 Railway recorded `/railway/api.toml`, `/railway/web.toml` and `/railway/admin.toml` — so a change to those files ships with the merge that contains it. There is no staging branch between a merge and `staging`.
 
 The `staging` environment's Postgres credentials live in `backend/.env.staging.local` (gitignored, never commit). `DATABASE_URL_PUBLIC` works from anywhere (Railway's TCP proxy) — useful for manually running `migrate` against staging from local dev. `DATABASE_URL_INTERNAL` only resolves from inside Railway's network, for when the `api` service itself is deployed there.
 
@@ -47,25 +47,33 @@ Add each service's `railway/*.toml` and wire it into the Railway dashboard only 
 
 All three are services on the same repo, with different root directories:
 - `api` — root directory `backend/`, builds via `backend/Dockerfile` (Docker builder). One image; `go build -o /app/bin/ ./cmd/...` picks up every `cmd/*` binary automatically as more get added (`admin-api`, `worker`, `scheduler`, `migrate`), so the same Dockerfile will serve those services later without changes — only their `railway/*.toml` start command differs. Root directory is scoped to `backend/` (not the repo root) so the build context is just the Go module, not the whole monorepo.
-- `web` — root directory repo root (a pnpm workspace member can't build standalone without the root lockfile), builds via Nixpacks (auto-detected Node/Next.js), running `pnpm run build:web` / `pnpm --filter web start`.
-- `admin` — the same shape as `web`: repo root, Nixpacks, `build:admin` / `pnpm --filter admin start`, healthcheck on `/`. Both Nixpacks services need `NIXPACKS_INSTALL_CMD` set on the service to get past corepack — `railway/web.toml` carries the detail.
+- `web` — root directory repo root (a pnpm workspace member can't build standalone without the root lockfile), builds via Nixpacks (auto-detected Node/Next.js). The build command in `railway/web.toml` calls a pinned pnpm (`npx --yes pnpm@11.17.0 … run build:web`); the start command is `pnpm --filter web start`.
+- `admin` — the same shape as `web`: repo root, Nixpacks, the pinned-pnpm `build:admin` / `pnpm --filter admin start`, healthcheck on `/`. Both Nixpacks services need `NIXPACKS_INSTALL_CMD` set on the service to get past corepack — `railway/web.toml` carries the detail.
 
 ### Domains (planned)
 
-Today every public service answers on its Railway-generated `*.up.railway.app` domain (the three URLs in the table), and no custom domain is attached to any of them (2026-09-14). The planned public names are `web.yourdomain.com`, `api.yourdomain.com` and `admin.yourdomain.com` (none registered yet — placeholders in `.env.example` files). `admin-api`, `worker`, `scheduler` and `redis` are planned to stay on Railway's private internal networking. **Postgres is not private in that sense today**: it has no HTTP domain, but `DATABASE_URL_PUBLIC` above reaches it through Railway's TCP proxy (not re-measured on 2026-09-14).
+Today every public service answers on its Railway-generated `*.up.railway.app` domain (the three URLs in the table), and no custom domain was attached to any of them on 2026-09-14. The planned public names are `web.yourdomain.com`, `api.yourdomain.com` and `admin.yourdomain.com` (none registered yet — placeholders in `.env.example` files). `admin-api`, `worker`, `scheduler` and `redis` are planned to stay on Railway's private internal networking. **Postgres is not private in that sense today**: it has no HTTP domain, but `DATABASE_URL_PUBLIC` above reaches it through Railway's TCP proxy (not re-tested).
 
 ### Re-verifying this section
 
-Read-only, from a checkout linked to `formspan`. Run `railway status` first: it names the project, and that name must be `formspan` — the same account also holds the unrelated `dynamic-trust`, which is never ours to touch.
+First, without the Railway CLI. These need only `gh` and the public domains:
 
 ```bash
-railway status --json   # each environment's services, latest deployment status, deployed branch and commit, domains
-curl -sS -o /dev/null -w '%{http_code}\n' https://apivola-fitness-platform-staging.up.railway.app/v1/readyz   # 200: up, migrated, DB reachable
+git fetch origin
+gh api repos/{owner}/{repo}/commits/$(git rev-parse origin/main)/status --jq '.statuses[] | "\(.context) | \(.state)"'   # the latest Railway status per service
+gh api 'repos/{owner}/{repo}/deployments?per_page=100' --jq '[.[].environment] | unique'                             # which environments Railway has reported to GitHub
+curl -sS -o /dev/null -w '%{http_code}\n' https://apivola-fitness-platform-staging.up.railway.app/v1/readyz          # 200: up, migrated, DB reachable
 curl -sS -o /dev/null -w '%{http_code}\n' https://webvola-fitness-platform-staging.up.railway.app/
 curl -sS -o /dev/null -w '%{http_code}\n' https://adminvola-fitness-platform-staging.up.railway.app/
 ```
 
-None of these reads a service variable, so none of them prints a secret. **This is a recipe, not a check**: nothing runs it, so the date at the top of this file is the only signal of how stale the rest is. Update that date when you re-run it, and the table whenever the two disagree.
+That cannot see a service or volume that GitHub was never told about. For the rest of the topology, from a checkout linked to `formspan`, run `railway status` first: it names the project, and that name must be `formspan` — the same account also holds the unrelated `dynamic-trust`, which is never ours to touch.
+
+```bash
+railway status --json   # each environment's services, latest deployment status, deployed branch and commit, domains
+```
+
+None of these reads a service variable. **This is a recipe, not a check**: nothing runs it, so the dates at the top of this file are the only signal of how stale the rest is. Update them when you re-run it, and the table whenever the two disagree.
 
 **When to re-run it:** in the same pull request as any change to a `railway/*.toml`; after a service or environment is added to or removed from Railway; and before any change that acts on what this section says is deployed. Nothing enforces those triggers yet — they are a stated cadence, not a gate.
 
@@ -203,7 +211,7 @@ every build re-prompts and can silently create a second project.
 |---|---|---|---|
 | `development` | internal | development | the dev client, simulator included |
 | `preview` | internal | preview | ad-hoc internal installs |
-| `beta` | **store** | preview | **TestFlight** — extends `preview`, overrides distribution only |
+| `beta` | **store** | preview | **TestFlight** — extends `preview`, overriding distribution and turning on `autoIncrement` |
 | `production` | store | production | the App Store. **Currently unbuildable, on purpose** |
 
 **Why `production` is unbuildable, and why that is correct.**
@@ -232,13 +240,15 @@ same database the existing users do.** That is intended while the testers are
 the same handful of people, and it is the thing to revisit before the tester
 list grows.
 
-**Runtime values live in EAS environments, never in `eas.json`.** The
-validator refuses any real value baked into the committed production profile.
-`EXPO_PUBLIC_API_URL`, `EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY` and
-`EXPO_PUBLIC_CLERK_JWT_TEMPLATE` are registered per environment with
-`eas env:create` (now `eas env:set`). A build that is missing them does not
-fail — it ships a bundle with empty strings, which is the
-`EXPO_PUBLIC_*`-at-build-time trap in CLAUDE.md, relocated to the cloud.
+**Where runtime values live.** The committed `eas.json` sets
+`EXPO_PUBLIC_API_URL` itself for `development` (`localhost`) and `preview`
+(the staging API, which `beta` inherits). The `production` profile holds no
+real value, and the validator refuses one: its API URL, like the
+`EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY` and `EXPO_PUBLIC_CLERK_JWT_TEMPLATE` for
+every profile, comes from the EAS environment, registered with
+`eas env:create` (now `eas env:set`). A build that is missing one does not
+fail — it ships a bundle with an empty string, which is the
+`EXPO_PUBLIC_*`-at-build-time trap, relocated to the cloud.
 
 **Credentials** are managed by EAS (distribution certificate + provisioning
 profile, Apple team `T5A46UDR5Y`). Creating them is interactive once; after
@@ -251,14 +261,15 @@ export EXPO_ASC_API_KEY_PATH=/path/to/AuthKey_XXXXXXXX.p8
 export EXPO_ASC_KEY_ID=XXXXXXXXXX
 export EXPO_ASC_ISSUER_ID=xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
 
-pnpm exec eas build  --platform ios --profile beta --non-interactive
-pnpm exec eas submit --platform ios --profile beta --latest
+cd apps/mobile
+npx --yes eas-cli@24.8.0 build  --platform ios --profile beta --non-interactive
+npx --yes eas-cli@24.8.0 submit --platform ios --profile beta --latest
 ```
 
-`pnpm --dir apps/mobile run submit:ios` is the **production** path and runs
-`--check-submit` first, which requires a numeric
-`submit.production.ios.ascAppId`. It is not the beta path and will refuse to
-run until a real App Store release is being made.
+`pnpm --dir apps/mobile run submit:ios` is the **production** path, not the
+beta one. It runs `--check-submit` first, which requires a numeric
+`submit.production.ios.ascAppId` — and `eas.json` now has one, so that check
+**passes and does not stop you**. Use `submit:ios:beta` for TestFlight.
 
 ## Why this split
 
