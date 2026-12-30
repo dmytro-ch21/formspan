@@ -1,6 +1,6 @@
 /** N593 — the recap story and the card that opens it. */
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react-native';
-import { StyleSheet } from 'react-native';
+import { Dimensions, StyleSheet } from 'react-native';
 
 import RecapScreen from '@/app/recap';
 import { RecapEntry } from '@/components/recap/RecapEntry';
@@ -61,10 +61,14 @@ jest.mock('react-native-safe-area-context', () => ({
   useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
 }));
 
+const textScale = (fontScale: number) =>
+  Dimensions.set({ window: { width: 390, height: 844, scale: 3, fontScale } });
+
 beforeEach(() => {
   jest.clearAllMocks();
   mockStored = { recap, dismissed: false, fetchedAt: null };
   mockUnits = { units: 'metric', unitsReady: true };
+  textScale(1);
   mockPref = null;
   mockReadPref = async () => mockPref;
 });
@@ -345,4 +349,54 @@ it('says nothing about numbers that are switched off', async () => {
   expect(inCard().getByLabelText(/Your mountain/).props.accessibilityLabel).toMatch(/2026\.$/);
   expect(inCard().getByLabelText(/Your mountain/).props.accessibilityLabel).not.toContain('..');
   expect(inCard().getByLabelText(/Your mountain/).props.accessibilityLabel).not.toContain('. .');
+});
+
+it.each([1, 2, 3, 4])('lays out %i earned badges, on screen and in the image', async (n) => {
+  const kinds = ['first_landing', 'drilled_landed', 'new_peak', 'light_week'].slice(0, n);
+  mockStored = {
+    recap: { ...recap, badges: kinds.map((kind) => ({ kind, achieved_on: '2026-09-01' })) },
+    dismissed: false,
+    fetchedAt: null,
+  };
+  await render(<RecapScreen />);
+  await waitFor(() => screen.getByTestId('recap-next'));
+  await next();
+  await next();
+  const widths = kinds.map((kind) => drawn(`badge-${kind}`)!.props.width);
+  expect(new Set(widths).size).toBe(1);
+  expect(widths).toHaveLength(n);
+  expect(widths[0]).toBe([168, 92, 88, 88][n - 1]);
+  // One and two are full width, three and four a grid.
+  const cell = inCard().getByTestId(`cell-of-badge-${kinds[0]}`, hidden);
+  expect(StyleSheet.flatten(cell.props.style).width).toBe(n > 2 ? '50%' : '100%');
+  for (const kind of kinds) expect(image().getByTestId(`badge-${kind}`, hidden)).toBeTruthy();
+  for (const text of image().getAllByText(/\S/, hidden)) {
+    expect(text.props.allowFontScaling).toBe(false);
+  }
+  // Nothing hints at the ones not earned.
+  expect(screen.queryAllByTestId(/^badge-/, hidden)).toHaveLength(2 * n);
+});
+
+it('puts badges in one column with large text, so names are not split', async () => {
+  textScale(2);
+  mockStored = {
+    recap: {
+      ...recap,
+      badges: ['first_landing', 'drilled_landed', 'new_peak', 'light_week'].map((kind) => ({
+        kind,
+        achieved_on: '2026-09-01',
+      })),
+    },
+    dismissed: false,
+    fetchedAt: null,
+  };
+  await render(<RecapScreen />);
+  await waitFor(() => screen.getByTestId('recap-next'));
+  await next();
+  await next();
+  const width = (within_: ReturnType<typeof inCard>) =>
+    StyleSheet.flatten(within_.getByTestId('cell-of-badge-new_peak', hidden).props.style).width;
+  expect(width(inCard())).toBe('100%');
+  // The image ignores the phone's text size, so it stays a grid.
+  expect(width(image())).toBe('50%');
 });

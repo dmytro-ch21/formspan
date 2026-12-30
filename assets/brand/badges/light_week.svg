@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120">
+  <path class="face" fill="#7FD4FF" d="M60 3L117 60L60 117L3 60Z"/>
+  <path class="facet" fill="#080B12" fill-opacity="0.24" d="M60 3L117 60L60 117Z"/>
+  <path class="ink" fill="#080B12" d="M70 68a20 20 0 1 1-13-33a16 16 0 0 0 13 33Z"/>
+  <path class="ink-line" fill="none" stroke="#080B12" stroke-width="5" stroke-linecap="round" d="M44 82H76"/>
+</svg>

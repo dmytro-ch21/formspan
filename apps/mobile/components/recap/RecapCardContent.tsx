@@ -6,6 +6,7 @@ import { StyleSheet, View } from 'react-native';
 
 import { Belt } from '@/components/Belt';
 import { LiftBlocks } from '@/components/recap/LiftBlocks';
+import { BadgeWall } from '@/components/recap/RecapBadge';
 import { RidgeArt } from '@/components/recap/RidgeArt';
 import { Text } from '@/components/Themed';
 import { vola } from '@/constants/Colors';
@@ -52,9 +53,12 @@ export function RecapCardContent({
       >
         {card.title}
       </Text>
-      <Text allowFontScaling={scaling} style={styles.line}>
-        {card.line}
-      </Text>
+      {card.line !== '' && (
+        <Text allowFontScaling={scaling} style={styles.line}>
+          {card.line}
+        </Text>
+      )}
+      {card.kind === 'badges' && <BadgeWall badges={card.badges} fixedText={exported} />}
       {card.kind === 'iron' && card.lift && (
         <LiftBlocks {...card.lift} height={exported ? 80 : undefined} fixedText={exported} />
       )}
@@ -106,8 +110,16 @@ export function hasFoot(card: StoryCard): boolean {
     card.kind === 'mat' ||
     card.kind === 'iron' ||
     card.kind === 'game' ||
+    card.kind === 'badges' ||
     card.kind === 'promotion'
   );
+}
+
+function fromTheBar(card: StoryCard): boolean {
+  if (card.kind === 'badges') {
+    return card.badges[0].kind === 'new_peak' || card.badges[0].kind === 'light_week';
+  }
+  return card.kind === 'iron';
 }
 
 /** The small mountain at the foot of a fact card. */
@@ -115,7 +127,7 @@ export function RecapFoot({ card, recap }: { card: StoryCard; recap: Recap }) {
   return (
     <RidgeArt
       weeks={recap.ridge.weeks}
-      lit={card.kind === 'iron' ? 'strength' : 'bjj'}
+      lit={fromTheBar(card) ? 'strength' : 'bjj'}
       markDay={card.kind === 'promotion' ? card.promotedOn : undefined}
       rise={88}
       ground={14}
