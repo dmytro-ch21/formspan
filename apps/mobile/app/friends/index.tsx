@@ -1,7 +1,8 @@
-import { Stack } from 'expo-router';
+import { Stack, useRouter } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Pressable,
   RefreshControl,
   StyleSheet,
   TextInput,
@@ -13,6 +14,7 @@ import { KeyboardAwareScrollView } from '@/components/KeyboardAwareScroll';
 
 import { Text, View } from '@/components/Themed';
 import { vola } from '@/constants/Colors';
+import { PRESS_OPACITY } from '@/constants/Motion';
 import { useAccent } from '@/lib/AccentProvider';
 import { ApiError, isNotFound } from '@/lib/apiError';
 import { playSound } from '@/lib/sounds';
@@ -48,6 +50,7 @@ const isConflict = (err: unknown) => err instanceof ApiError && err.status === 4
 export default function FriendsScreen() {
   const accent = useAccent();
   const getToken = useAuthToken();
+  const router = useRouter();
 
   const [friends, setFriends] = useState<FriendCard[] | null>(null);
   const [requests, setRequests] = useState<FriendRequests | null>(null);
@@ -329,11 +332,24 @@ export default function FriendsScreen() {
             ) : (
               friends.map((c) => (
                 <RNView key={c.username} style={styles.card} testID={`friends-row-${c.username}`}>
-                  <Avatar url={c.avatar_url} handle={c.username} size={40} />
-                  <RNView style={styles.cardBody}>
-                    <Text style={styles.cardName}>@{c.username}</Text>
-                    {c.display_name && <Text style={styles.muted}>{c.display_name}</Text>}
-                  </RNView>
+                  <Pressable
+                    style={({ pressed }) => [styles.person, pressed && styles.pressed]}
+                    onPress={() =>
+                      router.push({
+                        pathname: '/athlete/[username]',
+                        params: { username: c.username },
+                      })
+                    }
+                    accessibilityRole="button"
+                    accessibilityLabel={`Open @${c.username}’s profile`}
+                    testID={`friends-open-${c.username}`}
+                  >
+                    <Avatar url={c.avatar_url} handle={c.username} size={40} />
+                    <RNView style={styles.cardBody}>
+                      <Text style={styles.cardName}>@{c.username}</Text>
+                      {c.display_name && <Text style={styles.muted}>{c.display_name}</Text>}
+                    </RNView>
+                  </Pressable>
                   <PressableScale
                     onPress={() =>
                       confirmingRemove === c.username
@@ -392,6 +408,8 @@ const styles = StyleSheet.create({
     padding: 12,
   },
   cardBody: { flex: 1, gap: 2 },
+  person: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 14 },
+  pressed: { opacity: PRESS_OPACITY },
   cardName: { fontSize: 15, fontWeight: '600' },
   action: { fontSize: 15, fontWeight: '700', minHeight: 44, paddingVertical: 12 },
   declineText: { color: vola.textMuted, fontSize: 15, minHeight: 44, paddingVertical: 12 },

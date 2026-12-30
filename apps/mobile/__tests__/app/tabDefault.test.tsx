@@ -316,6 +316,8 @@ const DECLARED_ROUTES = [
   'settings',
   'settings/units',
   'profile/edit',
+  'profile/sharing',
+  'athlete/[username]',
   'checkin/[date]',
   'library',
   'train',

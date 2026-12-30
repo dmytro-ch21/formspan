@@ -115,6 +115,9 @@ jest.mock('@/lib/sync', () => ({
 jest.mock('@/components/RoadmapSummary', () => ({ RoadmapSummary: () => null }));
 // N593: it takes a `useFocusEffect` of its own, and the mock below keeps only
 // the last one registered. Its behaviour is covered in recapScreen.test.tsx.
+// N605: its own focus effect too, and it is tested on its own.
+jest.mock('@/components/profile/ProfilePageNotice', () => ({ ProfilePageNotice: () => null }));
+
 jest.mock('@/components/recap/RecapEntry', () => {
   const { View } = jest.requireActual('react-native');
   return {

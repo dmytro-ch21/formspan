@@ -6,6 +6,7 @@ import {
   StyleSheet,
   useWindowDimensions,
   View as RNView,
+  Pressable,
 } from 'react-native';
 
 import { Avatar } from '@/components/Avatar';
@@ -15,6 +16,8 @@ import { Text, View } from '@/components/Themed';
 import { Icon } from '@/components/ui/Icon';
 import { sportColor, sportIcon } from '@/components/ui/sport';
 import { vola } from '@/constants/Colors';
+import { PRESS_OPACITY } from '@/constants/Motion';
+import { ProfilePageNotice } from '@/components/profile/ProfilePageNotice';
 import { useAccent } from '@/lib/AccentProvider';
 import {
   agoLabel,
@@ -106,7 +109,9 @@ const FeedRow = memo(function FeedRow({
   now,
   units,
   width,
+  onOpen,
 }: {
+  onOpen: (username: string) => void;
   item: FeedItem;
   sportLabel: string;
   now: number;
@@ -129,6 +134,10 @@ const FeedRow = memo(function FeedRow({
       // The card itself is `importantForAccessibility="no-hide-descendants"`
       // below, so it contributes nothing and this label is the whole reading.
       accessible
+      accessibilityActions={[{ name: 'profile', label: 'Open profile' }]}
+      onAccessibilityAction={(e) => {
+        if (e.nativeEvent.actionName === 'profile') onOpen(item.from);
+      }}
       accessibilityLabel={[
         // The handle too, whenever it is not already what `who` shows. The
         // visible row gained that line because a display name is prose anyone
@@ -148,7 +157,12 @@ const FeedRow = memo(function FeedRow({
         .join(', ')}
       testID={`feed-${item.id}`}
     >
-      <RNView style={styles.by}>
+      <Pressable
+        style={({ pressed }) => [styles.by, pressed && styles.pressed]}
+        onPress={() => onOpen(item.from)}
+        accessibilityRole="button"
+        testID={`feed-open-${item.id}`}
+      >
         {/* The PERSON in the avatar slot, not the sport.
             This badge used to carry the sport glyph — while `byMeta` two lines
             below already says the sport in words. The most prominent thing on
@@ -183,7 +197,7 @@ const FeedRow = memo(function FeedRow({
             </Text>
           ) : null}
         </RNView>
-      </RNView>
+      </Pressable>
 
       {/* Hidden from the reader entirely: the label above already reads the
           whole post, and a card full of decorative text would otherwise make
@@ -199,6 +213,10 @@ export default function SocialScreen() {
   const getToken = useAuthToken();
   const accent = useAccent();
   const router = useRouter();
+  const openProfile = useCallback(
+    (username: string) => router.push({ pathname: '/athlete/[username]', params: { username } }),
+    [router],
+  );
   const { modules } = useModules();
   const { units } = useUnits();
   // The card is square and sized from the content width, so it fills the
@@ -327,6 +345,7 @@ export default function SocialScreen() {
             now={now}
             units={units}
             width={cardWidth}
+            onOpen={openProfile}
           />
         )}
         // ELEMENTS, not component functions. Passing `() => <X/>` here hands
@@ -344,6 +363,7 @@ export default function SocialScreen() {
         ListFooterComponentStyle={styles.slot}
         ListHeaderComponent={
           <>
+        <ProfilePageNotice />
         {/* The friends pane. A summary and a way through, not the whole
             management screen — adding a partner is occasional, reading the
             feed is why you opened this. */}
@@ -546,6 +566,7 @@ const styles = StyleSheet.create({
   // posts than inside one — otherwise a column of square cards reads as a
   // contact sheet and the eye cannot tell where one session ends.
   post: { gap: 8, marginBottom: 12 },
+  pressed: { opacity: PRESS_OPACITY },
   by: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   byMetaRow: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 1 },
   handle: { fontSize: 11, color: vola.textDim, marginTop: 1 },

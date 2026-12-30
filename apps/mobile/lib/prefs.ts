@@ -537,3 +537,6 @@ export const PREF_RECAP_NUMBERS = 'recap_numbers';
 
 /** The last answer about a pending account deletion (N600). */
 export const PREF_ACCOUNT_DELETION = 'account_deletion';
+
+/** The athlete dismissed "friends can visit your profile" (N605). */
+export const PREF_PROFILE_NOTICE = 'profile_page_notice';
