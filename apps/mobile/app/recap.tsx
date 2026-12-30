@@ -7,7 +7,7 @@
  */
 import { useAuth } from '@clerk/clerk-expo';
 import { useRouter } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AccessibilityInfo,
   Image,
@@ -15,13 +15,14 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
+  Switch,
   View,
 } from 'react-native';
+import type { ViewInstance } from '@/lib/hostRefs';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { Belt } from '@/components/Belt';
-import { LiftBlocks } from '@/components/recap/LiftBlocks';
-import { RidgeArt } from '@/components/recap/RidgeArt';
+import { RecapCardContent } from '@/components/recap/RecapCardContent';
+import { RecapExportCard } from '@/components/recap/RecapExportCard';
 import { Text } from '@/components/Themed';
 import { Icon } from '@/components/ui/Icon';
 import { vola } from '@/constants/Colors';
@@ -30,7 +31,8 @@ import { Radius, Spacing } from '@/constants/Spacing';
 import { Typography } from '@/constants/Typography';
 import { useAccent } from '@/lib/AccentProvider';
 import { localZone } from '@/lib/history';
-import { cardSentence, storyCards, type StoryCard } from '@/lib/recapStory';
+import { readPref, writePref } from '@/lib/prefs';
+import { cardSentence, storyCards } from '@/lib/recapStory';
 import {
   countUnsyncedForRecap,
   readShownRecap,
@@ -38,6 +40,7 @@ import {
   refreshShownRecap,
   type Recap,
 } from '@/lib/recapStore';
+import { shareCard } from '@/lib/shareCard';
 import { useAuthToken } from '@/lib/useAuthToken';
 import { useUnits } from '@/lib/useUnits';
 
@@ -83,10 +86,47 @@ export default function RecapScreen() {
     };
   }, [userId, getToken]);
 
+  // The poster's numbers, on unless this athlete turned them off. `null` until
+  // that is known, so a share cannot include numbers they hid.
+  const [numbers, setNumbers] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (!userId) return;
+    let alive = true;
+    readPref(userId, NUMBERS_PREF)
+      .then((v) => alive && setNumbers(v !== '0'))
+      .catch(() => alive && setNumbers(true));
+    return () => {
+      alive = false;
+    };
+  }, [userId]);
+  const toggleNumbers = () => {
+    const next = numbers === false;
+    setNumbers(next);
+    if (userId) writePref(userId, NUMBERS_PREF, next ? '1' : '0').catch(() => {});
+  };
+
+  const exportRef = useRef<ViewInstance>(null);
+  const [sharing, setSharing] = useState(false);
+  const [shareError, setShareError] = useState<{ at: number; message: string } | null>(null);
+  const share = async () => {
+    if (sharing) return;
+    setSharing(true);
+    setShareError(null);
+    const result = await shareCard(exportRef, {
+      height: STORY_HEIGHT_PX,
+      dialogTitle: 'Share your year',
+    });
+    // A dismissed share sheet stays quiet.
+    if (!result.ok && result.reason !== 'failed') setShareError({ at, message: result.message });
+    setSharing(false);
+  };
+
   // No weight is printed before the athlete's unit is known.
   const cards = recap && unitsReady ? storyCards(recap, units) : [];
   const at = Math.min(index, Math.max(0, cards.length - 1));
-  const card = cards[at];
+  // What is shown is what is shared and what is read out.
+  const chosen = cards[at];
+  const card = chosen?.kind === 'poster' && numbers === false ? { ...chosen, stats: [] } : chosen;
   const last = at === cards.length - 1;
   const back = () => setIndex(Math.max(0, at - 1));
   const next = () => setIndex(Math.min(cards.length - 1, at + 1));
@@ -137,8 +177,8 @@ export default function RecapScreen() {
             ))}
           </View>
           <ScrollView contentContainerStyle={styles.scroll}>
-            <View style={styles.card}>
-              <Card card={card} recap={recap!} />
+            <View style={styles.card} testID="recap-card">
+              <RecapCardContent card={card} recap={recap!} />
               {/* Left third goes back, the rest goes on. Two zones laid over the
                   card, so what was tapped on it makes no difference; VoiceOver
                   uses the buttons below. */}
@@ -165,6 +205,47 @@ export default function RecapScreen() {
                 : `${pending} sessions from ${year} on this phone haven't synced yet.`}
             </Text>
           )}
+          {shareError?.at === at && (
+            <Text style={styles.pending} testID="recap-share-error" accessibilityRole="alert">
+              {shareError.message}
+            </Text>
+          )}
+          <View style={styles.shareRow}>
+            {card.kind === 'poster' && (
+              <Pressable
+                onPress={toggleNumbers}
+                disabled={numbers === null}
+                style={({ pressed }) => [styles.numbers, pressed && styles.pressed]}
+                accessibilityRole="switch"
+                accessibilityState={{ checked: numbers !== false }}
+                accessibilityLabel="Numbers"
+                testID="recap-numbers"
+              >
+                <Text style={styles.buttonText}>Numbers</Text>
+                {/* The row takes the touch and speaks for the switch. */}
+                <View
+                  pointerEvents="none"
+                  accessibilityElementsHidden
+                  importantForAccessibility="no-hide-descendants"
+                >
+                  <Switch
+                    value={numbers !== false}
+                    trackColor={{ true: accent.accent, false: vola.line }}
+                    thumbColor={vola.text}
+                  />
+                </View>
+              </Pressable>
+            )}
+            <Pressable
+              onPress={share}
+              disabled={sharing || (card.kind === 'poster' && numbers === null)}
+              style={({ pressed }) => [styles.button, styles.share, pressed && styles.pressed]}
+              accessibilityRole="button"
+              testID="recap-share"
+            >
+              <Text style={styles.buttonText}>{sharing ? 'Preparing…' : 'Share'}</Text>
+            </Pressable>
+          </View>
           <View style={styles.footer}>
             {at > 0 ? (
               <Pressable
@@ -205,66 +286,25 @@ export default function RecapScreen() {
           </Text>
         </View>
       )}
-    </View>
-  );
-}
 
-function Card({ card, recap }: { card: StoryCard; recap: Recap }) {
-  return (
-    <View accessible accessibilityLabel={cardSentence(card)} style={styles.content}>
-      <Text style={styles.kicker}>{card.kicker}</Text>
-      {card.kind === 'promotion' && (
-        <View style={styles.belt}>
-          <Belt belt={card.belt} stripes={card.stripes} degree={card.degree} width={260} />
-        </View>
-      )}
-      <Text style={styles.title} testID="recap-title">
-        {card.title}
-      </Text>
-      <Text style={styles.line}>{card.line}</Text>
-      {card.kind === 'iron' && card.lift && <LiftBlocks {...card.lift} />}
-      {card.kind === 'iron' && card.total && <Text style={styles.line}>{card.total}</Text>}
-      {(card.kind === 'mat' ||
-        card.kind === 'iron' ||
-        card.kind === 'game' ||
-        card.kind === 'promotion') && (
-        <RidgeArt
-          weeks={recap.ridge.weeks}
-          lit={card.kind === 'iron' ? 'strength' : 'bjj'}
-          markDay={card.kind === 'promotion' ? card.promotedOn : undefined}
-          rise={FOOT.rise}
-          ground={FOOT.ground}
-        />
-      )}
-      {(card.kind === 'peak' || card.kind === 'poster' || card.kind === 'opening') && (
-        <RidgeArt
-          weeks={recap.ridge.weeks}
-          markPeak={card.kind === 'peak'}
-          months={card.kind === 'peak'}
-          // The opening is the mountain's outline alone; the sports come with
-          // the next card.
-          silhouette={card.kind === 'opening'}
-          // A few weeks drawn full height reads as a wedge, not a foothill.
-          rise={recap.edition === 'trailhead' ? 120 : undefined}
-          ground={card.kind === 'poster' ? 56 : undefined}
-        />
-      )}
-      {card.kind === 'poster' && (
-        <View style={styles.stats}>
-          {card.stats.map((s) => (
-            <View key={s.label} style={styles.stat}>
-              <Text style={styles.statValue}>{s.value}</Text>
-              <Text style={styles.statLabel}>{s.label}</Text>
-            </View>
-          ))}
+      {/* The image that gets shared: laid out off-screen, not hidden, because a
+          hidden view captures blank. */}
+      {card && (
+        <View
+          style={styles.offscreen}
+          pointerEvents="none"
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
+        >
+          <RecapExportCard ref={exportRef} card={card} recap={recap!} year={year} />
         </View>
       )}
     </View>
   );
 }
 
-/** The small mountain at the foot of a fact card. */
-const FOOT = { rise: 88, ground: 14 };
+const NUMBERS_PREF = 'recap_numbers';
+const STORY_HEIGHT_PX = 1920;
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: vola.bg },
@@ -286,22 +326,19 @@ const styles = StyleSheet.create({
   zones: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, flexDirection: 'row' },
   zoneBack: { flex: 1 },
   zoneNext: { flex: 2 },
-  content: { gap: Spacing.md },
-  belt: { alignItems: 'center', marginVertical: Spacing.md },
-  kicker: { ...Typography.meta, color: vola.textMuted, textAlign: 'center' },
-  title: { ...Typography.display, color: vola.text, textAlign: 'center' },
   line: { ...Typography.body, color: vola.textMuted, textAlign: 'center' },
-  stats: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'space-around',
-    gap: Spacing.md,
-    marginTop: Spacing.md,
-  },
-  stat: { alignItems: 'center' },
-  statValue: { ...Typography.display, color: vola.text },
-  statLabel: { ...Typography.emphasis, color: vola.textMuted },
   pending: { ...Typography.meta, color: vola.textMuted, textAlign: 'center' },
+  offscreen: { position: 'absolute', left: -10000, top: 0 },
+  shareRow: { flexDirection: 'row', gap: Spacing.md, marginTop: Spacing.sm },
+  share: { borderWidth: 1, borderColor: vola.line },
+  numbers: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: Spacing.sm,
+    minHeight: 48,
+  },
   footer: { flexDirection: 'row', gap: Spacing.md, marginTop: Spacing.sm },
   button: {
     flex: 1,

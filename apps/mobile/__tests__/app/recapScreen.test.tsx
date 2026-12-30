@@ -1,5 +1,5 @@
 /** N593 — the recap story and the card that opens it. */
-import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react-native';
 import { StyleSheet } from 'react-native';
 
 import RecapScreen from '@/app/recap';
@@ -38,6 +38,14 @@ jest.mock('@/lib/useAuthToken', () => ({ useAuthToken: () => mockGetToken }));
 jest.mock('@clerk/clerk-expo', () => ({ useAuth: () => ({ userId: 'a' }) }));
 let mockUnits = { units: 'metric', unitsReady: true };
 jest.mock('@/lib/useUnits', () => ({ useUnits: () => mockUnits }));
+const mockShare = jest.fn(async (..._a: unknown[]) => ({ ok: true }) as unknown);
+jest.mock('@/lib/shareCard', () => ({ shareCard: (...a: unknown[]) => mockShare(...a) }));
+let mockPref: string | null = null;
+const mockWritePref = jest.fn(async (..._a: unknown[]) => {});
+jest.mock('@/lib/prefs', () => ({
+  readPref: async () => mockPref,
+  writePref: (...a: unknown[]) => mockWritePref(...a),
+}));
 const mockBack = jest.fn();
 const mockPush = jest.fn();
 jest.mock('expo-router', () => {
@@ -55,6 +63,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockStored = { recap, dismissed: false, fetchedAt: null };
   mockUnits = { units: 'metric', unitsReady: true };
+  mockPref = null;
 });
 
 it('walks forward and back, naming the mountain only at the end', async () => {
@@ -155,7 +164,9 @@ const facts: Recap = {
 const hidden = { includeHiddenElements: true };
 const next = () => fireEvent.press(screen.getByTestId('recap-next'));
 // The drawings are hidden from a screen reader, so the queries have to ask.
-const drawn = (id: string) => screen.queryByTestId(id, hidden);
+// The story card only: the shared image draws the same things off-screen.
+const inCard = () => within(screen.getByTestId('recap-card'));
+const drawn = (id: string) => inCard().queryByTestId(id, hidden);
 const fill = (sport: string) => drawn(`ridge-${sport}`)!.props.fill;
 
 it('draws each fact card with its own sport lit on the small mountain', async () => {
@@ -177,7 +188,7 @@ it('draws each fact card with its own sport lit on the small mountain', async ()
   expect(matLit[0]).not.toEqual(matLit[1]);
   expect(ironLit[1]).not.toEqual(ironLit[0]);
   const height = (id: string) =>
-    StyleSheet.flatten(screen.getByTestId(id, hidden).props.style).height;
+    StyleSheet.flatten(inCard().getByTestId(id, hidden).props.style).height;
   // 100 of 125 kg on a 120 point block.
   expect([height('lift-from'), height('lift-added')]).toEqual([96, 24]);
 
@@ -225,4 +236,62 @@ it('keeps the mountain’s colours when the card’s sport is not on it', async 
   await next();
   expect(screen.getByText('Blue belt, 2 stripes')).toBeTruthy();
   expect(fill('strength')).not.toEqual(greyed);
+});
+
+// What the shared image shows, which a screen reader never does.
+const image = () => within(screen.getByTestId('recap-export', { includeHiddenElements: true }));
+const imageTitle = () => image().getByTestId('recap-export-title', hidden).props.children;
+const toPoster = async () => {
+  await waitFor(() => screen.getByTestId('recap-next'));
+  await next();
+  await next();
+};
+
+it('shares the card on screen as a story image, from any card', async () => {
+  await render(<RecapScreen />);
+  await waitFor(() => screen.getByTestId('recap-share'));
+  expect(imageTitle()).toBe('2 weeks. One mountain. Yours.');
+  await next();
+  expect(imageTitle()).toBe('Week of 10 August');
+
+  await fireEvent.press(screen.getByTestId('recap-share'));
+  await waitFor(() => expect(mockShare).toHaveBeenCalled());
+  const [ref, options] = mockShare.mock.calls[0] as [{ current: unknown }, object];
+  expect(ref.current).toBeTruthy();
+  expect(options).toEqual({ height: 1920, dialogTitle: 'Share your year' });
+  expect(screen.queryByTestId('recap-numbers')).toBeNull();
+});
+
+it('hides the numbers in both the card and the image, and remembers it', async () => {
+  await render(<RecapScreen />);
+  await toPoster();
+  expect(inCard().getByText('sessions')).toBeTruthy();
+  expect(image().getByText('sessions', hidden)).toBeTruthy();
+
+  await fireEvent.press(screen.getByTestId('recap-numbers'));
+  expect(inCard().queryByText('sessions')).toBeNull();
+  expect(image().queryByText('sessions', hidden)).toBeNull();
+  expect(mockWritePref).toHaveBeenCalledWith('a', 'recap_numbers', '0');
+});
+
+it('starts with the numbers off when they were turned off before', async () => {
+  mockPref = '0';
+  await render(<RecapScreen />);
+  await toPoster();
+  expect(inCard().queryByText('sessions')).toBeNull();
+  expect(screen.getByTestId('recap-numbers').props.accessibilityState.checked).toBe(false);
+});
+
+it('says why an image could not be made, and stays quiet on a dismissal', async () => {
+  await render(<RecapScreen />);
+  await waitFor(() => screen.getByTestId('recap-share'));
+  mockShare.mockResolvedValueOnce({ ok: false, reason: 'failed', message: 'dismissed' });
+  await fireEvent.press(screen.getByTestId('recap-share'));
+  expect(screen.queryByTestId('recap-share-error')).toBeNull();
+
+  mockShare.mockResolvedValueOnce({ ok: false, reason: 'capture', message: 'No image.' });
+  await fireEvent.press(screen.getByTestId('recap-share'));
+  await waitFor(() => screen.getByText('No image.'));
+  await next();
+  expect(screen.queryByTestId('recap-share-error')).toBeNull();
 });

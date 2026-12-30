@@ -127,15 +127,16 @@ export const CARD_EXPORT_WIDTH = 1080;
 export function cardCaptureSize(
   scale = PixelRatio.get(),
   platform: string = Platform.OS,
+  pixels: number = CARD_EXPORT_WIDTH,
 ): number {
   // Anything that is not iOS takes the size as final pixels. Written as "not
   // iOS" rather than "is android" because web and any future target follow the
   // pixel reading; iOS is the one that multiplies.
-  if (platform !== 'ios') return CARD_EXPORT_WIDTH;
+  if (platform !== 'ios') return pixels;
   // A zero, negative or non-finite scale would divide the card into something
   // enormous or NaN. Falling back to 1 exports at 1080 pt — wrong by the same
   // factor the old code was, but bounded and recognisable.
-  return CARD_EXPORT_WIDTH / (Number.isFinite(scale) && scale > 0 ? scale : 1);
+  return pixels / (Number.isFinite(scale) && scale > 0 ? scale : 1);
 }
 
 export type ShareResult =
@@ -197,7 +198,11 @@ function scheduleRelease(uri: string): void {
  * it off-screen rather than not at all; see the export host in the session
  * screen.
  */
-export async function shareCard(ref: RefObject<ViewInstance | null>): Promise<ShareResult> {
+export async function shareCard(
+  ref: RefObject<ViewInstance | null>,
+  // The session card is square. The year recap asks for a story's 1080 x 1920.
+  { height = CARD_EXPORT_WIDTH, dialogTitle = 'Share your session' } = {},
+): Promise<ShareResult> {
   if (!ref.current) {
     return { ok: false, reason: 'failed', message: 'The card was not ready to share.' };
   }
@@ -226,11 +231,12 @@ export async function shareCard(ref: RefObject<ViewInstance | null>): Promise<Sh
     // `cardCaptureSize` for why passing the pixel figure straight in exported
     // a 3240px, 10.5 MB card from a 3× phone.
     const side = cardCaptureSize();
+    const tall = cardCaptureSize(PixelRatio.get(), Platform.OS, height);
     uri = await captureRef(ref, {
       format: 'png',
       quality: 1,
       width: side,
-      height: side,
+      height: tall,
       result: 'tmpfile',
     });
   } catch (err) {
@@ -247,7 +253,7 @@ export async function shareCard(ref: RefObject<ViewInstance | null>): Promise<Sh
       // iOS uses this to pick which apps can receive it; without it the sheet
       // offers file-manager targets instead of Instagram.
       UTI: 'public.png',
-      dialogTitle: 'Share your session',
+      dialogTitle,
     });
     return { ok: true };
   } catch (err) {

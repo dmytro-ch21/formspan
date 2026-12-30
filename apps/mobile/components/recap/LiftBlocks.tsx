@@ -14,9 +14,21 @@ const HEIGHT = 120;
 /** A very small rise still has to be visible. */
 const MIN_ADDED = 4;
 
-export function LiftBlocks({ from, to, ratio }: { from: string; to: string; ratio: number }) {
-  const added = Math.max(MIN_ADDED, Math.round(HEIGHT * (1 - ratio)));
-  const base = HEIGHT - added;
+export function LiftBlocks({
+  from,
+  to,
+  ratio,
+  height = HEIGHT,
+  fixedText = false,
+}: {
+  from: string;
+  to: string;
+  ratio: number;
+  height?: number;
+  fixedText?: boolean;
+}) {
+  const added = Math.max(MIN_ADDED, Math.round(height * (1 - ratio)));
+  const base = height - added;
   return (
     // The card's sentence says both weights; the drawing is not read out.
     <View
@@ -26,14 +38,18 @@ export function LiftBlocks({ from, to, ratio }: { from: string; to: string; rati
     >
       <View style={styles.column}>
         <View style={[styles.block, { height: base }]} testID="lift-from" />
-        <Text style={styles.label}>{from}</Text>
+        <Text allowFontScaling={!fixedText} style={styles.label}>
+          {from}
+        </Text>
       </View>
       <View style={styles.column}>
         <View>
           <View style={[styles.added, { height: added }]} testID="lift-added" />
           <View style={[styles.block, { height: base }]} />
         </View>
-        <Text style={styles.label}>{to}</Text>
+        <Text allowFontScaling={!fixedText} style={styles.label}>
+          {to}
+        </Text>
       </View>
     </View>
   );

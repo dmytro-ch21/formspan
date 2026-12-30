@@ -33,6 +33,7 @@ export function RidgeArt({
   markDay,
   rise = SIZE.rise,
   ground = SIZE.ground,
+  fixedText = false,
 }: {
   weeks: RecapWeek[];
   markPeak?: boolean;
@@ -45,6 +46,8 @@ export function RidgeArt({
   markDay?: string;
   rise?: number;
   ground?: number;
+  /** For an exported image, which must not grow with the phone's text size. */
+  fixedText?: boolean;
 }) {
   const shape = ridge(weeks, { width: SIZE.width, rise, ground });
   if (!shape) return null;
@@ -121,6 +124,7 @@ export function RidgeArt({
             <Text
               key={c.start}
               maxFontSizeMultiplier={1.3}
+              allowFontScaling={!fixedText}
               style={[
                 Typography.meta,
                 {
@@ -147,7 +151,9 @@ export function RidgeArt({
         {(silhouette || lit ? [] : present).map((s) => (
           <View key={s} style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
             <View style={{ width: 10, height: 10, backgroundColor: colors[s] }} />
-            <Text style={[Typography.meta, { color: vola.textMuted }]}>{LABEL[s]}</Text>
+            <Text allowFontScaling={!fixedText} style={[Typography.meta, { color: vola.textMuted }]}>
+              {LABEL[s]}
+            </Text>
           </View>
         ))}
       </View>
