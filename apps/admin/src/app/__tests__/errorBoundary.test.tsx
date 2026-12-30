@@ -1,6 +1,9 @@
 /**
  * @vitest-environment jsdom
  */
+// First: Next 16.5's render modules need the AsyncLocalStorage its server
+// runtime installs on globalThis.
+import "next/dist/server/node-environment-baseline";
 import { cleanup, render } from "@testing-library/react";
 import {
   createHTMLErrorHandler,
@@ -168,7 +171,8 @@ describe("Next keeps the digest the API client stamped", () => {
   it("the HTML handler returns it unchanged", async () => {
     const err = await stamped();
     const sent = err.digest;
-    const handler = createHTMLErrorHandler(false, false, new Map(), [], () => {}, undefined);
+    // Next 16.5 added `reactBrowserBailout` as the third argument.
+    const handler = createHTMLErrorHandler(false, false, false, new Map(), [], () => {});
     const digest = handler(err, {} as never);
     expect(digest).toBe(sent);
     expect(failureFromDigest(digest as string)?.kind).toBe("forbidden");

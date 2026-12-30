@@ -29,3 +29,9 @@ sharp 0.35.4 (the root pin) and source-map-js 1.2.1, both already on main. The
 pin moves to 0.35.6, the version Next now uses, which is what the pin is for, and
 the lockfile takes 1.3.0 throughout. The script's range blindness is not fixed
 here.
+
+**Next 16.5 broke one admin test, not the app.** `errorBoundary.test.tsx` calls
+Next's internal error handlers: the HTML one gained a third argument, and the
+render modules now need the `AsyncLocalStorage` Next's server runtime installs,
+so the test imports `node-environment-baseline` first. Both handler tests still
+fail when the API client stops stamping the digest.
