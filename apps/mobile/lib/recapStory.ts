@@ -5,7 +5,7 @@
  * The shape's name is on the last card only: that is the story's ending.
  */
 import type { Recap, RecapShape } from './recapStore';
-import { formatVolume, formatWeight, type UnitSystem } from './units';
+import { formatVolume, formatWeight, weightUnit, weightUnitName, type UnitSystem } from './units';
 import { describeBelt, type Belt } from '@/components/Belt';
 
 export const SHAPE_NAMES: Record<RecapShape, string> = {
@@ -69,6 +69,7 @@ export type StoryCard =
       lift: { from: string; to: string; ratio: number } | null;
       /** The year's total, under the lift. */
       total: string | null;
+      units: UnitSystem;
     }
   | { kind: 'game'; kicker: string; title: string; line: string }
   | {
@@ -141,6 +142,7 @@ function facts(recap: Recap, units: UnitSystem): StoryCard[] {
         line: `From ${from} in your first four weeks of it in ${recap.year} to ${to}, as logged.`,
         lift: { from, to, ratio: lift.from_kg / lift.to_kg },
         total: `${total} lifted in ${recap.year}.`,
+        units,
       });
     } else {
       cards.push({
@@ -150,6 +152,7 @@ function facts(recap: Recap, units: UnitSystem): StoryCard[] {
         line: `Lifted in ${recap.year}.`,
         lift: null,
         total: null,
+        units,
       });
     }
   }
@@ -217,13 +220,14 @@ export function storyCards(recap: Recap, units: UnitSystem): StoryCard[] {
   ];
 }
 
-/** A screen reader says "lb" as two letters and "248t" as nothing useful. */
-const spokenWeights = (text: string) =>
-  text
-    .replace(/(\d)kg\b/g, '$1 kilograms')
-    .replace(/(\d)k lb\b/g, '$1 thousand pounds')
-    .replace(/(\d)lb\b/g, '$1 pounds')
+/** A screen reader says a unit's abbreviation as letters, so say the word. */
+function spokenWeights(text: string, units: UnitSystem): string {
+  const [short, name] = [weightUnit(units), weightUnitName(units)];
+  return text
+    .replace(new RegExp(`(\\d)k ${short}\\b`, 'g'), `$1 thousand ${name}`)
+    .replace(new RegExp(`(\\d)${short}\\b`, 'g'), `$1 ${name}`)
     .replace(/(\d)t\b/g, '$1 tonnes');
+}
 
 /** One card read as one sentence, for VoiceOver. */
 export function cardSentence(card: StoryCard): string {
@@ -231,5 +235,5 @@ export function cardSentence(card: StoryCard): string {
   if (card.kind === 'iron' && card.total) parts.push(card.total);
   if (card.kind === 'poster') parts.push(card.stats.map((s) => `${s.value} ${s.label}`).join(', '));
   const sentence = parts.map((p) => p.replace(/\.$/, '')).join('. ') + '.';
-  return card.kind === 'iron' ? spokenWeights(sentence) : sentence;
+  return card.kind === 'iron' ? spokenWeights(sentence, card.units) : sentence;
 }
