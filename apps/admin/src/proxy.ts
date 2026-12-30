@@ -10,7 +10,12 @@ import { clerkMiddleware, createRouteMatcher } from "@clerk/nextjs/server";
 // their own `assertAdmin` rather than trusting this matcher or the layout: a
 // server action is an endpoint the router exposes independently of the page it
 // was declared beside, so route-level protection does not reach it.
-const isProtectedRoute = createRouteMatcher(["/users(.*)", "/health(.*)", "/content(.*)"]);
+const isProtectedRoute = createRouteMatcher([
+  "/users(.*)",
+  "/health(.*)",
+  "/content(.*)",
+  "/recap(.*)",
+]);
 
 export default clerkMiddleware(async (auth, req) => {
   if (isProtectedRoute(req)) {
