@@ -125,10 +125,10 @@ def run_integration() -> int:
     return subprocess.call([*GO_TEST_ARGS, "./..."], cwd=BACKEND, env=env)
 
 
-def run_all() -> int:
+def run_all(go_args: tuple[str, ...] = ("./...",)) -> int:
     env = {**os.environ, REQUIRE_ENV: "1"}
     proc = subprocess.Popen(
-        [*GO_TEST_ARGS, "-json", "./..."],
+        [*GO_TEST_ARGS, "-json", *go_args],
         cwd=BACKEND,
         env=env,
         stdout=subprocess.PIPE,

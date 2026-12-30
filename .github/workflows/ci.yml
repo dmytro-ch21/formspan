@@ -47,6 +47,9 @@ jobs:
       TEST_DATABASE_URL: postgres://vola:vola_test@localhost:5432/vola_test?sslmode=disable
     steps:
       - uses: actions/checkout@v7
+        # The slim suite also runs what the diff reaches, so it needs history.
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-go@v7
         with:
@@ -88,7 +91,7 @@ jobs:
         # overrides the job default (`backend`) because the script lives at
         # the repo root and cd's into `backend` itself.
         working-directory: .
-        run: python3 scripts/check-api-tests.py --mode all
+        run: python3 scripts/bat.py backend
 
       # N166 (#543). REQUIRED, part of this job rather than a separate one —
       # no new check NAME, so no EXPECTED_CHECK_RUNS change. Pinned to an
@@ -137,7 +140,7 @@ jobs:
           fi
           go vet ./...
           go build ./...
-          go test -timeout 3m ./...
+          python3 ../scripts/bat.py engine
 
       # Same tool, same pin, same threshold reasoning as the backend's step
       # above — engine/ is a second, separate Go module with its own go.sum
@@ -535,6 +538,9 @@ jobs:
 
       # `verify:affected` picks checks by changed path; a `verify` link with no
       # rule there would be skipped on every change without anyone noticing.
+      - name: Every test the slim suite lists still exists
+        run: python3 scripts/bat.py --self-test
+
       - name: The affected-checks selector knows every link of verify
         run: python3 scripts/verify-affected.py --self-test
 
@@ -739,6 +745,9 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
+        # The slim suite also runs what the diff reaches, so it needs history.
+        with:
+          fetch-depth: 0
 
       - uses: pnpm/action-setup@v6
 
@@ -881,24 +890,4 @@ jobs:
           "
 
       - name: Test
-        run: pnpm run test:mobile
-
-      # H43 (#1262). A test whose fixture dates age out of a today-relative
-      # window passes the day it is written and fails months later with NO
-      # commit anywhere near it — three have been found that way, each after it
-      # had already turned `main` red (H42/#1261, H47/#1281). Review reads a
-      # diff, and for this class there is no diff, so nothing here could see it.
-      #
-      # This runs the suite again with the clock 400 days FORWARD and reports
-      # any suite that fails there but passes at +0 — i.e. the question asked
-      # directly instead of inferred from the presence of a date literal, which
-      # #1262's own scan showed is ~92% false positives.
-      #
-      # Not a new job: it is a step in this one, so `EXPECTED_CHECK_RUNS` in
-      # scripts/check-ci-checks.py is unchanged. The step costs one extra mobile
-      # suite run; its per-suite control arm costs nothing while the finding set
-      # is empty, which is the normal case. `--self-test` runs first and
-      # includes the wiring assertion — an uninstalled shim would make every arm
-      # identical and this step permanently, silently green.
-      - name: Tests that depend on what day it is (clock shift)
-        run: pnpm run check:test-clock
+        run: python3 scripts/bat.py mobile

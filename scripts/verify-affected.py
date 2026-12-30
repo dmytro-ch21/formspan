@@ -37,6 +37,7 @@ RULES = {
     "check:doc-merge": (DOCS,),
     "check:verify-chain": (),
     "check:verify-affected": (),
+    "check:bat": ("apps/mobile/lib/__tests__/",),
     "check:ci-detector": (),
     "check:pr-work": (),
     "check:evidence-latch": (),
@@ -158,7 +159,7 @@ def run(cmd, cwd=ROOT, env=None):
     return subprocess.run(cmd, cwd=cwd, env=env).returncode == 0
 
 
-def mobile_tests(changed):
+def mobile_tests(changed, always=()):
     mine = [p for p in changed if p.startswith(MOBILE)]
     # Config changes move every test.
     if any(re.match(r"apps/mobile/(jest|babel|tsconfig|package\.json|app\.config|metro)", p) for p in mine):
@@ -173,15 +174,14 @@ def mobile_tests(changed):
             print(listed.stderr)
             return False
         related = [l for l in listed.stdout.split("\n") if l.endswith((".ts", ".tsx"))]
-    tests = sorted(set(related) | set(scanning_tests()))
+    tests = sorted(set(related) | set(scanning_tests()) | set(always))
     print(f"mobile: {len(tests)} test files for {len(mine)} changed files")
     return run(["npx", "jest", "--maxWorkers=3", "--runTestsByPath", *tests], cwd=ROOT / MOBILE, env=env)
 
 
-def backend_tests(changed):
+def affected_packages(changed):
+    """The Go packages a change reaches, and how many there are in all."""
     mine = [p for p in changed if p.startswith(API)]
-    if not mine:
-        return True  # only the contract changed; test:contract covers it
     listed = subprocess.run(
         ["go", "list", "-f", '{{.ImportPath}}|{{.Dir}}|{{join .Imports " "}} {{join .TestImports " "}} {{join .XTestImports " "}}', "./..."],
         cwd=ROOT / API, check=True, capture_output=True, text=True,
@@ -200,9 +200,16 @@ def backend_tests(changed):
         if not more:
             break
         hit |= more
+    return hit, len(packages)
+
+
+def backend_tests(changed):
+    if not any(p.startswith(API) for p in changed):
+        return True  # only the contract changed; test:contract covers it
+    hit, total = affected_packages(changed)
     if not os.environ.get("TEST_DATABASE_URL"):
         print("NOTE: TEST_DATABASE_URL is unset, so Postgres tests will SKIP. CI runs them.")
-    print(f"backend: {len(hit)} of {len(packages)} packages")
+    print(f"backend: {len(hit)} of {total} packages")
     return run(["go", "test", "-p", "1", "-timeout", "3m", *sorted(hit)], cwd=ROOT / API)
 
 
