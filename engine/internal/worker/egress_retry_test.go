@@ -103,21 +103,21 @@ func TestRemoveDockerResourceWithRetry_CommandFailsButResourceIsAlreadyGone(t *t
 	// "false" always exits non-zero (stands in for `docker network rm`
 	// against a target that plain never existed); `exists` says gone from
 	// the very first check.
-	exists := func(context.Context) bool { return false }
+	checks := 0
+	exists := func(context.Context) bool { checks++; return false }
 
-	start := time.Now()
 	err := removeDockerResourceWithRetry(ctx, "test remove", exists, "false")
-	elapsed := time.Since(start)
 
 	if err != nil {
 		t.Fatalf("removeDockerResourceWithRetry = %v, want nil — exists already says the resource "+
 			"is gone, so the command's own non-zero exit must not override that", err)
 	}
-	// Must return on the FIRST attempt, not after a 500ms retry interval —
-	// this is the "fast-pass", not merely "eventually succeeds".
-	if elapsed > 250*time.Millisecond {
-		t.Fatalf("returned after %v, want near-instant — this looks like it retried at least once "+
-			"instead of trusting exists on the very first check", elapsed)
+	// Must return on the FIRST attempt — this is the "fast-pass", not merely
+	// "eventually succeeds". Counted rather than timed (F71): a 250ms upper
+	// bound on spawning a subprocess measures the host as much as the code.
+	if checks != 1 {
+		t.Fatalf("exists was consulted %d times, want exactly 1 — this looks like it retried "+
+			"instead of trusting exists on the very first check", checks)
 	}
 }
 
