@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/openai/openai-go/v3"
 	"github.com/openai/openai-go/v3/option"
@@ -39,11 +40,22 @@ type openAICompleter struct {
 // only return the error its author already believes the SDK returns; that is
 // the shape this repo has been burned by, and F16 turns on getting it right.
 func newOpenAI(apiKey, model string, opts ...option.RequestOption) *openAICompleter {
+	base := []option.RequestOption{
+		option.WithAPIKey(apiKey),
+		option.WithMaxRetryDelay(openAIMaxRetryDelay),
+	}
 	return &openAICompleter{
-		client: openai.NewClient(append([]option.RequestOption{option.WithAPIKey(apiKey)}, opts...)...),
+		client: openai.NewClient(append(base, opts...)...),
 		model:  model,
 	}
 }
+
+// openAIMaxRetryDelay is the longest server-requested `Retry-After` the SDK
+// will wait out; a longer one ends the attempts and returns the status. Since
+// openai-go 3.111 the unset default is two minutes (it was 8s), which outlasts
+// a caller's deadline: a 429 then arrived as a timeout with no status, so it
+// was metered against the athlete as if the provider had answered (F16).
+const openAIMaxRetryDelay = 8 * time.Second
 
 func (o *openAICompleter) Model() string { return o.model }
 

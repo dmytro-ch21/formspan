@@ -76,10 +76,11 @@ func TestNewPool_RealUnreachableDatabase_FailsFast(t *testing.T) {
 // instead points NewPool at a listener that accepts the TCP connection and
 // then goes silent forever — never sending the bytes pgx's handshake is
 // waiting on — so without a bounded context the call would hang
-// indefinitely. Mutate bootstrapPingTimeout's use away (e.g. pass
-// context.Background() straight to Ping) and this is the test that goes
+// indefinitely. Mutate bootstrapPingTimeout's use away (drop the
+// context.WithTimeout in bootstrapPing) and this is the test that goes
 // red, by hanging past its own test timeout rather than merely reporting a
-// wrong duration.
+// wrong duration. It also goes red, at 60s, if the ping moves back behind
+// the pool: see NewPool.
 func TestNewPool_BootstrapPing_HonorsBoundedTimeout(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
