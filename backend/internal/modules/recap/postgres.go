@@ -133,9 +133,9 @@ func (r *PostgresRepository) lifts(ctx context.Context, userID string, from, to 
 		return nil, nil, err
 	}
 	var l LiftSet
-	var inYear bool
-	_, err = pgx.ForEachRow(rows, []any{&l.ExerciseID, &l.Exercise, &l.SessionID, &l.StartedAt, &l.Kg, &inYear}, func() error {
-		if inYear {
+	var proves bool
+	_, err = pgx.ForEachRow(rows, []any{&l.ExerciseID, &l.Exercise, &l.SessionID, &l.StartedAt, &l.Kg, &proves}, func() error {
+		if proves {
 			year = append(year, l)
 		} else {
 			others = append(others, l)
@@ -177,27 +177,31 @@ func (r *PostgresRepository) badgeFacts(ctx context.Context, userID string, from
 
 	// For each technique, the first time it was ever landed in a later session
 	// than one it was worked on in. Of those that happened this year, the one
-	// with the most sessions of work behind it.
+	// with the most sessions of work behind it. Only finished sessions are work
+	// behind it, as only they are sessions anywhere else in the recap.
 	var done Proof
 	err = r.db.QueryRow(ctx, `
-		WITH landed AS (
+		WITH worked AS (
+			SELECT d.technique_id, ds.id, ds.started_at
+			FROM sessions ds
+			JOIN bjj_session_tags d ON d.session_id = ds.id AND d.user_id = $1 AND d.event = 'drilled'
+			WHERE ds.user_id = $1 AND ds.sport = 'bjj' AND ds.ended_at IS NOT NULL
+		),
+		landed AS (
 			SELECT DISTINCT ON (tg.technique_id) tg.technique_id, s.id, s.started_at, s.ended_at
 			FROM sessions s
-			JOIN bjj_session_tags tg ON tg.session_id = s.id AND tg.user_id = $1
-			JOIN bjj_session_tags d ON d.user_id = $1 AND d.technique_id = tg.technique_id AND d.event = 'drilled'
-			JOIN sessions ds ON ds.id = d.session_id AND ds.user_id = $1 AND ds.sport = 'bjj'
-			WHERE s.user_id = $1 AND s.sport = 'bjj' AND tg.event = 'scored' AND s.started_at < $3
-			  AND ds.started_at < s.started_at
+			JOIN bjj_session_tags tg ON tg.session_id = s.id AND tg.user_id = $1 AND tg.event = 'scored'
+			JOIN (SELECT technique_id, min(started_at) AS first_at FROM worked GROUP BY technique_id) w
+			  ON w.technique_id = tg.technique_id AND s.started_at > w.first_at
+			WHERE s.user_id = $1 AND s.sport = 'bjj' AND s.started_at < $3
 			ORDER BY tg.technique_id, s.started_at, s.id
 		)
 		SELECT l.id, l.started_at
 		FROM landed l
-		JOIN bjj_session_tags d ON d.user_id = $1 AND d.technique_id = l.technique_id AND d.event = 'drilled'
-		JOIN sessions ds ON ds.id = d.session_id AND ds.user_id = $1 AND ds.sport = 'bjj'
-		  AND ds.started_at < l.started_at
+		JOIN worked w ON w.technique_id = l.technique_id AND w.started_at < l.started_at
 		WHERE l.started_at >= $2 AND l.ended_at IS NOT NULL
 		GROUP BY l.technique_id, l.id, l.started_at
-		ORDER BY count(DISTINCT ds.id) DESC, l.started_at, l.technique_id
+		ORDER BY count(DISTINCT w.id) DESC, l.started_at, l.technique_id
 		LIMIT 1`, userID, from, to).Scan(&done.SessionID, &done.StartedAt)
 	switch {
 	case err == nil:

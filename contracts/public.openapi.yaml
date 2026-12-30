@@ -139,11 +139,13 @@ components:
                 description: >
                   `first_landing`: the first landing ever logged is in this
                   year; never given with a promotion above white belt recorded.
-                  `drilled_landed`: a technique first landed, this year, in a
-                  later session than one it was worked on in; of several, the
-                  one with the most such sessions before.
-                  `new_peak`: the year's heaviest unassisted working set of an
-                  exercise, above everything logged before it, with the exercise
+                  `drilled_landed`: the first landing of a technique that came
+                  in a later session than a finished one it was worked on in,
+                  where that landing is in this year; of several techniques,
+                  the one with the most such sessions before.
+                  `new_peak`: the heaviest unassisted working set of an exercise
+                  in the year's finished sessions, above everything logged
+                  before it, with the exercise
                   trained 28 days or more earlier; of several, the exercise
                   trained in the most sessions this year. Assisted machines do
                   not count.

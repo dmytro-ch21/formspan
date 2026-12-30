@@ -192,6 +192,27 @@ func TestBadgesAreEarnedFromTheCallersRowsAndLeaveWithThem(t *testing.T) {
 	proof := mat(again, day(3, 3), "scored", "recap_bg_armbar")
 	want("landed again", of(again), BadgeDrilledLanded, proof)
 
+	// Work tagged in a session never finished is neither the work behind a
+	// landing nor part of the count.
+	const open = "recap_bg_open"
+	o := mat(open, day(1, 6), "drilled", "recap_bg_armbar")
+	exec(`UPDATE sessions SET ended_at = NULL WHERE id = $1`, o)
+	mat(open, day(2, 3), "scored", "recap_bg_armbar")
+	want("unfinished drill", of(open), BadgeDrilledLanded, "")
+	mat(open, day(3, 3), "drilled", "recap_bg_kimura")
+	kimura := mat(open, day(3, 10), "scored", "recap_bg_kimura")
+	for d := range 3 {
+		extra := mat(open, day(1, 7+d), "drilled", "recap_bg_armbar")
+		exec(`UPDATE sessions SET ended_at = NULL WHERE id = $1`, extra)
+	}
+	exec(`UPDATE sessions SET ended_at = started_at WHERE id = $1`, o)
+	armbar := of(open)[BadgeDrilledLanded]
+	exec(`UPDATE sessions SET ended_at = NULL WHERE id = $1`, o)
+	want("unfinished drill, another technique", of(open), BadgeDrilledLanded, kimura)
+	if armbar == "" || armbar == kimura {
+		t.Errorf("finished drill should count: %q", armbar)
+	}
+
 	// The technique with the most sessions of work behind its first landing,
 	// not the one landed first, and counting only the work before the landing.
 	const pick = "recap_bg_pick"

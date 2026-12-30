@@ -64,7 +64,8 @@ func badges(year int, loc *time.Location, sessions []Session, f Facts) []Badge {
 	return out
 }
 
-// newPeak is the year's heaviest set of an exercise, where it is heavier than
+// newPeak is the heaviest set in the year's finished sessions of an exercise,
+// where it is heavier than
 // anything logged before it and the exercise had been trained 28 days or more
 // earlier. Of the exercises that qualify, the one trained in the most sessions.
 //
@@ -77,7 +78,7 @@ func newPeak(lifts, others []LiftSet) *Proof {
 		byExercise[s.ExerciseID] = append(byExercise[s.ExerciseID], s)
 	}
 	var best *Proof
-	var bestName string
+	var bestKey string
 	var bestN int
 	var bestRise float64
 	for id, list := range byExercise {
@@ -111,11 +112,14 @@ func newPeak(lifts, others []LiftSet) *Proof {
 			continue
 		}
 		n, rise := len(list), (top.Kg-base)/base
+		// The name settles a full tie, and the id two of one name, so two
+		// loads of one recap agree.
+		key := top.Exercise + "\x00" + id
 		better := best == nil || n > bestN || (n == bestN && rise > bestRise) ||
-			(n == bestN && rise == bestRise && top.Exercise < bestName)
+			(n == bestN && rise == bestRise && key < bestKey)
 		if better {
 			best = &Proof{SessionID: top.SessionID, StartedAt: top.StartedAt}
-			bestName, bestN, bestRise = top.Exercise, n, rise
+			bestKey, bestN, bestRise = key, n, rise
 		}
 	}
 	return best

@@ -65,8 +65,9 @@ type Facts struct {
 	TonnageKg float64
 	Lifts     []LiftSet
 	// OtherLifts is the same reading of everything else logged before the year
-	// ended: earlier years, and sessions never finished. It proves nothing, and
-	// can only show that a lift is not a new best.
+	// ended: earlier years, and sessions never finished. No badge is dated or
+	// linked to one; it shows how long an exercise has been trained, and that a
+	// lift is not a new best.
 	OtherLifts []LiftSet
 	// FirstLanding is the first session the athlete ever logged landing
 	// something in, and nil if that session was never finished.

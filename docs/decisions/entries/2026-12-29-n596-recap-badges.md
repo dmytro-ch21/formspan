@@ -18,7 +18,7 @@ Choices the plan did not settle:
   year, or from two weeks before, means it is not a peak.
 - **Drilled, then landed** is per technique the first landing ever in a later
   session than one it was worked on in. One completed in an earlier year is not
-  this year's.
+  this year's. A drill tagged in a session never finished does not count.
 - **A light week names its first session**, and the first such week is used.
   `light` intent does not count, only `deload`.
 - **Above white belt** means any recorded promotion past white, dated or not.
