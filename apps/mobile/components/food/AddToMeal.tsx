@@ -1,6 +1,7 @@
 import { useAuth } from '@clerk/clerk-expo';
 import { useState } from 'react';
 import { AccessibilityInfo, Modal, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { PressableScale } from '@/components/ui/PressableScale';
 import { vola } from '@/constants/Colors';
@@ -35,6 +36,7 @@ export function AddToMeal({
 }) {
   const { userId } = useAuth();
   const accent = useAccent();
+  const insets = useSafeAreaInsets();
   const [open, setOpen] = useState(false);
   const [meal, setMeal] = useState<Meal>('breakfast');
   const [portions, setPortions] = useState(1);
@@ -93,8 +95,7 @@ export function AddToMeal({
       </PressableScale>
 
       {open && (
-        <Modal
-          supportedOrientations={MODAL_ORIENTATIONS}
+        <Modal supportedOrientations={MODAL_ORIENTATIONS}
           visible
           transparent
           onRequestClose={() => setOpen(false)}
@@ -102,7 +103,15 @@ export function AddToMeal({
           <View style={styles.scrim}>
             <ScrollView
               style={styles.sheet}
-              contentContainerStyle={styles.body}
+              contentContainerStyle={[
+                styles.body,
+                {
+                  // Clear of the notch or camera in landscape, and the home bar.
+                  paddingLeft: 20 + insets.left,
+                  paddingRight: 20 + insets.right,
+                  paddingBottom: 20 + Math.max(insets.bottom, 16),
+                },
+              ]}
               accessibilityViewIsModal
               onAccessibilityEscape={() => setOpen(false)}
             >
@@ -219,7 +228,7 @@ const styles = StyleSheet.create({
     borderTopLeftRadius: 20,
     borderTopRightRadius: 20,
   },
-  body: { padding: 20, gap: 14, paddingBottom: 36 },
+  body: { padding: 20, gap: 14 },
   name: { fontSize: 18, fontWeight: '700', color: vola.text },
   portions: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   step: {
