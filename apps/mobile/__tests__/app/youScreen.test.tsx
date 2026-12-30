@@ -113,6 +113,16 @@ jest.mock('@/lib/sync', () => ({
 // pass against a You screen that still rendered them, because the stub draws
 // nothing either way.
 jest.mock('@/components/RoadmapSummary', () => ({ RoadmapSummary: () => null }));
+// N593: it takes a `useFocusEffect` of its own, and the mock below keeps only
+// the last one registered. Its behaviour is covered in recapScreen.test.tsx.
+jest.mock('@/components/recap/RecapEntry', () => {
+  const { View } = jest.requireActual('react-native');
+  return {
+    RecapEntry: ({ dismissable }: { dismissable?: boolean }) => (
+      <View testID={dismissable ? 'recap-entry-dismissable' : 'recap-entry-kept'} />
+    ),
+  };
+});
 // N529: the header's share bell calls `useFocusEffect` too, and it renders
 // AFTER this screen's own call — so with the real component mounted, the
 // `refocus` this file captures below would be the bell's callback, not the
@@ -197,6 +207,11 @@ function livePhase(kind: Phase['kind']): Phase {
     notes: '',
   };
 }
+
+it('offers the recap, without a dismiss', async () => {
+  await render(<YouScreen />);
+  expect(screen.getByTestId('recap-entry-kept')).toBeTruthy();
+});
 
 describe('what a count renders as', () => {
   it('renders nothing at zero, rather than a zero', () => {

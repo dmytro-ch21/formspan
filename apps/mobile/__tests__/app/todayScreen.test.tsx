@@ -353,6 +353,20 @@ beforeEach(() => {
   mockLogFood.mockResolvedValue(undefined);
 });
 
+jest.mock('@/components/recap/RecapEntry', () => {
+  const { View } = jest.requireActual('react-native');
+  return {
+    RecapEntry: ({ dismissable }: { dismissable?: boolean }) => (
+      <View testID={dismissable ? 'recap-entry-dismissable' : 'recap-entry-kept'} />
+    ),
+  };
+});
+
+it('offers the recap on Today, dismissably', async () => {
+  await render(<TodayScreen />);
+  expect(screen.getByTestId('recap-entry-dismissable')).toBeTruthy();
+});
+
 describe('the way into the day panel (N541 tranche 1, #972)', () => {
   it("fills the day panel's body cache for the signed-in athlete, over the check-in card's 30 days (N568, #1129)", async () => {
     mockRefreshBody.mockClear();

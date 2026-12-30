@@ -521,6 +521,23 @@ const CREATE_BODY_CHECKINS_CACHE = `
   );
 `;
 
+/**
+ * N593: the year recap as the server last sent it, so the story and its share
+ * image work without signal after one load. `payload` is NULL once the server
+ * says there is no recap; `dismissed` is the athlete closing Today's card, and
+ * outlives that.
+ */
+const CREATE_RECAP_CACHE = `
+  CREATE TABLE IF NOT EXISTS recap_cache (
+    user_id TEXT NOT NULL,
+    year INTEGER NOT NULL,
+    payload TEXT,
+    dismissed INTEGER NOT NULL DEFAULT 0,
+    fetched_at TEXT NOT NULL,
+    PRIMARY KEY (user_id, year)
+  );
+`;
+
 const CREATE_BODY_PHASES_CACHE = `
   CREATE TABLE IF NOT EXISTS body_phases_cache (
     user_id TEXT NOT NULL,
@@ -970,7 +987,7 @@ const CREATE_STEPS_READ_STATE = `
  * make it independently idempotent or freeze the `CREATE` statements at their
  * historical shapes from that version onward.
  */
-const SCHEMA_VERSION = 45;
+const SCHEMA_VERSION = 46;
 
 /** Tables this file owns. Typed so a guard can't be pointed at a typo. */
 type LocalTable =
@@ -993,6 +1010,7 @@ type LocalTable =
   | 'detected_activities'
   | 'body_checkins_cache'
   | 'body_phases_cache'
+  | 'recap_cache'
   | 'body_cache_fetches'
   | 'daily_steps'
   | 'steps_read_state';
@@ -1180,6 +1198,7 @@ export async function migrate(db: SQLite.SQLiteDatabase): Promise<void> {
   await db.execAsync(CREATE_BODY_CACHE_FETCHES);
   await db.execAsync(CREATE_DAILY_STEPS);
   await db.execAsync(CREATE_STEPS_READ_STATE);
+  await db.execAsync(CREATE_RECAP_CACHE);
   await db.execAsync(
     `CREATE INDEX IF NOT EXISTS activities_user_id_idx ON activities (user_id);`,
   );

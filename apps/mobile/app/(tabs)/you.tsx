@@ -6,6 +6,7 @@ import { ScreenHeader, TAB_BAR_CLEARANCE } from '@/components/ScreenHeader';
 import { Avatar } from '@/components/Avatar';
 import { BjjRankHeader } from '@/components/BjjRankHeader';
 import { RoadmapSummary } from '@/components/RoadmapSummary';
+import { RecapEntry } from '@/components/recap/RecapEntry';
 import { Text, View } from '@/components/Themed';
 import { CardGlass } from '@/components/ui/CardGlass';
 import { Icon, type IconName } from '@/components/ui/Icon';
@@ -655,6 +656,8 @@ export default function YouScreen() {
                 athlete on no roadmap with no focus, so a strength-only account
                 never sees an empty BJJ block. */}
             <RoadmapSummary />
+
+            <RecapEntry />
 
             {/* Everything that involves another person, in one place.
 

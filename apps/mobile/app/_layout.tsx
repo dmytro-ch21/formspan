@@ -425,6 +425,8 @@ function RootStack() {
             list it came from, rather than becoming a tab of its own. */}
         <Stack.Screen name="workout/[id]" options={{ title: 'Workout' }} />
         <Stack.Screen name="settings" options={{ title: 'Settings' }} />
+        {/* A sheet, so swiping down closes the story. */}
+        <Stack.Screen name="recap" options={{ presentation: 'modal', headerShown: false }} />
         <Stack.Screen name="settings/units" options={{ title: 'Units' }} />
         <Stack.Screen name="profile/edit" options={{ title: 'Edit profile' }} />
         {/* The check-in for one day. Titled here so the back button from it

@@ -16,6 +16,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ScreenHeader, TAB_BAR_CLEARANCE } from '@/components/ScreenHeader';
+import { RecapEntry } from '@/components/recap/RecapEntry';
 import { fabBottom } from '@/lib/tabBarChrome';
 
 import { Text, View } from '@/components/Themed';
@@ -1094,6 +1095,8 @@ export default function TodayScreen() {
         />
 
         <View style={styles.body}>
+          <RecapEntry dismissable />
+
           {/*
             Steps the day the section below describes. Restored on direct
             user instruction: "we can go to before dates or future ones" is
