@@ -25554,3 +25554,21 @@ and an iPad run will pass them vacuously.
   is ignored. Before 1 January in `tz`: 404.
 - **Auth** — signed out: 401. Another athlete's sessions never change the
   answer. Flag off: 404 even with data.
+
+## Year recap on the phone (`app/recap.tsx`, N593)
+
+- **Happy path** — with a recap available, Today and You show "Your 2026 is
+  ready"; it opens a sheet of cards; Next, Back and tapping move through them;
+  the mountain's name appears on the last card only; Close, Done and swiping
+  down all leave.
+- **Edge** — dismissing Today's card keeps it gone after a restart, and You
+  still shows it. A year with under 12 sessions or 6 active weeks tells the
+  shorter story with no biggest week. Unsynced sessions are counted on the last
+  card.
+- **Offline** — after one load the story opens in airplane mode. Never loaded
+  and offline: it says it needs a connection.
+- **Errors** — flag off or year not over: no card on either screen.
+- **Auth** — sign out and sign in as another athlete on the same phone: nothing
+  of the first athlete's recap appears.
+- **Device** — VoiceOver reads each card as one sentence and can move, close
+  and dismiss; large text does not clip the buttons; Duo both screens.
