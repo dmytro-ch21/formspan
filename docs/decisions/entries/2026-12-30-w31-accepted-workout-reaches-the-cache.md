@@ -34,5 +34,5 @@ timer, can still be acknowledged between the list response and the cache write:
 `cacheWorkouts` then overwrites that edit with the older copy, or drops a
 just-created plan until the next pull. It needs an owed plan change and an
 overlapping sync, and the same window is in `workouts.tsx`, `session/start.tsx`
-and `seed.ts`, so it belongs in `cacheWorkouts`, not here. And
+and `seed.ts`, so it belongs in `cacheWorkouts`, not here (F74). And
 `app/workout/[id].tsx` still shows a fetched plan without caching it.
