@@ -7,6 +7,7 @@
 import type { Recap, RecapShape } from './recapStore';
 import { formatVolume, formatWeight, weightUnit, weightUnitName, type UnitSystem } from './units';
 import { describeBelt, type Belt } from '@/components/Belt';
+import { BADGE_ART, type BadgeKind } from '@/components/ui/badges.generated';
 
 export const SHAPE_NAMES: Record<RecapShape, string> = {
   trailhead: 'The Trailhead',
@@ -55,6 +56,28 @@ const total = (w: Recap['ridge']['weeks'][number]) => w.bjj_min + w.strength_min
 
 export type Stat = { value: string; label: string };
 
+export type EarnedBadge = { kind: BadgeKind; name: string; date: string };
+
+// `about` is read under a lone badge; with several there is room for names only.
+const BADGES: Record<BadgeKind, { name: string; about: string }> = {
+  first_landing: {
+    name: 'First one in your log',
+    about: 'The first move you logged landing live.',
+  },
+  drilled_landed: {
+    name: 'Drilled, then landed',
+    about: 'A technique you worked on landed in a later session.',
+  },
+  new_peak: {
+    name: 'New peak',
+    about: 'Heavier than your own best from at least four weeks before.',
+  },
+  light_week: {
+    name: 'A light week in the weight room',
+    about: 'A week you marked as a deload. Rest is part of training.',
+  },
+};
+
 export type StoryCard =
   | { kind: 'opening'; kicker: string; title: string; line: string }
   | { kind: 'peak'; kicker: string; title: string; line: string }
@@ -72,6 +95,7 @@ export type StoryCard =
       units: UnitSystem;
     }
   | { kind: 'game'; kicker: string; title: string; line: string }
+  | { kind: 'badges'; kicker: string; title: string; line: string; badges: EarnedBadge[] }
   | {
       kind: 'promotion';
       kicker: string;
@@ -164,6 +188,23 @@ function facts(recap: Recap, units: UnitSystem): StoryCard[] {
       line: `Landed ${count(game.landed, 'time')} across ${count(game.sessions, 'session')}, from your notes.`,
     });
   }
+  // A kind this build has no art for is left out, not drawn blank.
+  const earned = (recap.badges ?? []).filter((b) => Object.hasOwn(BADGE_ART, b.kind));
+  if (earned.length > 0) {
+    const badges = earned.map((b) => {
+      const kind = b.kind as BadgeKind;
+      const on = dayOf(b.achieved_on);
+      return { kind, name: BADGES[kind].name, date: `${on.day} ${on.month}` };
+    });
+    const [only] = badges;
+    cards.push({
+      kind: 'badges',
+      kicker: 'What you earned',
+      title: badges.length === 1 ? only.name : count(badges.length, 'badge'),
+      line: badges.length === 1 ? `${only.date}. ${BADGES[only.kind].about}` : '',
+      badges,
+    });
+  }
   if (promotion && BELTS.includes(promotion.belt)) {
     const belt = promotion.belt as Belt;
     const on = dayOf(promotion.promoted_on);
@@ -231,7 +272,11 @@ function spokenWeights(text: string, units: UnitSystem): string {
 
 /** One card read as one sentence, for VoiceOver. */
 export function cardSentence(card: StoryCard): string {
-  const parts = [card.kicker, card.title, card.line];
+  const parts = [card.kicker, card.title];
+  if (card.line) parts.push(card.line);
+  if (card.kind === 'badges' && card.badges.length > 1) {
+    parts.push(...card.badges.map((b) => `${b.name}, ${b.date}`));
+  }
   if (card.kind === 'iron' && card.total) parts.push(card.total);
   if (card.kind === 'poster' && card.stats.length > 0) parts.push(card.stats.map((s) => `${s.value} ${s.label}`).join(', '));
   const sentence = parts.map((p) => p.replace(/\.$/, '')).join('. ') + '.';

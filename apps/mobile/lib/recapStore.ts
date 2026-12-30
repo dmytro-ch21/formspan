@@ -41,6 +41,8 @@ export type Recap = {
     degree: number;
     promoted_on: string;
   } | null;
+  /** Earned ones only, oldest first. Absent in a copy kept from before. */
+  badges?: { kind: string; achieved_on: string }[];
 };
 
 export type StoredRecap = {

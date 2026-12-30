@@ -346,3 +346,26 @@ it('says nothing about numbers that are switched off', async () => {
   expect(inCard().getByLabelText(/Your mountain/).props.accessibilityLabel).not.toContain('..');
   expect(inCard().getByLabelText(/Your mountain/).props.accessibilityLabel).not.toContain('. .');
 });
+
+it.each([1, 2, 3, 4])('lays out %i earned badges, on screen and in the image', async (n) => {
+  const kinds = ['first_landing', 'drilled_landed', 'new_peak', 'light_week'].slice(0, n);
+  mockStored = {
+    recap: { ...recap, badges: kinds.map((kind) => ({ kind, achieved_on: '2026-09-01' })) },
+    dismissed: false,
+    fetchedAt: null,
+  };
+  await render(<RecapScreen />);
+  await waitFor(() => screen.getByTestId('recap-next'));
+  await next();
+  await next();
+  const widths = kinds.map((kind) => drawn(`badge-${kind}`)!.props.width);
+  expect(new Set(widths).size).toBe(1);
+  expect(widths).toHaveLength(n);
+  expect(widths[0]).toBe([168, 104, 88, 88][n - 1]);
+  for (const kind of kinds) expect(image().getByTestId(`badge-${kind}`, hidden)).toBeTruthy();
+  for (const text of image().getAllByText(/\S/, hidden)) {
+    expect(text.props.allowFontScaling).toBe(false);
+  }
+  // Nothing hints at the ones not earned.
+  expect(screen.queryAllByTestId(/^badge-/, hidden)).toHaveLength(2 * n);
+});

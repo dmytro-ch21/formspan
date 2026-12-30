@@ -155,3 +155,54 @@ it('says nothing about gaps, ranks or other people on the fact cards', () => {
   const words = factCards(facts).map(cardSentence).join(' ');
   expect(words).not.toMatch(/miss|gap|streak|top \d|rank|others|only|just/i);
 });
+
+describe('the badges card (N597)', () => {
+  const base = {
+    year: 2026,
+    from: '2026-08-03',
+    to: '2026-12-27',
+    edition: 'full' as const,
+    ridge: {
+      shape: 'late_summit' as const,
+      weeks: [{ start: '2026-08-03', bjj_min: 60, strength_min: 0, running_min: 0 }],
+      peak: { start: '2026-08-03', minutes: 60 },
+    },
+    totals: { sessions: 14 },
+  };
+  const badgesOf = (badges: { kind: string; achieved_on: string }[] | undefined) =>
+    storyCards({ ...base, badges }, 'metric').find((c) => c.kind === 'badges');
+
+  it('is absent with nothing earned, or nothing this build can draw', () => {
+    expect(badgesOf(undefined)).toBeUndefined();
+    expect(badgesOf([])).toBeUndefined();
+    expect(badgesOf([{ kind: 'toString', achieved_on: '2026-09-01' }])).toBeUndefined();
+  });
+
+  it('names a lone badge and says what it was for', () => {
+    const card = badgesOf([{ kind: 'new_peak', achieved_on: '2026-11-19' }])!;
+    expect(card.title).toBe('New peak');
+    expect(card.line).toBe(
+      '19 November. Heavier than your own best from at least four weeks before.',
+    );
+  });
+
+  it('counts several, and reads each one out', () => {
+    const card = badgesOf([
+      { kind: 'first_landing', achieved_on: '2026-08-11' },
+      { kind: 'unknown_yet', achieved_on: '2026-09-01' },
+      { kind: 'light_week', achieved_on: '2026-11-30' },
+    ])!;
+    expect(card.title).toBe('2 badges');
+    expect(cardSentence(card)).toBe(
+      'What you earned. 2 badges. First one in your log, 11 August. A light week in the weight room, 30 November.',
+    );
+  });
+
+  it('never speaks of missed days or other people', () => {
+    const every = ['first_landing', 'drilled_landed', 'new_peak', 'light_week'];
+    const words = every
+      .map((kind) => cardSentence(badgesOf([{ kind, achieved_on: '2026-09-01' }])!))
+      .join(' ');
+    expect(words).not.toMatch(/miss|streak|gap|rank|top |better than|others|only /i);
+  });
+});

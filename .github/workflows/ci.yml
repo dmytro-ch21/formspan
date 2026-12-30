@@ -264,6 +264,9 @@ jobs:
       - name: Brand copies have not drifted
         run: pnpm run check:brand-copies
 
+      - name: Generated icons and badges match the brand kit
+        run: pnpm run check:icons
+
       # H14 (#948): the brand rasters still depict their SVG masters, and their
       # bytes are pinned. Beside brand-copies, and it needs this job's install
       # for sharp. It prints what it measures, so this log records a Linux render.
