@@ -533,6 +533,11 @@ jobs:
       - name: Append-only docs merge safely, and still end with their gap list
         run: python3 scripts/append-only-merge.py --check
 
+      # `verify:affected` picks checks by changed path; a `verify` link with no
+      # rule there would be skipped on every change without anyone noticing.
+      - name: The affected-checks selector knows every link of verify
+        run: python3 scripts/verify-affected.py --self-test
+
       # The detector for "this PR received ZERO check runs", which is
       # indistinguishable from every check passing. This step runs its OFFLINE
       # self-test only — the live half needs an authenticated `gh` and a PR, and
