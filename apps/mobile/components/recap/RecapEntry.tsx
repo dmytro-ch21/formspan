@@ -62,7 +62,7 @@ export function RecapEntry({ dismissable = false }: { dismissable?: boolean }) {
     <View style={[styles.card, { borderColor: accent.ink }]}>
       <Pressable
         onPress={() => router.push('/recap')}
-        style={styles.open}
+        style={({ pressed }) => [styles.open, pressed && styles.pressed]}
         accessibilityRole="button"
         accessibilityLabel={`Your ${year} is ready. See your year.`}
         testID="recap-entry"
@@ -76,7 +76,7 @@ export function RecapEntry({ dismissable = false }: { dismissable?: boolean }) {
             setState({ ...state, dismissed: true });
             dismissRecap(state.userId, year).catch(() => {});
           }}
-          style={styles.dismiss}
+          style={({ pressed }) => [styles.dismiss, pressed && styles.pressed]}
           accessibilityRole="button"
           accessibilityLabel="Dismiss"
           testID="recap-entry-dismiss"
@@ -99,5 +99,6 @@ const styles = StyleSheet.create({
   open: { flex: 1, padding: Spacing.lg, gap: Spacing.xs },
   title: { ...Typography.title, color: vola.text },
   action: { ...Typography.emphasis },
+  pressed: { opacity: 0.6 },
   dismiss: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
 });

@@ -84,7 +84,7 @@ export default function RecapScreen() {
         </View>
         <Pressable
           onPress={() => router.back()}
-          style={styles.close}
+          style={({ pressed }) => [styles.close, pressed && styles.pressed]}
           accessibilityRole="button"
           accessibilityLabel="Close"
           testID="recap-close"
@@ -128,7 +128,7 @@ export default function RecapScreen() {
             {at > 0 ? (
               <Pressable
                 onPress={back}
-                style={styles.button}
+                style={({ pressed }) => [styles.button, pressed && styles.pressed]}
                 accessibilityRole="button"
                 testID="recap-back"
               >
@@ -139,7 +139,11 @@ export default function RecapScreen() {
             )}
             <Pressable
               onPress={last ? () => router.back() : next}
-              style={[styles.button, styles.primary, { backgroundColor: accent.accent }]}
+              style={({ pressed }) => [
+                styles.button,
+                { backgroundColor: accent.accent },
+                pressed && styles.pressed,
+              ]}
               accessibilityRole="button"
               testID={last ? 'recap-done' : 'recap-next'}
             >
@@ -227,7 +231,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     borderRadius: Radius.md,
   },
-  primary: {},
+  pressed: { opacity: 0.6 },
   buttonText: { ...Typography.emphasis, color: vola.text },
   empty: { flex: 1, alignItems: 'center', justifyContent: 'center' },
 });
