@@ -1,0 +1,80 @@
+/**
+ * N593 — the recap read cache, against real SQLite: what survives a dead spot,
+ * what a "no recap" answer clears, and whose row it is.
+ */
+import { ApiError } from '../apiError';
+import { dismissRecap, readRecap, recapYear, refreshRecap, type Recap } from '../recapStore';
+import { migratedFixture, type FixtureDb } from './support/sqlite';
+
+let mockFixture: FixtureDb;
+
+jest.mock('../db', () => {
+  const real = jest.requireActual('../db');
+  return { ...real, getDb: async () => mockFixture };
+});
+
+const mockApi = jest.fn((..._a: unknown[]): Promise<unknown> => Promise.resolve(null));
+jest.mock('../apiRequest', () => ({ apiRequest: (...a: unknown[]) => mockApi(...a) }));
+
+const getToken = () => Promise.resolve('tok');
+const recap: Recap = {
+  year: 2026,
+  from: '2026-08-03',
+  to: '2026-12-27',
+  edition: 'full',
+  ridge: {
+    shape: 'late_summit',
+    weeks: [{ start: '2026-08-03', bjj_min: 60, strength_min: 0, running_min: 0 }],
+    peak: { start: '2026-08-03', minutes: 60 },
+  },
+  totals: { sessions: 12 },
+};
+const refresh = (user = 'a') => refreshRecap(user, 2026, 'Europe/Berlin', getToken);
+
+beforeEach(async () => {
+  mockFixture = await migratedFixture();
+  mockApi.mockReset();
+});
+
+it('asks for the finished year in the athlete’s zone', async () => {
+  mockApi.mockResolvedValue(recap);
+  await refresh();
+  expect(mockApi.mock.calls[0][1]).toBe('/recaps/2026?tz=Europe%2FBerlin');
+  expect(recapYear(new Date(2027, 0, 1))).toBe(2026);
+});
+
+it('keeps the recap for when there is no signal', async () => {
+  mockApi.mockResolvedValue(recap);
+  expect(await refresh()).toBe('fresh');
+  mockApi.mockRejectedValue(new TypeError('Network request failed'));
+  expect(await refresh()).toBe('failed');
+  expect((await readRecap('a', 2026)).recap).toEqual(recap);
+});
+
+it('forgets the recap when the server says there is none', async () => {
+  mockApi.mockResolvedValue(recap);
+  await refresh();
+  mockApi.mockRejectedValue(new ApiError('no recap', 'not_found', 404));
+  expect(await refresh()).toBe('none');
+  expect((await readRecap('a', 2026)).recap).toBeNull();
+});
+
+it('shows one athlete nothing of another’s', async () => {
+  mockApi.mockResolvedValue(recap);
+  await refresh('a');
+  expect(await readRecap('b', 2026)).toEqual({ recap: null, dismissed: false });
+});
+
+it('keeps a dismissal through later answers', async () => {
+  mockApi.mockResolvedValue(recap);
+  await refresh();
+  await dismissRecap('a', 2026);
+  await refresh();
+  expect((await readRecap('a', 2026)).dismissed).toBe(true);
+});
+
+it('does not store a payload it cannot draw', async () => {
+  mockApi.mockResolvedValue({ year: 2026 });
+  expect(await refresh()).toBe('failed');
+  expect((await readRecap('a', 2026)).recap).toBeNull();
+});

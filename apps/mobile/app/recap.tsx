@@ -1,0 +1,233 @@
+/**
+ * The year recap, told as tap-through cards (N593).
+ *
+ * No animation: a card replaces the one before it, which is also what Reduce
+ * Motion asks for. The sheet's own presentation, and its swipe down to close,
+ * are the system's.
+ */
+import { useAuth } from '@clerk/clerk-expo';
+import { useRouter } from 'expo-router';
+import { useEffect, useState } from 'react';
+import { Image, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+
+import { RidgeArt } from '@/components/recap/RidgeArt';
+import { Text } from '@/components/Themed';
+import { Icon } from '@/components/ui/Icon';
+import { vola } from '@/constants/Colors';
+import { Radius, Spacing } from '@/constants/Spacing';
+import { Typography } from '@/constants/Typography';
+import { useAccent } from '@/lib/AccentProvider';
+import { localZone } from '@/lib/history';
+import { cardSentence, storyCards, type StoryCard } from '@/lib/recapStory';
+import { readRecap, recapYear, refreshRecap, type Recap } from '@/lib/recapStore';
+import { countPendingSessions } from '@/lib/sessionStore';
+import { useAuthToken } from '@/lib/useAuthToken';
+
+export default function RecapScreen() {
+  const { userId } = useAuth();
+  const getToken = useAuthToken();
+  const router = useRouter();
+  const insets = useSafeAreaInsets();
+  const accent = useAccent();
+  const year = recapYear();
+
+  // `undefined` until something answers; `null` once the server says there is none.
+  const [recap, setRecap] = useState<Recap | null | undefined>(undefined);
+  const [failed, setFailed] = useState(false);
+  const [pending, setPending] = useState(0);
+  const [index, setIndex] = useState(0);
+  const [width, setWidth] = useState(0);
+
+  useEffect(() => {
+    if (!userId) return;
+    let alive = true;
+    const load = async () => {
+      const cached = await readRecap(userId, year);
+      if (alive && cached.recap) setRecap(cached.recap);
+      const result = await refreshRecap(userId, year, localZone(), getToken);
+      const now = await readRecap(userId, year);
+      const owed = await countPendingSessions(userId);
+      if (!alive) return;
+      setPending(owed);
+      if (result !== 'failed' || now.recap) setRecap(now.recap);
+      else setFailed(true);
+    };
+    load().catch(() => alive && setFailed(true));
+    return () => {
+      alive = false;
+    };
+  }, [userId, getToken, year]);
+
+  const cards = recap ? storyCards(recap) : [];
+  const at = Math.min(index, Math.max(0, cards.length - 1));
+  const card = cards[at];
+  const last = at === cards.length - 1;
+  const back = () => setIndex(Math.max(0, at - 1));
+  const next = () => setIndex(Math.min(cards.length - 1, at + 1));
+
+  return (
+    <View
+      style={[
+        styles.screen,
+        {
+          paddingTop: Platform.OS === 'ios' ? Spacing.lg : insets.top + Spacing.sm,
+          paddingBottom: insets.bottom + Spacing.lg,
+        },
+      ]}
+      testID="recap-screen"
+    >
+      <View style={styles.header}>
+        <View style={styles.lockup}>
+          <Image source={require('@/assets/images/vola-mark.png')} style={styles.mark} />
+          <Text style={styles.lockupText}>VOLA {year}</Text>
+        </View>
+        <Pressable
+          onPress={() => router.back()}
+          style={styles.close}
+          accessibilityRole="button"
+          accessibilityLabel="Close"
+          testID="recap-close"
+        >
+          <Icon name="close" size={20} color={vola.text} />
+        </Pressable>
+      </View>
+
+      {card ? (
+        <>
+          <View style={styles.progress} accessibilityElementsHidden>
+            {cards.map((c, i) => (
+              <View
+                key={c.kind}
+                style={[styles.segment, i <= at && { backgroundColor: accent.ink }]}
+              />
+            ))}
+          </View>
+          <ScrollView
+            contentContainerStyle={styles.scroll}
+            onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
+          >
+            {/* Tap the left third to go back, anywhere else to go on. */}
+            <Pressable
+              accessible={false}
+              onPress={(e) => (e.nativeEvent.locationX < width / 3 ? back() : next())}
+              style={styles.card}
+              testID="recap-card"
+            >
+              <Card card={card} recap={recap!} />
+            </Pressable>
+          </ScrollView>
+          {last && pending > 0 && (
+            <Text style={styles.pending} testID="recap-pending">
+              {pending === 1
+                ? '1 session on this phone is not included yet.'
+                : `${pending} sessions on this phone are not included yet.`}
+            </Text>
+          )}
+          <View style={styles.footer}>
+            {at > 0 ? (
+              <Pressable
+                onPress={back}
+                style={styles.button}
+                accessibilityRole="button"
+                testID="recap-back"
+              >
+                <Text style={styles.buttonText}>Back</Text>
+              </Pressable>
+            ) : (
+              <View style={styles.button} />
+            )}
+            <Pressable
+              onPress={last ? () => router.back() : next}
+              style={[styles.button, styles.primary, { backgroundColor: accent.accent }]}
+              accessibilityRole="button"
+              testID={last ? 'recap-done' : 'recap-next'}
+            >
+              <Text style={[styles.buttonText, { color: accent.on }]}>
+                {last ? 'Done' : 'Next'}
+              </Text>
+            </Pressable>
+          </View>
+        </>
+      ) : (
+        <View style={styles.empty}>
+          <Text style={styles.line}>
+            {recap === null
+              ? `There is no recap for ${year}.`
+              : failed
+                ? "Couldn't load your recap. It needs a connection the first time."
+                : 'Loading your year…'}
+          </Text>
+        </View>
+      )}
+    </View>
+  );
+}
+
+function Card({ card, recap }: { card: StoryCard; recap: Recap }) {
+  return (
+    <View accessible accessibilityLabel={cardSentence(card)} style={styles.content}>
+      <Text style={styles.kicker}>{card.kicker}</Text>
+      <Text style={styles.title} testID="recap-title">
+        {card.title}
+      </Text>
+      <Text style={styles.line}>{card.line}</Text>
+      {(card.kind === 'peak' || card.kind === 'poster' || card.kind === 'opening') && (
+        <RidgeArt
+          weeks={recap.ridge.weeks}
+          markPeak={card.kind === 'peak'}
+          months={card.kind === 'peak'}
+        />
+      )}
+      {card.kind === 'poster' && (
+        <View style={styles.stats}>
+          {card.stats.map((s) => (
+            <View key={s.label} style={styles.stat}>
+              <Text style={styles.statValue}>{s.value}</Text>
+              <Text style={styles.statLabel}>{s.label}</Text>
+            </View>
+          ))}
+        </View>
+      )}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  screen: { flex: 1, backgroundColor: vola.bg, paddingHorizontal: Spacing.lg },
+  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  lockup: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm },
+  mark: { width: 22, height: 22 },
+  lockupText: { ...Typography.emphasis, color: vola.text, letterSpacing: 1.5 },
+  close: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  progress: { flexDirection: 'row', gap: Spacing.xs, marginVertical: Spacing.sm },
+  segment: { flex: 1, height: 3, borderRadius: 2, backgroundColor: vola.line },
+  scroll: { flexGrow: 1 },
+  card: {
+    flexGrow: 1,
+    width: '100%',
+    maxWidth: 480,
+    alignSelf: 'center',
+    justifyContent: 'center',
+  },
+  content: { gap: Spacing.md },
+  kicker: { ...Typography.eyebrow, color: vola.textMuted, textAlign: 'center' },
+  title: { ...Typography.display, color: vola.text, textAlign: 'center' },
+  line: { ...Typography.body, color: vola.textMuted, textAlign: 'center' },
+  stats: { flexDirection: 'row', justifyContent: 'space-around', marginTop: Spacing.md },
+  stat: { alignItems: 'center' },
+  statValue: { ...Typography.display, color: vola.text },
+  statLabel: { ...Typography.meta, color: vola.textMuted },
+  pending: { ...Typography.meta, color: vola.textMuted, textAlign: 'center' },
+  footer: { flexDirection: 'row', gap: Spacing.md, marginTop: Spacing.sm },
+  button: {
+    flex: 1,
+    minHeight: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: Radius.md,
+  },
+  primary: {},
+  buttonText: { ...Typography.emphasis, color: vola.text },
+  empty: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+});
