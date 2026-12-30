@@ -7,3 +7,6 @@
 - Unfriending removes the sections at once.
 - An account waiting to be deleted answers 404.
 - With `profile_pages` off, nobody sees any section.
+- A friend sees no section until the athlete has saved their switches.
+- A lift from a workout still in progress never appears.
+- A viewer whose own account is waiting to be deleted sees no section.

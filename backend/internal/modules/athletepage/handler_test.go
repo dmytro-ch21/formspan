@@ -92,6 +92,12 @@ func newHarness(t *testing.T) *harness {
 		VALUES ('page_it_session', $1, $2, 1, 5, 100, 1, true)`, owner, exercise)
 	x.exec(t, `INSERT INTO body_checkins (user_id, measured_on, weight_kg) VALUES ($1, CURRENT_DATE, 82.5)`, owner)
 	x.exec(t, `INSERT INTO bjj_promotions (user_id, belt, stripes, degree, promoted_on) VALUES ($1, 'blue', 2, 0, '2026-03-01')`, owner)
+	// A workout still in progress, holding a heavier lift than any finished one.
+	x.exec(t, `INSERT INTO sessions (id, user_id, sport, name, started_at)
+		VALUES ('page_it_live', $1, 'strength', 'Still lifting', now() - interval '5 minutes')`, owner)
+	x.exec(t, `INSERT INTO session_sets (session_id, user_id, exercise_id, position, reps, weight_kg, completed)
+		VALUES ('page_it_live', $1, $2, 1, 1, 140, true)`, owner, exercise)
+	x.exec(t, `INSERT INTO profile_page_settings (user_id) VALUES ($1)`, owner)
 	x.exec(t, `UPDATE feature_flags SET enabled = TRUE WHERE key = 'profile_pages'`)
 	return x
 }
@@ -173,7 +179,8 @@ func TestOnlyAFriendSeesSections(t *testing.T) {
 	if _, there := got["weight"]; there {
 		t.Errorf("weight is shown without being switched on: %s", body)
 	}
-	for _, private := range []string{owner, "page_it_session", "secret note", `"rir"`, `"rpe"`, `"session_id"`} {
+	for _, private := range []string{owner, "page_it_session", "secret note", `"rir"`, `"rpe"`, `"session_id"`,
+		"estimated_1rm", "Still lifting", "140", "achieved_at"} {
 		if strings.Contains(body, private) {
 			t.Errorf("response carries %q: %s", private, body)
 		}
@@ -217,9 +224,13 @@ func TestEverySwitchRemovesItsSection(t *testing.T) {
 
 func TestSettingsNeedEverySwitch(t *testing.T) {
 	x := newHarness(t)
+	_, fresh := x.call(t, stranger, "GET", "/v1/profile/page-settings", "")
+	if strings.TrimSpace(fresh) != `{"belt":true,"badges":true,"records":true,"training":true,"weight":false,"confirmed":false}` {
+		t.Errorf("defaults: %s", fresh)
+	}
 	_, body := x.call(t, owner, "GET", "/v1/profile/page-settings", "")
-	if strings.TrimSpace(body) != `{"belt":true,"badges":true,"records":true,"training":true,"weight":false}` {
-		t.Errorf("defaults: %s", body)
+	if strings.TrimSpace(body) != `{"belt":true,"badges":true,"records":true,"training":true,"weight":false,"confirmed":true}` {
+		t.Errorf("saved: %s", body)
 	}
 	code, _ := x.call(t, owner, "PUT", "/v1/profile/page-settings", `{"belt":true,"badges":true,"records":true,"training":true}`)
 	if code != http.StatusBadRequest {
@@ -233,6 +244,48 @@ func TestNothingIsShownWhileTheFlagIsOff(t *testing.T) {
 	x.exec(t, `UPDATE feature_flags SET enabled = FALSE WHERE key = 'profile_pages'`)
 	got, _ := x.page(t, pal)
 	onlyHeader(t, got, "a friend with the flag off")
+}
+
+func TestFriendsSeeNothingUntilTheAthleteConfirms(t *testing.T) {
+	x := newHarness(t)
+	x.befriend(t)
+	x.exec(t, `DELETE FROM profile_page_settings WHERE user_id = $1`, owner)
+	got, _ := x.page(t, pal)
+	onlyHeader(t, got, "a friend before the athlete confirmed")
+	mine, raw := x.page(t, owner)
+	if _, there := mine["records"]; !there {
+		t.Errorf("the athlete's own preview is empty: %s", raw)
+	}
+}
+
+func TestAFriendWaitingToBeDeletedSeesNothing(t *testing.T) {
+	x := newHarness(t)
+	x.befriend(t)
+	x.exec(t, `INSERT INTO account_deletions (user_id, due_at) VALUES ($1, now() + interval '30 days')`, pal)
+	got, _ := x.page(t, pal)
+	onlyHeader(t, got, "a friend who is leaving")
+}
+
+type wrongFriend struct{}
+
+func (wrongFriend) FriendID(context.Context, string, string) (string, bool, error) {
+	return "somebody_else", true, nil
+}
+
+func TestTheFriendMustBeThePageOwner(t *testing.T) {
+	x := newHarness(t)
+	h := NewHandler(NewPostgresRepository(x.pool), Sources{Friends: wrongFriend{}}, nil)
+	x.mux = http.NewServeMux()
+	x.mux.HandleFunc("GET /v1/users/{username}/page", h.Get)
+	got, _ := x.page(t, pal)
+	onlyHeader(t, got, "a friend of somebody else")
+}
+
+func TestAHandleNobodyCanHaveIsNotFound(t *testing.T) {
+	x := newHarness(t)
+	if code, body := x.call(t, pal, "GET", "/v1/users/%00/page", ""); code != http.StatusNotFound {
+		t.Errorf("status %d: %s", code, body)
+	}
 }
 
 func TestAnAccountWaitingToBeDeletedHasNoPage(t *testing.T) {

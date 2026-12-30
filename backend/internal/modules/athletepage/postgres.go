@@ -33,19 +33,29 @@ func (r *PostgresRepository) Owner(ctx context.Context, username string) (Owner,
 	return o, nil
 }
 
-func (r *PostgresRepository) Settings(ctx context.Context, userID string) (Settings, error) {
+func (r *PostgresRepository) Leaving(ctx context.Context, userID string) (bool, error) {
+	var leaving bool
+	err := r.pool.QueryRow(ctx,
+		`SELECT EXISTS (SELECT 1 FROM account_deletions WHERE user_id = $1)`, userID).Scan(&leaving)
+	if err != nil {
+		return false, fmt.Errorf("athletepage: leaving: %w", err)
+	}
+	return leaving, nil
+}
+
+func (r *PostgresRepository) Settings(ctx context.Context, userID string) (Settings, bool, error) {
 	var s Settings
 	err := r.pool.QueryRow(ctx, `
 		SELECT belt, badges, records, training, weight
 		FROM profile_page_settings WHERE user_id = $1`, userID).
 		Scan(&s.Belt, &s.Badges, &s.Records, &s.Training, &s.Weight)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return DefaultSettings, nil
+		return DefaultSettings, false, nil
 	}
 	if err != nil {
-		return Settings{}, fmt.Errorf("athletepage: settings: %w", err)
+		return Settings{}, false, fmt.Errorf("athletepage: settings: %w", err)
 	}
-	return s, nil
+	return s, true, nil
 }
 
 func (r *PostgresRepository) SaveSettings(ctx context.Context, userID string, s Settings) error {

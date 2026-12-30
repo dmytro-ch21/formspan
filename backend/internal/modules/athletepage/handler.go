@@ -49,7 +49,10 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 	claims, _ := auth.ClaimsFromContext(ctx)
 	username := strings.ToLower(strings.TrimSpace(r.PathValue("username")))
 
-	owner, err := h.repo.Owner(ctx, username)
+	owner, err := Owner{}, ErrNotFound
+	if profile.CouldBeSomeone(username) {
+		owner, err = h.repo.Owner(ctx, username)
+	}
 	if errors.Is(err, ErrNotFound) {
 		apihttp.WriteError(w, http.StatusNotFound, apihttp.CodeNotFound, "no such user")
 		return
@@ -76,7 +79,12 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 			fail(w, r, err)
 			return
 		}
-		if friends && id == owner.ID {
+		leaving, err := h.repo.Leaving(ctx, claims.UserID)
+		if err != nil {
+			fail(w, r, err)
+			return
+		}
+		if friends && id == owner.ID && !leaving {
 			page.Relation = "friend"
 		}
 	}
@@ -101,9 +109,13 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 // fill reads each section the owner shows. A section switched off is not read
 // at all.
 func (h *Handler) fill(ctx context.Context, ownerID string, page *Page) error {
-	show, err := h.repo.Settings(ctx, ownerID)
+	show, confirmed, err := h.repo.Settings(ctx, ownerID)
 	if err != nil {
 		return err
+	}
+	// Nothing reaches a friend before the athlete has confirmed their switches.
+	if !confirmed && page.Relation != "self" {
+		return nil
 	}
 	if show.Belt {
 		promotions, err := h.from.Promotions.ListPromotions(ctx, ownerID)
@@ -163,7 +175,7 @@ func (h *Handler) records(ctx context.Context, ownerID string) ([]ExerciseRecord
 	if len(ids) == 0 {
 		return out, nil
 	}
-	found, err := h.from.Lifts.Records(ctx, ownerID, ids)
+	found, err := h.from.Lifts.FinishedRecords(ctx, ownerID, ids)
 	if err != nil {
 		return nil, err
 	}
@@ -180,7 +192,7 @@ func (h *Handler) records(ctx context.Context, ownerID string) ([]ExerciseRecord
 			row.Records = append(row.Records, Record{
 				Kind: rec.Kind, Value: rec.Value, Reps: rec.Reps, AssistedReps: rec.AssistedReps,
 				WeightKg: rec.WeightKg, Seconds: rec.Seconds, DistanceM: rec.DistanceM,
-				AchievedAt: rec.AchievedAt,
+				AchievedOn: rec.AchievedAt.UTC().Format(time.DateOnly),
 			})
 		}
 		out = append(out, row)
@@ -188,15 +200,22 @@ func (h *Handler) records(ctx context.Context, ownerID string) ([]ExerciseRecord
 	return out, nil
 }
 
+type settingsReply struct {
+	Settings
+	// Confirmed is false until the athlete has saved them; friends see nothing
+	// until then.
+	Confirmed bool `json:"confirmed"`
+}
+
 // GetSettings is the caller's own switches.
 func (h *Handler) GetSettings(w http.ResponseWriter, r *http.Request) {
 	claims, _ := auth.ClaimsFromContext(r.Context())
-	s, err := h.repo.Settings(r.Context(), claims.UserID)
+	s, confirmed, err := h.repo.Settings(r.Context(), claims.UserID)
 	if err != nil {
 		fail(w, r, err)
 		return
 	}
-	apihttp.WriteJSON(w, http.StatusOK, s)
+	apihttp.WriteJSON(w, http.StatusOK, settingsReply{s, confirmed})
 }
 
 // PutSettings replaces them. Every switch must be named, so a client that does
@@ -223,7 +242,7 @@ func (h *Handler) PutSettings(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, err)
 		return
 	}
-	apihttp.WriteJSON(w, http.StatusOK, s)
+	apihttp.WriteJSON(w, http.StatusOK, settingsReply{s, true})
 }
 
 func fail(w http.ResponseWriter, r *http.Request, err error) {

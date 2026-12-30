@@ -1403,6 +1403,21 @@ func (r *PostgresRepository) BestOneRMs(
 func (r *PostgresRepository) Records(
 	ctx context.Context, userID string, ids []string,
 ) ([]ExerciseRecords, error) {
+	return r.records(ctx, userID, ids, false)
+}
+
+// FinishedRecords is the bests another athlete may be shown (N604): from
+// finished sessions only, since one in progress says where somebody is now,
+// and without the estimated 1RM, which the effort rating can be worked out of.
+func (r *PostgresRepository) FinishedRecords(
+	ctx context.Context, userID string, ids []string,
+) ([]ExerciseRecords, error) {
+	return r.records(ctx, userID, ids, true)
+}
+
+func (r *PostgresRepository) records(
+	ctx context.Context, userID string, ids []string, finishedOnly bool,
+) ([]ExerciseRecords, error) {
 	out := []ExerciseRecords{}
 	if len(ids) == 0 {
 		return out, nil
@@ -1460,6 +1475,7 @@ func (r *PostgresRepository) Records(
 			FROM session_sets ss
 			JOIN sessions s ON s.id = ss.session_id
 			WHERE ss.user_id = $1 AND ss.exercise_id = ANY($2) AND `+SQLWorkingSet+`
+			  AND (NOT $3 OR s.ended_at IS NOT NULL)
 		),
 		-- Ties break on when it happened, then on id for a total order.
 		-- Breaking on id alone was unstable: ReplaceSets deletes and
@@ -1485,7 +1501,7 @@ func (r *PostgresRepository) Records(
 		       rn_weight = 1, rn_reps = 1, rn_seconds = 1, rn_distance = 1
 		FROM ranked
 		WHERE rn_weight = 1 OR rn_reps = 1 OR rn_seconds = 1 OR rn_distance = 1`,
-		userID, queryIDs)
+		userID, queryIDs, finishedOnly)
 	if err != nil {
 		return nil, fmt.Errorf("session: records: %w", err)
 	}
@@ -1510,13 +1526,14 @@ func (r *PostgresRepository) Records(
 		return nil, fmt.Errorf("session: records rows: %w", err)
 	}
 
-	best1RM, err := r.BestOneRMs(ctx, userID, queryIDs)
-	if err != nil {
-		return nil, err
-	}
-	oneRMSet, err := r.bestOneRMSets(ctx, userID, queryIDs, best1RM)
-	if err != nil {
-		return nil, err
+	best1RM, oneRMSet := map[string]float64{}, map[string]Record{}
+	if !finishedOnly {
+		if best1RM, err = r.BestOneRMs(ctx, userID, queryIDs); err != nil {
+			return nil, err
+		}
+		if oneRMSet, err = r.bestOneRMSets(ctx, userID, queryIDs, best1RM); err != nil {
+			return nil, err
+		}
 	}
 
 	cutoff := time.Now().Add(-recentWindow)

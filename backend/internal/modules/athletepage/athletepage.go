@@ -9,7 +9,6 @@ package athletepage
 import (
 	"context"
 	"errors"
-	"time"
 
 	"github.com/dmytro-ch21/vola/backend/internal/modules/accomplishment"
 	"github.com/dmytro-ch21/vola/backend/internal/modules/bjj"
@@ -31,7 +30,8 @@ type Settings struct {
 	Weight   bool `json:"weight"`
 }
 
-// DefaultSettings applies until the athlete saves their own.
+// DefaultSettings is what the athlete is offered, and what their own preview
+// shows. Friends see NOTHING until the athlete has saved their switches once.
 var DefaultSettings = Settings{Belt: true, Badges: true, Records: true, Training: true}
 
 // Owner is the athlete whose page is asked for. ID never leaves the server.
@@ -62,7 +62,7 @@ type Record struct {
 	WeightKg     *float64           `json:"weight_kg"`
 	Seconds      *int               `json:"seconds"`
 	DistanceM    *int               `json:"distance_m"`
-	AchievedAt   time.Time          `json:"achieved_at"`
+	AchievedOn   string             `json:"achieved_on"`
 }
 
 type ExerciseRecords struct {
@@ -71,8 +71,8 @@ type ExerciseRecords struct {
 	Records      []Record `json:"records"`
 }
 
-// Page is the answer. A section that is hidden is absent; one that is shown
-// and has nothing in it is empty.
+// Page is the answer. A hidden section is absent. A shown list with nothing in
+// it is empty; belt and weight are also absent when there is none to show.
 type Page struct {
 	Username    string  `json:"username"`
 	DisplayName *string `json:"display_name"`
@@ -89,7 +89,10 @@ type Page struct {
 
 type Repository interface {
 	Owner(ctx context.Context, username string) (Owner, error)
-	Settings(ctx context.Context, userID string) (Settings, error)
+	// Settings reports the athlete's switches and whether they ever saved them.
+	Settings(ctx context.Context, userID string) (Settings, bool, error)
+	// Leaving reports an account waiting to be deleted.
+	Leaving(ctx context.Context, userID string) (bool, error)
 	SaveSettings(ctx context.Context, userID string, s Settings) error
 	LatestWeight(ctx context.Context, userID string) (*Weight, error)
 	ExerciseNames(ctx context.Context, ids []string) (map[string]string, error)
@@ -115,6 +118,6 @@ type (
 	Lifts interface {
 		PinnedExercises(ctx context.Context, userID string) ([]string, error)
 		MostTrainedExercises(ctx context.Context, userID string, limit int) ([]string, error)
-		Records(ctx context.Context, userID string, ids []string) ([]session.ExerciseRecords, error)
+		FinishedRecords(ctx context.Context, userID string, ids []string) ([]session.ExerciseRecords, error)
 	}
 )

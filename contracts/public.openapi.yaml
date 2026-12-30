@@ -3117,6 +3117,10 @@ components:
         records: { type: boolean }
         training: { type: boolean }
         weight: { type: boolean }
+        confirmed:
+          type: boolean
+          readOnly: true
+          description: False until the athlete has saved their switches.
     ProfilePage:
       type: object
       required: [username, display_name, relation]
@@ -3158,7 +3162,7 @@ components:
                     weight_kg: { type: number, nullable: true }
                     seconds: { type: integer, nullable: true }
                     distance_m: { type: integer, nullable: true }
-                    achieved_at: { type: string, format: date-time }
+                    achieved_on: { type: string, format: date }
         training:
           type: array
           items:
@@ -8258,9 +8262,10 @@ paths:
       operationId: getProfilePage
       description: >
         The athlete's name and photo, and for the athlete themselves or an
-        accepted friend the sections they show. A section they hide is absent;
-        one they show with nothing in it is empty. Anyone else gets the name
-        and photo only. Sections are absent for everyone while the
+        accepted friend the sections they show. Friends see no section until
+        the athlete has saved their switches once. A hidden section is absent;
+        a shown list with nothing in it is empty, and belt and weight are also
+        absent when there is none. Anyone else gets the name and photo only. Sections are absent for everyone while the
         `profile_pages` flag is off.
       parameters:
       - name: username
@@ -8281,7 +8286,9 @@ paths:
       operationId: getProfilePageSettings
       responses:
         "200":
-          description: Your switches, or the defaults (all on except weight).
+          description: >
+            Your switches, or the recommended ones (all on except weight) with
+            `confirmed` false. Friends see nothing until you have saved them.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ProfilePageSettings" }
