@@ -7,8 +7,13 @@ Your profile page holds a switch per section and a preview of your own.
 friends can visit and offers the switches, once: dismissing it shares nothing.
 With that in place the `profile_pages` flag is turned on by a migration.
 
-The older sharing switch still governs the feed only, so its text now says
-that rather than "nobody sees anything".
+**Once saved, each switch saves as it is flipped**, like Settings, so a section
+that reads "hidden" is hidden. Before the first save nothing is sent.
+
+The older sharing switch governs the feed only. It is now labelled "Show my
+training in friends' feed", and the profile's training switch says it applies
+even with that off; the earlier wording told athletes their training was
+private while their page could show it.
 
 **Online only**, like the friends screen: it is somebody else's data and is not
 kept on the phone.

@@ -341,7 +341,7 @@ export default function FriendsScreen() {
                       })
                     }
                     accessibilityRole="button"
-                    accessibilityLabel={`Open @${c.username}’s profile`}
+                    accessibilityLabel={`${c.display_name ? `${c.display_name}, ` : ''}@${c.username}. Open profile`}
                     testID={`friends-open-${c.username}`}
                   >
                     <Avatar url={c.avatar_url} handle={c.username} size={40} />
@@ -408,7 +408,7 @@ const styles = StyleSheet.create({
     padding: 12,
   },
   cardBody: { flex: 1, gap: 2 },
-  person: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 14 },
+  person: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 14, minHeight: 44 },
   pressed: { opacity: PRESS_OPACITY },
   cardName: { fontSize: 15, fontWeight: '600' },
   action: { fontSize: 15, fontWeight: '700', minHeight: 44, paddingVertical: 12 },

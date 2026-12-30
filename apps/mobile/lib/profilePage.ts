@@ -8,6 +8,7 @@ export type PageRecord = {
   value: number;
   reps: number | null;
   weight_kg: number | null;
+  assisted_reps: number | null;
   achieved_on: string;
 };
 
@@ -17,7 +18,7 @@ export type ProfilePage = {
   avatar_url?: string;
   relation: 'self' | 'friend' | 'none';
   belt?: { belt: string; stripes: number; degree: number };
-  badges?: { kind: string; achieved_on: string | null }[];
+  badges?: { kind: string; basis: 'measured' | 'reported'; achieved_on: string | null }[];
   records?: {
     exercise_id: string;
     exercise_name: string;

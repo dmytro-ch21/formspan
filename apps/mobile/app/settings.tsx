@@ -482,7 +482,7 @@ export default function SettingsScreen() {
           testID="settings-profile-page"
         />
         <Toggle
-          label="Share training with friends"
+          label="Show my training in friends’ feed"
           // The retroactive half is stated up front. Turning this on shows
           // finished sessions from BEFORE the switch, which is the kind of
           // thing that must not be discovered afterwards.

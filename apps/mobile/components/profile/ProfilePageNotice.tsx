@@ -36,6 +36,8 @@ export function ProfilePageNotice() {
           return;
         }
         const { confirmed } = await fetchPageSettings(getToken);
+        // Saved: nothing left to tell, so stop asking the server.
+        if (confirmed) await writePref(userId, PREF_PROFILE_NOTICE, '1');
         if (alive) setShownFor(confirmed === false ? userId : null);
       })()
         // Offline or unanswered: say nothing rather than guess.

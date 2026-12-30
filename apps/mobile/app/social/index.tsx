@@ -161,6 +161,7 @@ const FeedRow = memo(function FeedRow({
         style={({ pressed }) => [styles.by, pressed && styles.pressed]}
         onPress={() => onOpen(item.from)}
         accessibilityRole="button"
+        accessibilityLabel={`${who}, open profile`}
         testID={`feed-open-${item.id}`}
       >
         {/* The PERSON in the avatar slot, not the sport.
@@ -496,7 +497,7 @@ export default function SocialScreen() {
             testID="social-nudge"
           >
             <Text style={styles.muted}>
-              Your own sessions stay private. You can share them with friends in Settings.
+              Your sessions aren’t in your friends’ feed. You can turn that on in Settings.
             </Text>
           </PressableScale>
         )}
@@ -567,7 +568,7 @@ const styles = StyleSheet.create({
   // contact sheet and the eye cannot tell where one session ends.
   post: { gap: 8, marginBottom: 12 },
   pressed: { opacity: PRESS_OPACITY },
-  by: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  by: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 44 },
   byMetaRow: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 1 },
   handle: { fontSize: 11, color: vola.textDim, marginTop: 1 },
   byBody: { flex: 1, minWidth: 0 },

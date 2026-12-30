@@ -1,13 +1,16 @@
+import { useAuth } from '@clerk/clerk-expo';
 import { Stack, useFocusEffect, useRouter } from 'expo-router';
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { ActivityIndicator, ScrollView, StyleSheet, Switch, View } from 'react-native';
 
 import { Text } from '@/components/Themed';
 import { Button } from '@/components/ui/Button';
+import { PressableScale } from '@/components/ui/PressableScale';
 import { vola } from '@/constants/Colors';
 import { Radius, Spacing } from '@/constants/Spacing';
 import { Typography } from '@/constants/Typography';
 import { useAccent } from '@/lib/AccentProvider';
+import { isNotFound } from '@/lib/apiError';
 import {
   fetchPageSettings,
   savePageSettings,
@@ -20,58 +23,81 @@ import { useAuthToken } from '@/lib/useAuthToken';
 
 export const SECTION_COPY: Record<SectionKey, { label: string; hint: string }> = {
   belt: { label: 'Belt', hint: 'Your current belt and stripes.' },
-  badges: {
-    label: 'Badges',
-    hint: 'Your competition and first-time badges.',
-  },
-  records: {
-    label: 'Records',
-    hint: 'The best set of up to six lifts, with its date.',
-  },
+  badges: { label: 'Badges', hint: 'Your competition and first-time badges.' },
+  records: { label: 'Records', hint: 'The best set of up to six lifts, with its date.' },
   training: {
     label: 'Recent training',
-    hint: 'Your last ten finished sessions: name, date and volume. Never your notes.',
+    hint: 'Your last ten finished sessions: name, sport, date and time, sets and volume. Shown even if your training is not in the feed. Never your notes.',
   },
-  weight: {
-    label: 'Body weight',
-    hint: 'Your latest weigh-in. Off unless you turn it on.',
-  },
+  weight: { label: 'Body weight', hint: 'Your latest weigh-in. Off unless you turn it on.' },
 };
 
-/** What friends see on your profile page. Nothing shows until you save once. */
+/**
+ * What friends see on your profile page. Nothing shows until the first save;
+ * after it each switch saves as it is flipped, like the ones in Settings, so
+ * "hidden" on screen is hidden.
+ */
 export default function ProfileSharingScreen() {
+  const { userId } = useAuth();
+  // Remounted on an account switch: nobody sees another athlete's switches.
+  return <Sharing key={userId ?? ''} />;
+}
+
+function Sharing() {
   const getToken = useAuthToken();
   const router = useRouter();
   const accent = useAccent();
   const [settings, setSettings] = useState<PageSettings | null>(null);
   const [username, setUsername] = useState<string | null | undefined>(undefined);
   const [busy, setBusy] = useState(false);
-  const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Choices made before the first save, which a refetch must not undo.
+  const edited = useRef(false);
 
   const load = useCallback(() => {
     setError(null);
-    Promise.all([fetchPageSettings(getToken), getProfile(getToken)])
-      .then(([s, p]) => {
-        setSettings(s);
-        setUsername(p.username);
+    Promise.all([
+      fetchPageSettings(getToken),
+      // No profile yet is an ordinary first run, not a failure.
+      getProfile(getToken).then(
+        (p) => p.username,
+        (err: unknown) => {
+          if (isNotFound(err)) return null;
+          throw err;
+        },
+      ),
+    ])
+      .then(([s, name]) => {
+        setSettings((was) => (was && edited.current ? was : s));
+        setUsername(name);
       })
       .catch(() => setError('Couldn’t load your settings. Check your connection.'));
   }, [getToken]);
 
   useFocusEffect(load);
 
-  const save = async () => {
-    if (!settings) return;
+  const save = async (next: PageSettings, previous: PageSettings) => {
+    setSettings(next);
     setBusy(true);
     setError(null);
     try {
-      setSettings(await savePageSettings(getToken, settings));
-      setSaved(true);
+      setSettings(await savePageSettings(getToken, next));
+      edited.current = false;
     } catch {
+      setSettings(previous);
       setError('Couldn’t save. What friends see has not changed.');
     } finally {
       setBusy(false);
+    }
+  };
+
+  const flip = (key: SectionKey) => {
+    if (!settings) return;
+    const next = { ...settings, [key]: !settings[key] };
+    if (settings.confirmed) void save(next, settings);
+    else {
+      edited.current = true;
+      setSettings(next);
     }
   };
 
@@ -87,25 +113,34 @@ export default function ProfileSharingScreen() {
       {!settings && !error && <ActivityIndicator />}
       {settings && (
         <View style={styles.group}>
-          {SECTION_KEYS.map((key) => (
-            <View key={key} style={styles.row}>
+          {SECTION_KEYS.map((key, i) => (
+            <PressableScale
+              key={key}
+              style={[styles.row, i > 0 && styles.divided]}
+              onPress={() => flip(key)}
+              disabled={busy}
+              accessibilityRole="switch"
+              accessibilityState={{ checked: settings[key], disabled: busy }}
+              accessibilityLabel={`${SECTION_COPY[key].label}. ${SECTION_COPY[key].hint}`}
+              testID={`profile-section-${key}`}
+            >
               <View style={styles.rowBody}>
                 <Text style={styles.label}>{SECTION_COPY[key].label}</Text>
                 <Text style={styles.muted}>{SECTION_COPY[key].hint}</Text>
               </View>
-              <Switch
-                value={settings[key]}
-                onValueChange={(on) => {
-                  setSaved(false);
-                  setSettings({ ...settings, [key]: on });
-                }}
-                disabled={busy}
-                trackColor={{ true: accent.accent, false: vola.line }}
-                thumbColor={vola.text}
-                accessibilityLabel={`${SECTION_COPY[key].label}. ${SECTION_COPY[key].hint}`}
-                testID={`profile-section-${key}`}
-              />
-            </View>
+              {/* The row is the control; the switch only draws its state. */}
+              <View
+                pointerEvents="none"
+                accessibilityElementsHidden
+                importantForAccessibility="no-hide-descendants"
+              >
+                <Switch
+                  value={settings[key]}
+                  trackColor={{ true: accent.accent, false: vola.line }}
+                  thumbColor={vola.text}
+                />
+              </View>
+            </PressableScale>
           ))}
         </View>
       )}
@@ -117,25 +152,20 @@ export default function ProfileSharingScreen() {
           {!settings && <Button label="Try again" variant="secondary" onPress={load} />}
         </>
       )}
-      {settings && (
+      {settings && !settings.confirmed && (
         <Button
-          label={busy ? 'Saving…' : saved ? 'Saved' : 'Save'}
-          onPress={() => void save()}
+          label={busy ? 'Saving…' : 'Save'}
+          onPress={() => void save(settings, settings)}
           disabled={busy}
           fullWidth
           testID="profile-sharing-save"
         />
       )}
-      {settings?.confirmed && username ? (
+      {settings && username ? (
         <Button
           label="See your page"
           variant="secondary"
-          onPress={() =>
-            router.push({
-              pathname: '/athlete/[username]',
-              params: { username },
-            })
-          }
+          onPress={() => router.push({ pathname: '/athlete/[username]', params: { username } })}
           fullWidth
           testID="profile-sharing-preview"
         />
@@ -168,6 +198,7 @@ const styles = StyleSheet.create({
   },
   rowBody: { flex: 1, gap: Spacing.xxs },
   label: { ...Typography.emphasis, color: vola.text },
+  divided: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: vola.line },
   muted: { ...Typography.meta, color: vola.textMuted },
   error: { ...Typography.meta, color: vola.danger },
 });

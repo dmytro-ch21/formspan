@@ -1,3 +1,4 @@
+import { useAuth } from '@clerk/clerk-expo';
 import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { ActivityIndicator, ScrollView, StyleSheet, View } from 'react-native';
@@ -14,10 +15,10 @@ import {
   labelForAccomplishment,
   type AccomplishmentKind,
 } from '@/lib/accomplishments';
-import { isNotFound } from '@/lib/apiError';
+import { ApiError, isNotFound } from '@/lib/apiError';
 import { sendFriendRequest } from '@/lib/friends';
 import { fetchProfilePage, pageDate, type PageRecord, type ProfilePage } from '@/lib/profilePage';
-import { formatRecord, RECORD_LABEL, type PersonalRecord } from '@/lib/records';
+import { assistedNote, formatRecord, RECORD_LABEL, type PersonalRecord } from '@/lib/records';
 import { formatVolume, formatWeight, type UnitSystem } from '@/lib/units';
 import { useAuthToken } from '@/lib/useAuthToken';
 import { useUnits } from '@/lib/useUnits';
@@ -31,6 +32,12 @@ const SPORTS: Record<string, string> = {
 
 /** One athlete's page: what their switches and friendship let you see. */
 export default function AthleteScreen() {
+  const { userId } = useAuth();
+  // Remounted on an account switch, so nothing one viewer saw survives it.
+  return <Athlete key={userId ?? ''} />;
+}
+
+function Athlete() {
   const { username } = useLocalSearchParams<{ username: string }>();
   const getToken = useAuthToken();
   const router = useRouter();
@@ -43,6 +50,8 @@ export default function AthleteScreen() {
     error?: string;
   } | null>(null);
   const [asked, setAsked] = useState<string | null>(null);
+  const [sending, setSending] = useState(false);
+  const [askError, setAskError] = useState<string | null>(null);
 
   const load = useCallback(
     async (signal?: AbortSignal) => {
@@ -51,12 +60,19 @@ export default function AthleteScreen() {
         setState({ for: username, page });
       } catch (err) {
         if (signal?.aborted) return;
-        setState({
-          for: username,
-          error: isNotFound(err)
-            ? 'There is no athlete with that name.'
-            : 'Couldn’t load this page. Check your connection.',
-        });
+        const gone = isNotFound(err);
+        setState((was) =>
+          // A failed refresh keeps the page already on screen; a page that no
+          // longer exists does not stay.
+          !gone && was?.for === username && was.page
+            ? was
+            : {
+                for: username,
+                error: gone
+                  ? 'There is no athlete with that name.'
+                  : 'Couldn’t load this page. Check your connection.',
+              },
+        );
       }
     },
     [getToken, username],
@@ -73,6 +89,21 @@ export default function AthleteScreen() {
   const current = state?.for === username ? state : null;
   const page = current?.page;
 
+  const addFriend = async (to: string) => {
+    setSending(true);
+    setAskError(null);
+    try {
+      await sendFriendRequest(getToken, to);
+      setAsked(to);
+    } catch (err) {
+      // 409: already asked, already friends, or no username of your own yet.
+      if (err instanceof ApiError && err.status === 409) router.push('/friends');
+      else setAskError('Couldn’t send the request. Check your connection.');
+    } finally {
+      setSending(false);
+    }
+  };
+
   return (
     <ScrollView contentContainerStyle={styles.scroll} testID="athlete-screen">
       <Stack.Screen options={{ title: `@${username}` }} />
@@ -82,7 +113,14 @@ export default function AthleteScreen() {
           <Text style={styles.muted} accessibilityLiveRegion="polite">
             {current.error}
           </Text>
-          <Button label="Try again" variant="secondary" onPress={() => void load()} />
+          <Button
+            label="Try again"
+            variant="secondary"
+            onPress={() => {
+              setState(null);
+              void load();
+            }}
+          />
         </>
       )}
       {page && unitsReady && (
@@ -109,7 +147,9 @@ export default function AthleteScreen() {
 
           {page.relation === 'self' && (
             <View style={styles.card}>
-              <Text style={styles.muted}>This is what your friends can see.</Text>
+              <Text style={styles.muted}>
+                A preview. Friends see this once your switches are saved.
+              </Text>
               <Button
                 label="Choose what to show"
                 variant="secondary"
@@ -125,15 +165,12 @@ export default function AthleteScreen() {
                   ? 'Request sent.'
                   : 'Only friends see more than a name here.'}
               </Text>
+              {askError && <Text style={styles.muted}>{askError}</Text>}
               {asked !== page.username && (
                 <Button
-                  label="Add friend"
-                  onPress={() => {
-                    sendFriendRequest(getToken, page.username)
-                      .then(() => setAsked(page.username))
-                      // 409: already asked, or already friends.
-                      .catch(() => router.push('/friends'));
-                  }}
+                  label={sending ? 'Sending…' : 'Add friend'}
+                  disabled={sending}
+                  onPress={() => void addFriend(page.username)}
                   testID="athlete-add"
                 />
               )}
@@ -186,8 +223,10 @@ function Line({ title, detail, value }: { title: string; detail: string; value?:
 }
 
 function recordDetail(r: PageRecord, u: UnitSystem): string {
-  const set = r.reps && r.weight_kg ? `${r.reps} × ${formatWeight(r.weight_kg, u)} · ` : '';
-  return `${RECORD_LABEL[r.kind]} · ${set}${pageDate(r.achieved_on)}`;
+  // A set that had help never reads as a solo one.
+  const help = assistedNote(r as unknown as PersonalRecord);
+  const set = r.reps && r.weight_kg ? ` · ${r.reps} × ${formatWeight(r.weight_kg, u)}` : '';
+  return `${RECORD_LABEL[r.kind]}${set}${help} · ${pageDate(r.achieved_on)}`;
 }
 
 function Sections({ page, units }: { page: ProfilePage; units: UnitSystem }) {
@@ -223,9 +262,9 @@ function Sections({ page, units }: { page: ProfilePage; units: UnitSystem }) {
       )}
       {page.training && (
         <Section title="Recent training" empty={page.training.length === 0}>
-          {page.training.map((t) => (
+          {page.training.map((t, i) => (
             <Line
-              key={t.ended_at}
+              key={`${t.ended_at}-${i}`}
               title={t.name || SPORTS[t.sport] || 'Training'}
               detail={`${SPORTS[t.sport] ?? 'Training'} · ${new Date(t.ended_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}`}
               value={t.tonnage_kg > 0 ? formatVolume(t.tonnage_kg, units) : undefined}
@@ -239,7 +278,13 @@ function Sections({ page, units }: { page: ProfilePage; units: UnitSystem }) {
             <Line
               key={b.kind}
               title={labelForAccomplishment(b.kind as AccomplishmentKind)}
-              detail={b.achieved_on ? pageDate(b.achieved_on) : 'No date'}
+              // Their own account is never shown as though somebody checked it.
+              detail={[
+                b.achieved_on ? pageDate(b.achieved_on) : 'No date',
+                b.basis === 'reported' ? 'Self-reported' : null,
+              ]
+                .filter(Boolean)
+                .join(' · ')}
             />
           ))}
         </Section>
