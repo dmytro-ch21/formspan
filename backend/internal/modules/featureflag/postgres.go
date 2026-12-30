@@ -57,3 +57,16 @@ func (r *PostgresRepository) List(ctx context.Context) ([]Flag, error) {
 	}
 	return flags, nil
 }
+
+// Set turns a switch on or off, creating it if it has never been set. The
+// description is written only on creation.
+func (r *PostgresRepository) Set(ctx context.Context, key string, enabled bool, description string) error {
+	_, err := r.pool.Exec(ctx, `
+		INSERT INTO feature_flags (key, enabled, description) VALUES ($1, $2, $3)
+		ON CONFLICT (key) DO UPDATE SET enabled = EXCLUDED.enabled, updated_at = now()`,
+		key, enabled, description)
+	if err != nil {
+		return fmt.Errorf("featureflag: set %q: %w", key, err)
+	}
+	return nil
+}

@@ -87,4 +87,16 @@ func TestPostgresRepository_Enabled(t *testing.T) {
 	if enabled {
 		t.Fatalf("an unseeded key must read as disabled, not enabled")
 	}
+
+	// Set creates a switch that was never seeded, and changes it afterwards.
+	key := "test_switch_" + t.Name()
+	t.Cleanup(func() { _, _ = pool.Exec(ctx, `DELETE FROM feature_flags WHERE key = $1`, key) })
+	for _, want := range []bool{true, false, true} {
+		if err := repo.Set(ctx, key, want, "a test switch"); err != nil {
+			t.Fatalf("set %v: %v", want, err)
+		}
+		if got, err := repo.Enabled(ctx, key); err != nil || got != want {
+			t.Fatalf("after set %v: got %v, %v", want, got, err)
+		}
+	}
 }

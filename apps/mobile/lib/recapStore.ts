@@ -55,6 +55,32 @@ export function recapYear(now: Date = new Date()): number {
   return now.getFullYear() - 1;
 }
 
+/**
+ * The recap to show today: this year's if it has been opened early (N601),
+ * otherwise the finished year's.
+ */
+export async function readShownRecap(
+  userID: string,
+  now: Date = new Date(),
+): Promise<StoredRecap & { year: number }> {
+  const current = now.getFullYear();
+  const early = await readRecap(userID, current);
+  if (early.recap) return { ...early, year: current };
+  return { ...(await readRecap(userID, recapYear(now))), year: recapYear(now) };
+}
+
+/** Asks the server about this year first, then the finished one. */
+export async function refreshShownRecap(
+  userID: string,
+  tz: string,
+  getToken: TokenGetter,
+  now: Date = new Date(),
+): Promise<'fresh' | 'none' | 'failed'> {
+  const early = await refreshRecap(userID, now.getFullYear(), tz, getToken);
+  if (early === 'fresh') return early;
+  return refreshRecap(userID, recapYear(now), tz, getToken);
+}
+
 /** Guards the render against a payload this build cannot draw. */
 function parse(payload: string | null): Recap | null {
   if (!payload) return null;
