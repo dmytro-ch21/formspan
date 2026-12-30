@@ -301,9 +301,7 @@ it('shows a food that arrives after the screen opened, and does not reload over 
   await view.rerender(<EditSavedFoodScreen />);
   await waitFor(() => expect(screen.getByTestId('saved-name')).toBeTruthy());
 
-  await act(async () => {
-    fireEvent.changeText(screen.getByTestId('saved-name'), 'Typed by me');
-  });
+  await fireEvent.changeText(screen.getByTestId('saved-name'), 'Typed by me');
   mockSync = { lastSyncAt: 2, syncing: false };
   await view.rerender(<EditSavedFoodScreen />);
   await act(async () => {});
