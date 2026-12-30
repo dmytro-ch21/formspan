@@ -183,6 +183,14 @@ func TestBadgesComeOldestFirstAndInBothEditions(t *testing.T) {
 	if got[0].Basis != "measured" || got[1].Basis != "reported" || got[2].Basis != "reported" || got[3].Basis != "reported" {
 		t.Errorf("basis: %+v", got)
 	}
+	// Each is dated and linked by its own proof.
+	var proofs []string
+	for _, b := range got {
+		proofs = append(proofs, b.AchievedOn+" "+b.SessionID)
+	}
+	if want := []string{"2025-03-03 b", "2025-05-01 first", "2025-05-01 drilled", "2025-08-04 deload"}; !slices.Equal(proofs, want) {
+		t.Errorf("proofs = %v", proofs)
+	}
 	trail := &Recap{Year: 2025, Edition: EditionTrailhead}
 	trail.AddFacts(time.UTC, sessions, f)
 	if len(trail.Badges) != 4 {
