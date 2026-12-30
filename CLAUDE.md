@@ -306,11 +306,21 @@ So, every time:
    branches, hide dirty state, and make `git worktree list` useless as a
    picture of what is actually in flight.
 
-Before every push, run the full local check suite — **one command**:
+Before every push, run the checks your change can affect — **one command**:
 
 ```bash
-pnpm run verify
+pnpm run verify:affected
 ```
+
+**Set by the user 2026-12-29:** *"decrease the tests run only to those that
+actually affect and test an area affected."* It reads what changed since
+`origin/main`, runs the matching links of `verify`, only the mobile tests that
+reach your files (plus the ones that scan source from disk), and only the Go
+packages that import what you touched. A file it has no rule for, a lockfile or
+a workflow runs the whole chain. CI still runs everything on every pull request
+and is the gate. A new link in `verify` needs a rule in
+`scripts/verify-affected.py`; `check:verify-affected` fails without one. The
+full `pnpm run verify` below stays for when you want it.
 
 It chains every check with `&&`, which is the point. Running them as separate
 lines has twice let a **failing typecheck scroll past and the commit happen
