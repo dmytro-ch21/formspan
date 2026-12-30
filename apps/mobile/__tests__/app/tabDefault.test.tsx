@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Text } from 'react-native';
-import { act } from '@testing-library/react-native';
+import { act, screen } from '@testing-library/react-native';
 import { router, Stack } from 'expo-router';
 import { renderRouter } from 'expo-router/testing-library';
 
@@ -74,8 +74,28 @@ import * as TabsLayoutModule from '../../app/(tabs)/_layout';
 jest.unmock('expo-router');
 
 let mockOS: 'ios' | 'android' = 'ios';
-// The root layout mounts it over the app (N600); it is tested on its own.
-jest.mock('@/components/account/DeletionPendingGate', () => ({ DeletionPendingGate: () => null }));
+// The root layout swaps the app for this while a deletion is pending (N600).
+// The screen is tested on its own; here only the swap is.
+let mockDeletion: { pending: boolean; erased: boolean } | null = null;
+const mockDeletionListeners = new Set<() => void>();
+jest.mock('@/lib/accountDeletion', () => {
+  const { useSyncExternalStore } = jest.requireActual<typeof import('react')>('react');
+  return {
+    useDeletionAthlete: () => 'u1',
+    useAccountDeletion: () =>
+      useSyncExternalStore(
+        (l: () => void) => {
+          mockDeletionListeners.add(l);
+          return () => mockDeletionListeners.delete(l);
+        },
+        () => mockDeletion,
+      ),
+  };
+});
+jest.mock('@/components/account/DeletionPendingScreen', () => {
+  const { View } = jest.requireActual<typeof import('react-native')>('react-native');
+  return { DeletionPendingScreen: () => <View testID="deletion-pending" /> };
+});
 jest.mock('react-native/Libraries/Utilities/Platform', () => {
   const base = {
     select: (spec: Record<string, unknown>) =>
@@ -450,6 +470,46 @@ describe('the real root layout, as this file renders it (F70)', () => {
     expect(mockFontsLoaded[0]).toBe(false);
     expect(mockFontsLoaded).toContain(true);
     expect(app.pathname()).toBe('/goals');
+  });
+});
+
+describe('a pending deletion, in the real root layout (N600)', () => {
+  afterEach(() => {
+    mockDeletion = null;
+  });
+
+  it('mounts no screen at all, whatever the link asked for', async () => {
+    mockDeletion = { pending: true, erased: false };
+    await renderRouter(app(realRoot), { initialUrl: '/goals' });
+    await settle();
+    expect(screen.getByTestId('deletion-pending')).toBeTruthy();
+    expect(screen.queryByText('Goals', { includeHiddenElements: true })).toBeNull();
+  });
+
+  // The navigator is unmounted and mounted again, by the real router.
+  it('brings the app back after a restore, and can lock it again', async () => {
+    mockDeletion = { pending: true, erased: false };
+    await renderRouter(app(realRoot), { initialUrl: '/' });
+    await settle();
+    const change = async (next: typeof mockDeletion) => {
+      await act(async () => {
+        mockDeletion = next;
+        mockDeletionListeners.forEach((l) => l());
+      });
+      await settle();
+    };
+    await change(null);
+    expect(screen.queryByTestId('deletion-pending')).toBeNull();
+    expect(screen.getByText('Today', { includeHiddenElements: true })).toBeTruthy();
+    await change({ pending: true, erased: false });
+    expect(screen.getByTestId('deletion-pending')).toBeTruthy();
+    expect(screen.queryByText('Today', { includeHiddenElements: true })).toBeNull();
+  });
+
+  it('is absent for an ordinary account', async () => {
+    await open('/goals', realRoot);
+    expect(screen.getByText('Goals', { includeHiddenElements: true })).toBeTruthy();
+    expect(screen.queryByTestId('deletion-pending')).toBeNull();
   });
 });
 

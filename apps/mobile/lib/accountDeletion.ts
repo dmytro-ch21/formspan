@@ -25,6 +25,9 @@ export const GRACE_DAYS = 30;
 type Listener = (userID: string, deletion: Deletion) => void;
 const listeners = new Set<Listener>();
 
+/** Bumped by every ask and restore, so an older check's late reply is dropped. */
+const changes = new Map<string, number>();
+
 function parse(value: string | null): Deletion | null {
   if (!value) return null;
   try {
@@ -40,8 +43,12 @@ export async function readDeletion(userID: string): Promise<Deletion | null> {
 }
 
 async function send(userID: string, getToken: TokenGetter, method: string): Promise<Deletion> {
+  if (method !== 'GET') changes.set(userID, (changes.get(userID) ?? 0) + 1);
+  const version = changes.get(userID) ?? 0;
   const d = await apiRequest<Deletion>(getToken, '/account/deletion', { method });
   if (typeof d?.pending !== 'boolean') throw new Error('Unexpected reply.');
+  // A check sent before the athlete asked or restored says nothing about now.
+  if ((changes.get(userID) ?? 0) !== version) return d;
   // The server has answered: show it even if it cannot be kept.
   await writePref(userID, PREF_ACCOUNT_DELETION, JSON.stringify(d)).catch(() => {});
   listeners.forEach((l) => l(userID, d));
@@ -72,10 +79,11 @@ export function deletionDate(iso: string): string {
  * This athlete's deletion status: what was stored, then what the server says,
  * asked again each time the app comes back to the front.
  */
-export function useAccountDeletion(userID: string, getToken: TokenGetter): Deletion | null {
+export function useAccountDeletion(userID: string | null, getToken: TokenGetter): Deletion | null {
   const [state, setState] = useState<{ userID: string; deletion: Deletion } | null>(null);
 
   useEffect(() => {
+    if (!userID) return;
     let answered = false;
     let live = true;
     const show: Listener = (id, deletion) => {
@@ -105,5 +113,21 @@ export function useAccountDeletion(userID: string, getToken: TokenGetter): Delet
   }, [userID, getToken]);
 
   // Never the previous athlete's, for the frame before the effect runs.
-  return state?.userID === userID ? state.deletion : null;
+  return userID && state?.userID === userID ? state.deletion : null;
+}
+
+/**
+ * Whose lock to show. The athlete is kept through an unconfirmed "signed out",
+ * which a phone reports just after unlocking (see lib/authResume.ts), so the
+ * lock does not drop for it.
+ */
+export function useDeletionAthlete(
+  isSignedIn: boolean | undefined,
+  userID: string | null | undefined,
+  signedOutConfirmed: boolean,
+): string | null {
+  const [last, setLast] = useState<string | null>(null);
+  if (isSignedIn && userID && userID !== last) setLast(userID);
+  if (isSignedIn) return userID ?? null;
+  return signedOutConfirmed ? null : last;
 }

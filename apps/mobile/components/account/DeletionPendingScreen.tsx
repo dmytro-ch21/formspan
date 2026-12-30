@@ -12,25 +12,22 @@ import {
   cancelDeletion,
   canRestore,
   deletionDate,
+  type Deletion,
   refreshDeletion,
-  useAccountDeletion,
 } from '@/lib/accountDeletion';
 import { signOutHere } from '@/lib/signOut';
 import { useAuthToken } from '@/lib/useAuthToken';
 
 /**
- * Covers the app while the account waits to be deleted (N600): the athlete can
- * restore it or sign out, and nothing else. Draws nothing otherwise.
+ * Stands in for the whole app while the account waits to be deleted (N600): the
+ * athlete can restore it or sign out, and nothing else.
  */
-export function DeletionPendingGate({ userId }: { userId: string }) {
+export function DeletionPendingScreen({ userId, deletion }: { userId: string; deletion: Deletion }) {
   const { signOut } = useAuth();
   const getToken = useAuthToken();
   const insets = useSafeAreaInsets();
-  const deletion = useAccountDeletion(userId, getToken);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  if (!deletion?.pending) return null;
   const restorable = canRestore(deletion);
 
   const restore = async () => {
@@ -52,14 +49,14 @@ export function DeletionPendingGate({ userId }: { userId: string }) {
   };
 
   return (
-    <View style={styles.cover} accessibilityViewIsModal testID="deletion-pending">
+    <View style={styles.cover} testID="deletion-pending">
       <ScrollView
         contentContainerStyle={[
           styles.scroll,
           { paddingTop: insets.top + Spacing.xl, paddingBottom: insets.bottom + Spacing.xl },
         ]}>
         <Text style={styles.title} accessibilityRole="header">
-          {restorable ? 'Your account is being deleted' : 'Your account is deleted'}
+          {deletion.erased ? 'Your account is deleted' : 'Your account is being deleted'}
         </Text>
         <Text style={styles.body}>
           {restorable && deletion.due_at
@@ -93,7 +90,7 @@ export function DeletionPendingGate({ userId }: { userId: string }) {
 }
 
 const styles = StyleSheet.create({
-  cover: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, backgroundColor: vola.bg },
+  cover: { flex: 1, backgroundColor: vola.bg },
   scroll: { flexGrow: 1, justifyContent: 'center', paddingHorizontal: Spacing.lg, gap: Spacing.lg },
   title: { ...Typography.title, color: vola.text },
   body: { ...Typography.body, color: vola.text },

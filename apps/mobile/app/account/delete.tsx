@@ -8,7 +8,12 @@ import { Button } from '@/components/ui/Button';
 import { vola } from '@/constants/Colors';
 import { Spacing } from '@/constants/Spacing';
 import { Typography } from '@/constants/Typography';
-import { deletionDate, GRACE_DAYS, requestDeletion } from '@/lib/accountDeletion';
+import {
+  deletionDate,
+  GRACE_DAYS,
+  refreshDeletion,
+  requestDeletion,
+} from '@/lib/accountDeletion';
 import { useAuthToken } from '@/lib/useAuthToken';
 
 /** What the athlete is agreeing to, in the order they would ask it (N600). */
@@ -16,7 +21,7 @@ export const DELETION_FACTS = [
   `After ${GRACE_DAYS} days, everything you have logged is erased: workouts, food, weigh-ins, photos, heart-rate data, belt history and your profile. Then your sign-in is removed.`,
   `Until then you can change your mind: sign in and restore your account.`,
   'Other athletes stop seeing you straight away.',
-  'Foods and workouts your friends already accepted stay with them, without your name. Ones they have not accepted disappear.',
+  'Foods, workouts and sequences your friends already accepted stay with them, without your name. Ones they have not accepted disappear.',
   'Your public workouts and curricula are deleted, including for anyone following them.',
   'Delete the app as well to remove the copy kept on this phone.',
 ];
@@ -38,7 +43,13 @@ export default function DeleteAccountScreen() {
       // The lock screen takes over as soon as this answers.
       await requestDeletion(userId, getToken);
     } catch {
-      setError('Couldn’t reach VOLA, so your account has not been scheduled. Try again with a connection.');
+      // The server may have it even though the reply was lost, so ask.
+      try {
+        const now = await refreshDeletion(userId, getToken);
+        if (!now.pending) setError('Your account has not been scheduled. Try again.');
+      } catch {
+        setError('Couldn’t reach VOLA to confirm this. Check your connection and try again.');
+      }
     } finally {
       sending.current = false;
       setBusy(false);

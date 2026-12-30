@@ -12,8 +12,10 @@ import (
 // Grace is how long a requested deletion can still be cancelled.
 const Grace = 30 * 24 * time.Hour
 
-// Settle outlasts any session token issued before the sign-in was removed.
-const Settle = 10 * time.Minute
+// Settle outlasts any session token issued before the sign-in was removed. The
+// app's token lifetime is set in Clerk's dashboard, so this is generous; all it
+// costs is that the request is closed a day later.
+const Settle = 24 * time.Hour
 
 // Status is where an account's deletion stands. The zero value is an account
 // nobody has asked to delete.
