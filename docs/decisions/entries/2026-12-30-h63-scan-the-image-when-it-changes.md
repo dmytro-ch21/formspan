@@ -7,5 +7,10 @@ night. They are back in the Backend job, run when `Dockerfile`, `.dockerignore`,
 cannot be read. The nightly run is unchanged and still catches a flaw published
 after a merge. `bat.py --self-test` fails if either workflow drops them.
 
-Gap: a change to server source or migrations alone does not build the image; a
-broken `COPY` of a new directory would be found at deploy or the next night.
+Review found that renaming one of those files away skipped the scans, because
+the diff listed only the new path; it now uses `--no-renames`. The guard also
+checks the conditions that switch the scans on, not only that they are written.
+
+Gap: a change to server source or migrations alone does not build the image. A
+new import from an already-required module can link new code into the binary;
+govulncheck still runs on every pull request and the nightly scans the image.

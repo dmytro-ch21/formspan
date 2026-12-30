@@ -159,9 +159,10 @@ jobs:
         working-directory: .
         # HEAD^1 is the base of a pull request's merge commit, and the previous
         # commit after a squash merge. If the diff cannot be read, scan anyway.
+        # --no-renames, so moving a file away lists its old path too.
         run: |
-          inputs='^(backend/(Dockerfile|\.dockerignore|go\.mod|go\.sum)|scripts/(check-base-image-eol\.py|alpine-eol\.json)|\.github/workflows/ci\.yml)$'
-          if files=$(git diff --name-only HEAD^1 HEAD) && ! grep -qE "$inputs" <<<"$files"; then
+          inputs='^(backend/(Dockerfile(\.dockerignore)?|\.dockerignore|go\.(mod|sum|work)|vendor/.*)|(backend/)?(\.trivyignore|trivy\.yaml)|scripts/(check-base-image-eol\.py|alpine-eol\.json)|\.github/workflows/ci\.yml)$'
+          if files=$(git diff --no-renames --name-only HEAD^1 HEAD) && ! grep -qE "$inputs" <<<"$files"; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
           else
             echo "changed=true" >> "$GITHUB_OUTPUT"

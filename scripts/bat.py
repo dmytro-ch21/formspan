@@ -334,6 +334,33 @@ def nightly_problems(text):
     return problems
 
 
+# What makes the pull-request image checks run at all. Present but switched off
+# looks exactly like present, so these are asserted line by line.
+IMAGE_GATE = {
+    "id: image": 1,
+    "git diff --no-renames --name-only HEAD^1 HEAD": 1,
+    'echo "changed=true" >> "$GITHUB_OUTPUT"': 1,
+    'echo "changed=false" >> "$GITHUB_OUTPUT"': 1,
+    "if: steps.image.outputs.changed == 'true'": 3,
+    "if: ${{ !cancelled() && steps.docker_build.outcome == 'success' }}": 1,
+    "severity: CRITICAL,HIGH": 1,
+    "uses: aquasecurity/trivy-action@": 2,
+}
+IMAGE_INPUTS = ("backend/Dockerfile", "backend/.dockerignore", "backend/go.mod", "backend/go.sum",
+                "scripts/check-base-image-eol.py", "scripts/alpine-eol.json", ".github/workflows/ci.yml")
+
+
+def image_gate_problems(text):
+    code = uncommented(text)
+    problems = [f"ci.yml's image checks need `{line}` {n} time(s)"
+                for line, n in IMAGE_GATE.items() if code.count(line) != n]
+    inputs = re.search(r"inputs='([^']+)'", code)
+    missed = [path for path in IMAGE_INPUTS if not (inputs and re.search(inputs[1], path))]
+    if missed or (inputs and re.search(inputs[1], "backend/internal/a.go")):
+        problems.append(f"ci.yml's image input list is wrong: {missed or 'matches any source file'}")
+    return problems
+
+
 def workflow_problems(text):
     """ci.yml must run both halves and the image checks, and no other test suite."""
     code = uncommented(text)
@@ -349,7 +376,8 @@ def workflow_problems(text):
 
 def self_test():
     workflows = ROOT / ".github/workflows"
-    failures = (list_problems() + workflow_problems((workflows / "ci.yml").read_text())
+    ci = (workflows / "ci.yml").read_text()
+    failures = (list_problems() + workflow_problems(ci) + image_gate_problems(ci)
                 + nightly_problems((workflows / "full-suite.yml").read_text()))
     good = "".join(f"run: {cmd}\n" for cmd in (
         "python3 scripts/bat.py mobile", "python3 scripts/bat.py backend", *IMAGE_RUNS)) + 'exit-code: "1"\n'
@@ -360,6 +388,11 @@ def self_test():
             "pnpm run test:web", "pnpm run test:engine", "npx jest", "pnpm --filter web test", "pnpm run verify"))),
         ("a dropped image check is noticed", len(workflow_problems(good.replace(IMAGE_RUNS[0], "true"))) == 1
          and len(workflow_problems(good.replace('exit-code: "1"', 'exit-code: "0"'))) == 1),
+        ("switched-off image checks are noticed", all(image_gate_problems(ci.replace(old, new, 1)) for old, new in (
+            ("id: image", "id: other"), ("outputs.changed == 'true'", "outputs.changed == 'no'"),
+            ('echo "changed=true"', 'echo "changed=false"'), ("go\\.(mod|sum|work)", "go\\.(sum|work)"),
+            ("--no-renames ", ""), ("severity: CRITICAL,HIGH", "severity: LOW"),
+            ("steps.docker_build.outcome == 'success'", "failure()")))),
         ("an emptied nightly is noticed", len(nightly_problems("run: true\n")) == len(NIGHTLY_RUNS) + 1),
         ("a test that did not run is missing", len(mobile_missing({"testResults": []})) == sum(map(len, MOBILE.values()))),
         ("a skipped Go test is not a pass", not backend_results(
