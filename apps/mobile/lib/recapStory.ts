@@ -138,7 +138,7 @@ function facts(recap: Recap, units: UnitSystem): StoryCard[] {
         kind: 'iron',
         kicker: 'Under the bar',
         title: lift.exercise,
-        line: `From ${from} in your first four weeks of it to ${to}, as logged.`,
+        line: `From ${from} in your first four weeks of it in ${recap.year} to ${to}, as logged.`,
         lift: { from, to, ratio: lift.from_kg / lift.to_kg },
         total: `${total} lifted in ${recap.year}.`,
       });
@@ -217,10 +217,19 @@ export function storyCards(recap: Recap, units: UnitSystem): StoryCard[] {
   ];
 }
 
+/** A screen reader says "lb" as two letters and "248t" as nothing useful. */
+const spokenWeights = (text: string) =>
+  text
+    .replace(/(\d)kg\b/g, '$1 kilograms')
+    .replace(/(\d)k lb\b/g, '$1 thousand pounds')
+    .replace(/(\d)lb\b/g, '$1 pounds')
+    .replace(/(\d)t\b/g, '$1 tonnes');
+
 /** One card read as one sentence, for VoiceOver. */
 export function cardSentence(card: StoryCard): string {
   const parts = [card.kicker, card.title, card.line];
   if (card.kind === 'iron' && card.total) parts.push(card.total);
   if (card.kind === 'poster') parts.push(card.stats.map((s) => `${s.value} ${s.label}`).join(', '));
-  return parts.map((p) => p.replace(/\.$/, '')).join('. ') + '.';
+  const sentence = parts.map((p) => p.replace(/\.$/, '')).join('. ') + '.';
+  return card.kind === 'iron' ? spokenWeights(sentence) : sentence;
 }

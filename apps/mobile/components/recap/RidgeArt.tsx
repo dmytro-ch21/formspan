@@ -51,6 +51,9 @@ export function RidgeArt({
   const colors = ridgeColors(isMono);
   const marked = markPeak ? shape.peak : markDay ? columnOn(shape.columns, markDay) : undefined;
   const present = RIDGE_LAYERS.filter((s) => weeks.some((w) => w[`${s}_min`] > 0));
+  // With none of the lit sport to draw, greying the rest would leave nothing
+  // to see.
+  const greys = (s: RidgeSport) => lit !== undefined && present.includes(lit) && s !== lit;
   // The first drawn week of each month, thinned so labels never collide.
   const firsts = shape.columns.filter(
     (c, i) => i === 0 || monthShort(c.start) !== monthShort(shape.columns[i - 1].start),
@@ -83,7 +86,7 @@ export function RidgeArt({
               key={l.sport}
               testID={`ridge-${l.sport}`}
               points={svgPoints(l.points)}
-              fill={silhouette ? vola.text : lit && l.sport !== lit ? vola.line : colors[l.sport]}
+              fill={silhouette ? vola.text : greys(l.sport) ? vola.line : colors[l.sport]}
             />
           ))}
         {!silhouette &&

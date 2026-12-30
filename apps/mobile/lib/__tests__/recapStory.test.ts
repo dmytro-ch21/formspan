@@ -97,7 +97,7 @@ it('puts the fact cards between the biggest week and the name', () => {
   ]);
   expect(factCards(facts).map(cardSentence)).toEqual([
     'On the mat. 96 h 35 min. As logged, across 61 sessions.',
-    'Under the bar. Back squat. From 110kg in your first four weeks of it to 132.5kg, as logged. 248.0t lifted in 2026.',
+    'Under the bar. Back squat. From 110 kilograms in your first four weeks of it in 2026 to 132.5 kilograms, as logged. 248.0 tonnes lifted in 2026.',
     'Your game. Knee cut pass. Landed 14 times across 9 sessions, from your notes.',
     'Promotion. Blue belt, 1 stripe. 19 December.',
   ]);
@@ -105,10 +105,14 @@ it('puts the fact cards between the biggest week and the name', () => {
 
 it('writes every weight in the athlete’s own unit', () => {
   const iron = storyCards(facts, 'imperial').find((c) => c.kind === 'iron')!;
-  expect(cardSentence(iron)).toContain('From 242.5lb in your first four weeks of it to 292.1lb');
-  expect(cardSentence(iron)).toContain('546.7k lb lifted');
-  expect(cardSentence(iron)).not.toContain('kg');
   if (iron.kind !== 'iron') throw new Error('not the iron card');
+  expect(iron.line).toBe(
+    'From 242.5lb in your first four weeks of it in 2026 to 292.1lb, as logged.',
+  );
+  expect(iron.total).toBe('546.7k lb lifted in 2026.');
+  // Spoken in words, not letters.
+  expect(cardSentence(iron)).toContain('to 292.1 pounds, as logged. 546.7 thousand pounds lifted');
+  expect(cardSentence(iron)).not.toMatch(/kg|kilograms|lb/);
   expect(iron.lift).toEqual({
     from: '242.5lb',
     to: '292.1lb',
@@ -118,7 +122,7 @@ it('writes every weight in the athlete’s own unit', () => {
 
 it('lets the total lead when no lift rose', () => {
   const [iron] = factCards({ ...full, iron: { tonnage_kg: 5400, lift: null } });
-  expect(cardSentence(iron)).toBe('Under the bar. 5.4t. Lifted in 2026.');
+  expect(cardSentence(iron)).toBe('Under the bar. 5.4 tonnes. Lifted in 2026.');
   expect(iron).toMatchObject({ lift: null, total: null });
 });
 

@@ -22,7 +22,7 @@ const recap: Recap = {
   totals: { sessions: 14 },
 };
 
-let mockStored: { recap: Recap | null; dismissed: boolean; fetchedAt: string | null; };
+let mockStored: { recap: Recap | null; dismissed: boolean; fetchedAt: string | null };
 const mockRefresh = jest.fn(async () => 'fresh' as 'fresh' | 'none' | 'failed');
 const mockDismiss = jest.fn(async () => {});
 jest.mock('@/lib/recapStore', () => ({
@@ -197,4 +197,32 @@ it('prints no weight before the athlete’s unit is known', async () => {
   await render(<RecapScreen />);
   await waitFor(() => screen.getByText('Loading your year…'));
   expect(screen.queryByTestId('recap-next')).toBeNull();
+});
+
+it('keeps the mountain’s colours when the card’s sport is not on it', async () => {
+  const lifting = {
+    ...facts,
+    mat: null,
+    iron: null,
+    game: null,
+    ridge: {
+      ...facts.ridge,
+      weeks: facts.ridge.weeks.map((w) => ({ ...w, bjj_min: 0 })),
+    },
+  };
+  mockStored = { recap: facts, dismissed: false, fetchedAt: null };
+  const view = await render(<RecapScreen />);
+  await waitFor(() => screen.getByTestId('recap-next'));
+  await next();
+  await next();
+  const greyed = fill('strength');
+  await view.unmount();
+
+  mockStored = { recap: lifting, dismissed: false, fetchedAt: null };
+  await render(<RecapScreen />);
+  await waitFor(() => screen.getByTestId('recap-next'));
+  await next();
+  await next();
+  expect(screen.getByText('Blue belt, 2 stripes')).toBeTruthy();
+  expect(fill('strength')).not.toEqual(greyed);
 });

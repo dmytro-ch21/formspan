@@ -46,9 +46,11 @@ const styles = StyleSheet.create({
     alignItems: 'flex-end',
     gap: Spacing.xl,
   },
-  column: { width: 96, gap: Spacing.sm },
-  block: { backgroundColor: vola.textDim, borderRadius: 2 },
+  column: { minWidth: 96, gap: Spacing.sm },
+  block: { width: 96, alignSelf: 'center', backgroundColor: vola.textDim, borderRadius: 2 },
   added: {
+    width: 96,
+    alignSelf: 'center',
     backgroundColor: activeSportColors.strength,
     borderRadius: 2,
     marginBottom: Spacing.xxs,

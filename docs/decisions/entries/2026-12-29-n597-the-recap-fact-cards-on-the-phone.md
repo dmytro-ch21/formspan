@@ -16,6 +16,10 @@ because the server sends nothing else for it.
   high, so a very small rise is drawn a little larger than scale.
 - **The small mountain lights one sport** and greys the rest, with no key. On the
   promotion card a dot marks its week, if the mountain has that week.
+- **VoiceOver hears units in words** on the lifting card: "pounds", "tonnes".
+- After review: the lift line says which year its first four weeks are in, so it
+  does not read as the athlete's first ever, and a mountain with none of the
+  card's sport keeps its colours instead of greying everything.
 - No animation and no haptics, as in N593. Phone only, so reachable on a phone.
 
 Not done here: badges and their art (the ticket's other half, waiting on
