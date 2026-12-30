@@ -1,4 +1,4 @@
-## 2026-12-29 — Local checks run what a change can affect
+## 2026-12-29 — H60: local checks run what a change can affect (#1342)
 
 The user: *"decrease the tests run only to those that actually affect and test
 an area affected."* `pnpm run verify:affected` picks the links of `verify` from
