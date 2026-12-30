@@ -102,7 +102,7 @@
  */
 
 import { useState, type Ref } from 'react';
-import { StyleSheet, View as RNView } from 'react-native';
+import { StyleSheet, View as RNView, type ViewStyle } from 'react-native';
 
 import { Text } from '@/components/Themed';
 import { SwipeToDelete } from '@/components/SwipeToDelete';
@@ -276,6 +276,18 @@ export function MealCard({
   }));
   const slotCount = draggedAt >= 0 ? entries.length - 1 : entries.length;
 
+  // ABSOLUTE, and that is the point. An indicator that takes layout space moves
+  // every row below it, the lifted one included: its `translateY` is measured
+  // from where it sits, so it jumped away from the finger each time the
+  // indicator appeared above it, and the frames measured at pickup went stale.
+  const dropLine = (place: ViewStyle) => (
+    <RNView
+      pointerEvents="none"
+      style={[styles.dropLine, place, { backgroundColor: addColor }]}
+      testID={testID ? `${testID}-drop-gap` : undefined}
+    />
+  );
+
   return (
     <RNView
       ref={containerRef}
@@ -390,19 +402,16 @@ export function MealCard({
             )
           )}
 
-          {/* N553 — the rows, with a gap opened at the slot a lifted row would
-              land in. Every row is drawn, the lifted one included (see the
-              `rows` comment above — unmounting it kills the gesture it is
-              holding); `slot` is that row's index in the list WITHOUT the
-              lifted row, which is the coordinate `dropSlot` speaks in. */}
+          {/* N553 — the rows, with a line at the slot a lifted row would land
+              in. Every row is drawn, the lifted one included (see the `rows`
+              comment above — unmounting it kills the gesture it is holding);
+              `slot` is that row's index in the list WITHOUT the lifted row,
+              which is the coordinate `dropSlot` speaks in. */}
           {rows.map(({ entry: e, slot }) => (
-            <RNView key={e.id}>
-              {isDropTarget && slot !== null && dropSlot === slot ? (
-                <RNView
-                  style={[styles.dropGap, { backgroundColor: addColor }]}
-                  testID={testID ? `${testID}-drop-gap` : undefined}
-                />
-              ) : null}
+            // The lifted row's wrapper is raised too: `zIndex` orders siblings,
+            // and these wrappers are the siblings.
+            <RNView key={e.id} style={e.id === activeId ? styles.liftedSlot : undefined}>
+              {isDropTarget && slot !== null && dropSlot === slot ? dropLine(styles.lineAbove) : null}
               {/* `collapsable={false}` or this wrapper is optimised away on
                   Android and the ref measures nothing — the same reason the
                   card's own container keeps one. */}
@@ -433,18 +442,14 @@ export function MealCard({
                   />
                 </SwipeToDelete>
               </RNView>
+              {/* One past the last row: the end of the meal. */}
+              {isDropTarget && dropSlot !== null && dropSlot >= slotCount && slot === slotCount - 1
+                ? dropLine(styles.lineBelow)
+                : null}
             </RNView>
           ))}
-          {/* The gap at the END of the meal — one past the last row, which is
-              where a finger over the card's padding or its Add Food button
-              resolves to. Separate from the map, which has no index for
-              "after the last one". */}
-          {isDropTarget && dropSlot !== null && dropSlot >= slotCount ? (
-            <RNView
-              style={[styles.dropGap, { backgroundColor: addColor }]}
-              testID={testID ? `${testID}-drop-gap` : undefined}
-            />
-          ) : null}
+          {/* A meal with no other row to hang the line on. */}
+          {isDropTarget && dropSlot !== null && slotCount === 0 ? dropLine(styles.lineInCard) : null}
         </>
       )}
 
@@ -542,7 +547,12 @@ const styles = StyleSheet.create({
   // N553 — where the lifted row will land. A 2pt rule in the athlete's accent,
   // the colour every "this is the action" affordance on this screen already
   // uses, sized so it reads as a seam opening rather than as a row of its own.
-  dropGap: { height: 2, borderRadius: 1, marginVertical: Spacing.xxs },
+  dropLine: { position: 'absolute', left: 0, right: 0, height: 4, borderRadius: 2, zIndex: 1 },
+  // Centred in the card's own gap between rows.
+  lineAbove: { top: -(Spacing.smPlus / 2 + 2) },
+  lineBelow: { bottom: -(Spacing.smPlus / 2 + 2) },
+  lineInCard: { left: Spacing.cardPadding, right: Spacing.cardPadding, bottom: Spacing.xxs },
+  liftedSlot: { zIndex: 10, elevation: 10 },
 
   add: {
     flexDirection: 'row',
