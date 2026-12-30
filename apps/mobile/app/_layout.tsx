@@ -438,6 +438,8 @@ function RootStack() {
         {/* A sheet, so swiping down closes the story. */}
         <Stack.Screen name="recap" options={{ presentation: 'modal', headerShown: false }} />
         <Stack.Screen name="settings/units" options={{ title: 'Units' }} />
+        <Stack.Screen name="athlete/[username]" options={{ title: 'Profile' }} />
+        <Stack.Screen name="profile/sharing" options={{ title: 'Your profile page' }} />
         <Stack.Screen name="account/delete" options={{ title: 'Delete account' }} />
         <Stack.Screen name="profile/edit" options={{ title: 'Edit profile' }} />
         {/* The check-in for one day. Titled here so the back button from it

@@ -475,12 +475,18 @@ export default function SettingsScreen() {
           else can see. Grouping it with units and sounds would file a
           disclosure decision under cosmetics. */}
       <Section title="Privacy">
+        <Row
+          label="Your profile page"
+          hint="What friends see when they visit you."
+          onPress={() => router.push('/profile/sharing')}
+          testID="settings-profile-page"
+        />
         <Toggle
-          label="Share training with friends"
+          label="Show my training in friends’ feed"
           // The retroactive half is stated up front. Turning this on shows
           // finished sessions from BEFORE the switch, which is the kind of
           // thing that must not be discovered afterwards.
-          hint="Accepted friends see your finished sessions — name, sport, time and volume, including ones from before you turned this on. Never your notes. Off, and nobody sees anything."
+          hint="Accepted friends see your finished sessions — name, sport, time and volume, including ones from before you turned this on. Never your notes. What your profile page shows is set above."
           value={sharing ?? false}
           disabled={sharing === null || sharingBusy}
           onChange={(on) => {
@@ -512,7 +518,7 @@ export default function SettingsScreen() {
           hint={
             sharing
               ? 'Adds the exercises or techniques — up to five, with your top set or how it went. The numbers say you trained hard; this says what you are working on. What was done TO you in a roll is never included.'
-              : 'Turn on sharing above first. Until then your friends see nothing at all, so there is nothing for this to add to.'
+              : 'Turn on sharing above first. Until then nothing of yours is in their feed, so there is nothing for this to add to.'
           }
           value={details ?? false}
           disabled={details === null || detailsBusy || !sharing}

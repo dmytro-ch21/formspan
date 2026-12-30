@@ -6,6 +6,7 @@ import { ScreenHeader, TAB_BAR_CLEARANCE } from '@/components/ScreenHeader';
 import { Avatar } from '@/components/Avatar';
 import { BjjRankHeader } from '@/components/BjjRankHeader';
 import { RoadmapSummary } from '@/components/RoadmapSummary';
+import { ProfilePageNotice } from '@/components/profile/ProfilePageNotice';
 import { RecapEntry } from '@/components/recap/RecapEntry';
 import { Text, View } from '@/components/Themed';
 import { CardGlass } from '@/components/ui/CardGlass';
@@ -679,6 +680,7 @@ export default function YouScreen() {
             <Text style={styles.sectionLabel} testID="you-section-people">
               People
             </Text>
+            <ProfilePageNotice />
             <RNView style={styles.grid}>
               {/* Social took the entry point over, exactly as planned — this
                   row changed its label, its detail line and its href, and
