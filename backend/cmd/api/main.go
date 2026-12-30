@@ -21,6 +21,7 @@ import (
 	"github.com/dmytro-ch21/vola/backend/internal/modules/accomplishment"
 	"github.com/dmytro-ch21/vola/backend/internal/modules/account"
 	"github.com/dmytro-ch21/vola/backend/internal/modules/activity"
+	"github.com/dmytro-ch21/vola/backend/internal/modules/athletepage"
 	"github.com/dmytro-ch21/vola/backend/internal/modules/biometric"
 	"github.com/dmytro-ch21/vola/backend/internal/modules/bjj"
 	"github.com/dmytro-ch21/vola/backend/internal/modules/body"
@@ -364,6 +365,15 @@ func main() {
 	// registry; no second repository, same reuse the share registry line's
 	// own comment describes.
 	sessionHandler := session.NewHandler(session.NewPostgresRepository(pool), featureFlagRepo, workoutRepo)
+
+	athletePageHandler := athletepage.NewHandler(athletepage.NewPostgresRepository(pool), athletepage.Sources{
+		Friends:         friendRepo,
+		Flags:           featureFlagRepo,
+		Promotions:      bjjRepo,
+		Accomplishments: accomplishment.NewPostgresRepository(pool),
+		Training:        feed.NewPostgresRepository(pool, friendRepo),
+		Lifts:           session.NewPostgresRepository(pool),
+	}, photoStore)
 	planHandler := plan.NewHandler(plan.NewPostgresRepository(pool))
 	themeHandler := theme.NewHandler(theme.NewPostgresRepository(pool))
 
@@ -890,6 +900,11 @@ func main() {
 	// discipline-shaped in both clients renders from this one response.
 	mux.Handle("GET /v1/modules", verifier.RequireAuth(http.HandlerFunc(profileHandler.Modules)))
 	mux.Handle("PATCH /v1/modules", verifier.RequireAuth(http.HandlerFunc(profileHandler.SetModules)))
+	// Profile pages (N604): another athlete's data, decided in athletepage.
+	mux.Handle("GET /v1/users/{username}/page", verifier.RequireAuth(http.HandlerFunc(athletePageHandler.Get)))
+	mux.Handle("GET /v1/profile/page-settings", verifier.RequireAuth(http.HandlerFunc(athletePageHandler.GetSettings)))
+	mux.Handle("PUT /v1/profile/page-settings", verifier.RequireAuth(http.HandlerFunc(athletePageHandler.PutSettings)))
+
 	mux.Handle("GET /v1/flags", verifier.RequireAuth(http.HandlerFunc(featureFlagHandler.List)))
 	mux.Handle("POST /v1/activities", verifier.RequireAuth(http.HandlerFunc(activityHandler.Create)))
 	mux.Handle("GET /v1/activities", verifier.RequireAuth(http.HandlerFunc(activityHandler.List)))

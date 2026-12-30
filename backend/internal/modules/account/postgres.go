@@ -95,6 +95,7 @@ var erasures = []erasure{
 	{[]string{"friendships.user_a", "friendships.user_b", "friendships.requested_by"},
 		`DELETE FROM friendships WHERE user_a = $1 OR user_b = $1 OR requested_by = $1`},
 	deleteBy("profile_modules", "user_id"),
+	deleteBy("profile_page_settings", "user_id"),
 	deleteBy("profiles", "user_id"),
 	// The catalog's edit history stays; who made the edit does not.
 	{[]string{"exercise_revisions.actor"},

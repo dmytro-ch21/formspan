@@ -21,6 +21,7 @@ const a, b, c = "acct_it_a", "acct_it_b", "acct_it_c"
 var seedOwn = []string{
 	`INSERT INTO profiles (user_id, username) VALUES ('{u}', '{u}')`,
 	`INSERT INTO profile_modules (user_id, module_key, enabled) VALUES ('{u}', 'bjj', true)`,
+	`INSERT INTO profile_page_settings (user_id) VALUES ('{u}')`,
 	`INSERT INTO workouts (id, owner_user_id, name, sport, visibility, source) VALUES ('{u}_w', '{u}', 'w', 'strength', 'public', 'user')`,
 	`INSERT INTO workout_items (workout_id, exercise_id, position) VALUES ('{u}_w', 'acct_fx_ex', 0)`,
 	`INSERT INTO sessions (id, user_id, sport, name, started_at, workout_id) VALUES ('{u}_s', '{u}', 'strength', 's', now(), '{u}_w')`,

@@ -3108,6 +3108,73 @@ components:
           type: array
           items: { $ref: "#/components/schemas/FriendCard" }
 
+    ProfilePageSettings:
+      type: object
+      required: [belt, badges, records, training, weight]
+      properties:
+        belt: { type: boolean }
+        badges: { type: boolean }
+        records: { type: boolean }
+        training: { type: boolean }
+        weight: { type: boolean }
+    ProfilePage:
+      type: object
+      required: [username, display_name, relation]
+      properties:
+        username: { type: string }
+        display_name: { type: string, nullable: true }
+        avatar_url: { type: string }
+        relation: { type: string, enum: [self, friend, none] }
+        belt:
+          type: object
+          properties:
+            belt: { type: string }
+            stripes: { type: integer }
+            degree: { type: integer }
+        badges:
+          type: array
+          items:
+            type: object
+            properties:
+              kind: { type: string }
+              basis: { type: string }
+              achieved_on: { type: string, format: date, nullable: true }
+        records:
+          type: array
+          items:
+            type: object
+            properties:
+              exercise_id: { type: string }
+              exercise_name: { type: string }
+              records:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    kind: { type: string }
+                    value: { type: number }
+                    reps: { type: integer, nullable: true }
+                    assisted_reps: { type: integer, nullable: true }
+                    weight_kg: { type: number, nullable: true }
+                    seconds: { type: integer, nullable: true }
+                    distance_m: { type: integer, nullable: true }
+                    achieved_at: { type: string, format: date-time }
+        training:
+          type: array
+          items:
+            type: object
+            properties:
+              sport: { type: string }
+              name: { type: string }
+              started_at: { type: string, format: date-time }
+              ended_at: { type: string, format: date-time }
+              working_sets: { type: integer }
+              tonnage_kg: { type: number }
+        weight:
+          type: object
+          properties:
+            weight_kg: { type: number }
+            measured_on: { type: string, format: date }
     PublicProfile:
       type: object
       description: >
@@ -8184,6 +8251,57 @@ paths:
                 $ref: "#/components/schemas/PublicProfile"
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
+
+  /users/{username}/page:
+    get:
+      summary: An athlete's profile page
+      operationId: getProfilePage
+      description: >
+        The athlete's name and photo, and for the athlete themselves or an
+        accepted friend the sections they show. A section they hide is absent;
+        one they show with nothing in it is empty. Anyone else gets the name
+        and photo only. Sections are absent for everyone while the
+        `profile_pages` flag is off.
+      parameters:
+      - name: username
+        in: path
+        required: true
+        schema: { type: string }
+      responses:
+        "200":
+          description: The page as the caller may see it.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProfilePage" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /profile/page-settings:
+    get:
+      summary: Which sections of your profile page your friends see
+      operationId: getProfilePageSettings
+      responses:
+        "200":
+          description: Your switches, or the defaults (all on except weight).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProfilePageSettings" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    put:
+      summary: Choose which sections your friends see
+      operationId: putProfilePageSettings
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ProfilePageSettings" }
+      responses:
+        "200":
+          description: Saved.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProfilePageSettings" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
 
   /profile:
     get:
