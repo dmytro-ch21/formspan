@@ -21,6 +21,9 @@ import { monthShort } from '@/lib/recapStory';
 
 const LABEL: Record<RidgeSport, string> = { bjj: 'Mat', strength: 'Bar', running: 'Road' };
 const SIZE = { width: 360, rise: 260, ground: 40 };
+const MARK_RADIUS = 6;
+// Its radius and a little for the outline.
+const MARK_ROOM = MARK_RADIUS + 2;
 /** Closer than this, two month names run into each other. */
 const LABEL_GAP = 40;
 
@@ -53,6 +56,9 @@ export function RidgeArt({
   if (!shape) return null;
   const colors = ridgeColors(isMono);
   const marked = markPeak ? shape.peak : markDay ? columnOn(shape.columns, markDay) : undefined;
+  // The biggest week reaches the top of the drawing, so a dot on it needs room
+  // above or its upper half is cut off.
+  const headroom = marked ? MARK_ROOM : 0;
   const present = RIDGE_LAYERS.filter((s) => weeks.some((w) => w[`${s}_min`] > 0));
   // With none of the lit sport to draw, greying the rest would leave nothing
   // to see.
@@ -71,9 +77,10 @@ export function RidgeArt({
     // The card's sentence says all of this; the drawing is not read out.
     <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
       <Svg
+        testID="ridge-svg"
         width="100%"
-        viewBox={`0 0 ${shape.width} ${shape.height}`}
-        style={{ aspectRatio: shape.width / shape.height }}
+        viewBox={`0 ${-headroom} ${shape.width} ${shape.height + headroom}`}
+        style={{ aspectRatio: shape.width / (shape.height + headroom) }}
       >
         <Rect
           x={0}
@@ -112,7 +119,7 @@ export function RidgeArt({
             testID="ridge-mark"
             cx={marked.x}
             cy={marked.y}
-            r={6}
+            r={MARK_RADIUS}
             fill={vola.text}
             stroke={vola.bg}
           />

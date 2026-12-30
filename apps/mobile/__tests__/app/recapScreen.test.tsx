@@ -295,3 +295,12 @@ it('says why an image could not be made, and stays quiet on a dismissal', async 
   await next();
   expect(screen.queryByTestId('recap-share-error')).toBeNull();
 });
+
+it('leaves room above the biggest week for the whole of its dot', async () => {
+  await render(<RecapScreen />);
+  await waitFor(() => screen.getByTestId('recap-next'));
+  await next();
+  const top = inCard().getByTestId('ridge-svg', hidden).props.minY;
+  const dot = drawn('ridge-mark')!.props;
+  expect(Number(dot.cy) - Number(dot.r)).toBeGreaterThanOrEqual(top);
+});
