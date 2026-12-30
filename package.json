@@ -81,7 +81,7 @@
     "check:new-advisories": "python3 scripts/check-new-advisories.py --self-test && python3 scripts/check-new-advisories.py"
   },
   "devDependencies": {
-    "@redocly/cli": "^2.51.2",
-    "sharp": "0.35.4"
+    "@redocly/cli": "^2.99.0",
+    "sharp": "0.35.6"
   }
 }
