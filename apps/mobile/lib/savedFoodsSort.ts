@@ -59,6 +59,24 @@ export const RECENTLY_SHARED_DAYS = 30;
 export const RECENTLY_SHARED_LIMIT = 10;
 
 /**
+ * How many rows "Shared with you" shows at first, and how many more each "Show
+ * more" adds (N587/#1304). The one statement of the page size.
+ */
+export const SHARED_FOODS_PAGE_SIZE = 20;
+
+/**
+ * The editor a saved row opens.
+ *
+ * **A recipe must not open the plain-food editor (N87)** — a recipe saved
+ * through that form loses its ingredient list.
+ */
+export function savedFoodHref(f: { id: string; kind: 'food' | 'recipe' }) {
+  return f.kind === 'recipe'
+    ? ({ pathname: '/food/recipe/[id]', params: { id: f.id } } as const)
+    : ({ pathname: '/food/saved/[id]', params: { id: f.id } } as const);
+}
+
+/**
  * The "from @handle · 3 Sep" line under a shared row, or null for a food that
  * was never shared.
  *

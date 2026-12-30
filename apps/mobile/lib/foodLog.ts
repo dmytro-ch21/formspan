@@ -37,7 +37,13 @@ import { caffeineMgForFoodEntry } from './foodCaffeine';
 import type { Entry, Food, Macros, Meal, RecipeItem, Target, TargetView } from './nutrition';
 import { localTrackers, removeFoodCaffeineEntry, syncFoodCaffeineEntry } from './trackers';
 import * as api from './nutritionApi';
-import { PREF_FOOD_BACKFILL_DONE_AT, PREF_TARGETS_FETCHED_AT, readPref, writePref } from './prefs';
+import {
+  PREF_FOOD_BACKFILL_DONE_AT,
+  PREF_FOODS_PULLED_AT,
+  PREF_TARGETS_FETCHED_AT,
+  readPref,
+  writePref,
+} from './prefs';
 import { RECENTLY_SHARED_DAYS, RECENTLY_SHARED_LIMIT, type SavedFoodsSort } from './savedFoodsSort';
 import type { TokenGetter } from './useAuthToken';
 
@@ -804,6 +810,14 @@ const FOOD_COL_NAMES = [
 
 const FOOD_COLS = FOOD_COL_NAMES.join(', ');
 
+/**
+ * Newest share first, and a TOTAL order. `julianday`, not `datetime`, which
+ * throws away the fraction of a second that separates the cards of one "Accept
+ * all"; `id` last, so two rows that tie on time and name cannot swap places
+ * between one read and the next.
+ */
+const SHARED_NEWEST_FIRST = 'julianday(shared_at) DESC, lower(name), id';
+
 /** The same list against an aliased table, for the one read that joins. */
 const foodColsFrom = (alias: string) => FOOD_COL_NAMES.map((c) => `${alias}.${c}`).join(', ');
 
@@ -921,11 +935,44 @@ export async function recentlySharedFoods(userId: string, now = new Date()): Pro
        FROM foods
       WHERE user_id = ? AND deleted_at IS NULL
         AND shared_at IS NOT NULL AND datetime(shared_at) >= datetime(?)
-      ORDER BY datetime(shared_at) DESC, lower(name)
+      ORDER BY ${SHARED_NEWEST_FIRST}
       LIMIT ?`,
     userId, since, RECENTLY_SHARED_LIMIT,
   );
   return rows.map(hydrate);
+}
+
+/**
+ * The "Shared with you" list (N587/#1304): every food a friend has sent, newest
+ * share first, the first `shown` of them, and how many there are in all.
+ *
+ * "Show more" asks again from the top with a larger `shown`, rather than for
+ * the next slice by offset: a share arriving, or a row deleted, between two
+ * taps would move an offset and drop or repeat the row at the boundary.
+ *
+ * Reads the device's own copy, so it answers with no signal. What it can only
+ * know from the server — whether this copy is everything — is
+ * `PREF_FOODS_PULLED_AT`, which the screen reads beside it.
+ */
+export async function sharedFoods(
+  userId: string,
+  shown: number,
+): Promise<{ foods: Food[]; total: number }> {
+  const db = await getDb();
+  const rows = await db.getAllAsync<FoodRow>(
+    `SELECT ${FOOD_COLS}
+       FROM foods
+      WHERE user_id = ? AND deleted_at IS NULL AND shared_at IS NOT NULL
+      ORDER BY ${SHARED_NEWEST_FIRST}
+      LIMIT ?`,
+    userId, shown,
+  );
+  const count = await db.getFirstAsync<{ n: number }>(
+    `SELECT COUNT(*) AS n FROM foods
+      WHERE user_id = ? AND deleted_at IS NULL AND shared_at IS NOT NULL`,
+    userId,
+  );
+  return { foods: rows.map(hydrate), total: count?.n ?? rows.length };
 }
 
 /** One saved food, for the screen that corrects it. Null when it is not here. */
@@ -1618,7 +1665,11 @@ async function push(userId: string, getToken: TokenGetter): Promise<FoodSyncResu
   // what the `dirty = 0` guard in `cacheFoods` is for.
   if (!stalled && result.errorKind !== 'offline') {
     try {
-      await cacheFoods(userId, await api.listFoods(getToken));
+      const pulled = await api.listAllFoods(getToken);
+      await cacheFoods(userId, pulled.foods, pulled.complete);
+      // Only a COMPLETE pull lets a screen say "that is everything" or "nothing
+      // has been shared with you" (N587).
+      if (pulled.complete) await writePref(userId, PREF_FOODS_PULLED_AT, stamp());
     } catch (err) {
       // A failed pull is not a failed sync — everything owed has already gone,
       // and the recents list is built from local entries and does not need
@@ -1733,7 +1784,7 @@ async function push(userId: string, getToken: TokenGetter): Promise<FoodSyncResu
  * server does NOT delete, because a food saved here and not yet pushed is
  * absent for the ordinary reason that the server has never heard of it.
  */
-async function cacheFoods(userId: string, foods: Food[]): Promise<void> {
+async function cacheFoods(userId: string, foods: Food[], complete: boolean): Promise<void> {
   const db = await getDb();
   await withTransaction(db, async () => {
     const now = stamp();
@@ -1744,12 +1795,16 @@ async function cacheFoods(userId: string, foods: Food[]): Promise<void> {
     // here and not yet pushed is absent from the server for the ordinary reason
     // that it has never heard of it, and deleting it would throw away the
     // athlete's work. Same rule `cacheEntries` states.
-    await db.runAsync(
-      `DELETE FROM foods
-        WHERE user_id = ? AND id NOT IN (${placeholders})
-          AND dirty = 0 AND remote = 1 AND deleted_at IS NULL`,
-      userId, ...ids,
-    );
+    // And only when the answer is the WHOLE list (N587): a part of it says
+    // nothing about the rows it does not mention.
+    if (complete) {
+      await db.runAsync(
+        `DELETE FROM foods
+          WHERE user_id = ? AND id NOT IN (${placeholders})
+            AND dirty = 0 AND remote = 1 AND deleted_at IS NULL`,
+        userId, ...ids,
+      );
+    }
     for (const f of foods) {
       await db.runAsync(
         `INSERT INTO foods (

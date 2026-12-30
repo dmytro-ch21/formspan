@@ -925,7 +925,11 @@ type Repository interface {
 	DeleteEntry(ctx context.Context, userID, id string) error
 	DayTotals(ctx context.Context, userID, from, to string) ([]DayTotals, error)
 
-	ListFoods(ctx context.Context, userID, q string, limit int) ([]Food, error)
+	// ListFoods returns one page of the caller's saved foods, ordered by
+	// (lower(name), id), starting strictly after `after` (nil for the first
+	// page). next is nil when this page is the last one, so a caller can tell
+	// "that was everything" apart from "that was as many as I asked for".
+	ListFoods(ctx context.Context, userID, q string, after *FoodCursor, limit int) (foods []Food, next *FoodCursor, err error)
 	GetFood(ctx context.Context, userID, id string) (Food, error)
 	SaveFood(ctx context.Context, f Food) (Food, error)
 	DeleteFood(ctx context.Context, userID, id string) error

@@ -775,14 +775,14 @@ func TestListFoodsIsScopedAndSearchable(t *testing.T) {
 		t.Fatalf("save theirs: %v", err)
 	}
 
-	all, err := r.ListFoods(ctx(), uid, "", 50)
+	all, _, err := r.ListFoods(ctx(), uid, "", nil, 50)
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
 	if len(all) != 2 {
 		t.Fatalf("got %d foods, want 2 — another athlete's rows are visible", len(all))
 	}
-	hits, err := r.ListFoods(ctx(), uid, "CHICK", 50)
+	hits, _, err := r.ListFoods(ctx(), uid, "CHICK", nil, 50)
 	if err != nil {
 		t.Fatalf("search: %v", err)
 	}
@@ -826,7 +826,7 @@ func TestSearchDoesNotTreatTheQueryAsAPattern(t *testing.T) {
 		{"", 4, "an empty query still returns everything"},
 	} {
 		t.Run(tc.q, func(t *testing.T) {
-			got, err := r.ListFoods(ctx(), uid, tc.q, 50)
+			got, _, err := r.ListFoods(ctx(), uid, tc.q, nil, 50)
 			if err != nil {
 				t.Fatalf("search %q: %v", tc.q, err)
 			}

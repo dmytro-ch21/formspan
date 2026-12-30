@@ -379,7 +379,7 @@ func scanFood(row pgx.Row) (Food, error) {
 	return f, err
 }
 
-func (r *PostgresRepository) ListFoods(ctx context.Context, userID, q string, limit int) ([]Food, error) {
+func (r *PostgresRepository) ListFoods(ctx context.Context, userID, q string, after *FoodCursor, limit int) ([]Food, *FoodCursor, error) {
 	// A prefix-and-substring match on a lowered name. Deliberately not the
 	// trigram search the exercise catalog uses: that index exists because that
 	// catalog has 762 rows shared by everybody, where this is one athlete's own
@@ -392,14 +392,25 @@ func (r *PostgresRepository) ListFoods(ctx context.Context, userID, q string, li
 	// first, or it re-escapes the escapes it just added.
 	esc := strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`)
 	pattern := "%" + esc.Replace(strings.ToLower(strings.TrimSpace(q))) + "%"
+	// Keyset rather than OFFSET: a row deleted between two pages shifts every
+	// offset after it, so one food would be returned by neither page. The
+	// comparison is on exactly the ORDER BY pair, and `nutrition_foods.id` is
+	// qualified because foodCols also outputs a TEXT column named `id`.
+	var afterName, afterID *string
+	if after != nil {
+		afterName, afterID = &after.Name, &after.ID
+	}
+	// One row more than asked for, which is how "there is another page" is
+	// known without a second COUNT query.
 	rows, err := r.pool.Query(ctx, `
 		SELECT `+foodCols+`
 		FROM nutrition_foods
 		WHERE user_id = $1 AND ($2 = '%%' OR lower(name) LIKE $2 ESCAPE '\')
-		ORDER BY lower(name), id
-		LIMIT $3`, userID, pattern, limit)
+		  AND ($4::uuid IS NULL OR (lower(name), nutrition_foods.id) > (lower($3::text), $4::uuid))
+		ORDER BY lower(name), nutrition_foods.id
+		LIMIT $5`, userID, pattern, afterName, afterID, limit+1)
 	if err != nil {
-		return nil, translate(err)
+		return nil, nil, translate(err)
 	}
 	defer rows.Close()
 
@@ -408,17 +419,22 @@ func (r *PostgresRepository) ListFoods(ctx context.Context, userID, q string, li
 	for rows.Next() {
 		f, err := scanFood(rows)
 		if err != nil {
-			return nil, translate(err)
+			return nil, nil, translate(err)
 		}
 		f.Items = []RecipeItem{}
 		out = append(out, f)
 		ids = append(ids, f.ID)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, translate(err)
+		return nil, nil, translate(err)
+	}
+	var next *FoodCursor
+	if len(out) > limit {
+		out, ids = out[:limit], ids[:limit]
+		next = &FoodCursor{Name: out[limit-1].Name, ID: out[limit-1].ID}
 	}
 	if len(out) == 0 {
-		return out, nil
+		return out, nil, nil
 	}
 
 	// Items in ONE query keyed by the ids just fetched, not one query per
@@ -426,14 +442,14 @@ func (r *PostgresRepository) ListFoods(ctx context.Context, userID, q string, li
 	// per-recipe round trip on a screen that opens on every meal.
 	items, err := r.itemsFor(ctx, ids)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	for i := range out {
 		if got, ok := items[out[i].ID]; ok {
 			out[i].Items = got
 		}
 	}
-	return out, nil
+	return out, next, nil
 }
 
 func (r *PostgresRepository) itemsFor(ctx context.Context, foodIDs []string) (map[string][]RecipeItem, error) {

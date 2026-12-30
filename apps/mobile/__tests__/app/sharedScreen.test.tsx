@@ -391,3 +391,11 @@ it('stays silent when the accept fails', async () => {
   await waitFor(() => expect(mockAccept).toHaveBeenCalled());
   expect(mockPlay).not.toHaveBeenCalled();
 });
+
+// N587 (#1304): "Accept all" stays on this screen, so it has to say where the
+// food went.
+it('links to the food shared with you', async () => {
+  await render(<SharedScreen />);
+  await fireEvent.press(await screen.findByTestId('shared-food-link'));
+  expect(mockPush).toHaveBeenCalledWith('/food/saved/shared');
+});

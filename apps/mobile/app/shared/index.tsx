@@ -308,6 +308,17 @@ export default function SharedScreen() {
           Accepting makes your own copy. What they change afterwards is theirs, not yours.
         </Text>
 
+        {/* N587: where accepted food can be found again. "Accept all" stays on
+            this screen, and the accepted card is gone from it. */}
+        <PressableScale
+          onPress={() => router.push('/food/saved/shared')}
+          style={styles.foodLink}
+          accessibilityRole="link"
+          testID="shared-food-link"
+        >
+          <Text style={[styles.acceptText, { color: accent.ink }]}>Food shared with you ›</Text>
+        </PressableScale>
+
         {actionError && (
           <Text style={styles.error} accessibilityLiveRegion="polite" testID="shared-action-error">
             {actionError}
@@ -477,6 +488,7 @@ export default function SharedScreen() {
 }
 
 const styles = StyleSheet.create({
+  foodLink: { paddingVertical: 8 },
   scroll: { padding: 20, gap: 10, paddingBottom: 40 },
   lede: { fontSize: 13, color: vola.textMuted },
   error: { fontSize: 13, color: vola.danger },

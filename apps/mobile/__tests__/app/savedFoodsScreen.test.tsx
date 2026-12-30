@@ -501,3 +501,11 @@ it('still lists the foods when the refusal read fails', async () => {
   expect(screen.queryByTestId('saved-foods-error')).toBeNull();
   expect(screen.queryByTestId('saved-foods-problem-f1')).toBeNull();
 });
+
+// N587 (#1304): the way to everything shared is there with nothing recent too.
+it('always offers the way to everything shared with you', async () => {
+  await render(<SavedFoodsScreen />);
+  await waitFor(() => expect(screen.getByTestId('saved-foods-empty')).toBeTruthy());
+  await fireEvent.press(screen.getByTestId('saved-foods-all-shared'));
+  expect(mockPush).toHaveBeenCalledWith('/food/saved/shared');
+});

@@ -399,12 +399,28 @@ func (h *Handler) ListFoods(w http.ResponseWriter, r *http.Request) {
 		}
 		limit = n
 	}
-	foods, err := h.repo.ListFoods(r.Context(), userID, q, limit)
+	var after *FoodCursor
+	if raw := r.URL.Query().Get("cursor"); raw != "" {
+		c, err := ParseFoodCursor(raw)
+		if err != nil {
+			writeError(w, r, err)
+			return
+		}
+		after = c
+	}
+	foods, next, err := h.repo.ListFoods(r.Context(), userID, q, after, limit)
 	if err != nil {
 		writeError(w, r, err)
 		return
 	}
-	apihttp.WriteJSON(w, http.StatusOK, map[string]any{"foods": foods})
+	// Always present, null on the last page (N587). A client tells a server
+	// that paginates apart from an older one by whether the KEY is there.
+	var nextCursor *string
+	if next != nil {
+		enc := next.Encode()
+		nextCursor = &enc
+	}
+	apihttp.WriteJSON(w, http.StatusOK, map[string]any{"foods": foods, "next_cursor": nextCursor})
 }
 
 func (h *Handler) SaveFood(w http.ResponseWriter, r *http.Request) {

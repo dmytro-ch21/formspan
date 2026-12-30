@@ -93,6 +93,7 @@ import {
   SAVED_FOODS_SORTS,
   SAVED_FOODS_SORT_LABELS,
   parseSavedFoodsSort,
+  savedFoodHref,
   sharedFromLine,
   type SavedFoodsSort,
 } from '@/lib/savedFoodsSort';
@@ -277,14 +278,8 @@ export default function SavedFoodsScreen() {
   }
 
   function edit(f: Food) {
-    // **A recipe must not open the plain-food editor (N87).** Identical guard
-    // to `food/add.tsx`'s own Edit button — see that screen's comment for the
-    // failure this prevents.
-    if (f.kind === 'recipe') {
-      router.push({ pathname: '/food/recipe/[id]', params: { id: f.id } });
-    } else {
-      router.push({ pathname: '/food/saved/[id]', params: { id: f.id } });
-    }
+    // Which editor, and why it matters: `savedFoodHref`.
+    router.push(savedFoodHref(f));
   }
 
   function row(f: Food, keyPrefix: string) {
@@ -380,6 +375,17 @@ export default function SavedFoodsScreen() {
           </Text>
         ) : null}
 
+        {/* N587: always here, not only when something is recent — the food
+            somebody is looking for is as likely to be last spring's. */}
+        <PressableScale
+          onPress={() => router.push('/food/saved/shared')}
+          style={styles.sharedLink}
+          accessibilityRole="link"
+          testID="saved-foods-all-shared"
+        >
+          <Text style={styles.sharedLinkText}>All food shared with you ›</Text>
+        </PressableScale>
+
         {showRecent ? (
           <RNView style={styles.section} testID="saved-foods-recently-shared">
             <RNView style={styles.sectionHead}>
@@ -453,6 +459,9 @@ const styles = StyleSheet.create({
   error: { color: vola.danger, fontSize: 13 },
   loading: { marginTop: 24 },
   empty: { fontSize: 13, color: vola.textMuted, lineHeight: 19, paddingVertical: 16 },
+
+  sharedLink: { paddingVertical: 8 },
+  sharedLinkText: { fontSize: 14, fontWeight: '600', color: vola.text },
 
   section: { gap: 0 },
   sectionHead: {
