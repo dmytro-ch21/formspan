@@ -17,6 +17,13 @@ type fakeRepo struct {
 	sessions []Session
 	userID   string
 	from, to time.Time
+	facts    Facts
+	factsFor string
+}
+
+func (f *fakeRepo) Facts(_ context.Context, userID string, _ int, _, _ time.Time) (Facts, error) {
+	f.factsFor = userID
+	return f.facts, nil
 }
 
 func (f *fakeRepo) EndedSessions(_ context.Context, userID string, from, to time.Time) ([]Session, error) {
@@ -93,7 +100,13 @@ func TestGetAsksForTheCallersLocalYear(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
 		t.Fatal(err)
 	}
-	if got := slices.Sorted(maps.Keys(body)); !slices.Equal(got, []string{"edition", "from", "ridge", "to", "totals", "year"}) {
+	if got := slices.Sorted(maps.Keys(body)); !slices.Equal(got, []string{
+		"edition", "from", "game", "iron", "mat", "promotion", "ridge", "to", "totals", "year",
+	}) {
 		t.Errorf("keys = %v", got)
+	}
+	// The cards are read for the same athlete, and absent ones are null.
+	if repo.factsFor != "user_recap" || body["mat"] != nil || body["promotion"] != nil {
+		t.Errorf("facts for %q: %v", repo.factsFor, body)
 	}
 }

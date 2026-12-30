@@ -39,7 +39,7 @@ components:
   schemas:
     Recap:
       type: object
-      required: [year, from, to, edition, ridge, totals]
+      required: [year, from, to, edition, ridge, totals, mat, iron, game, promotion]
       properties:
         year: { type: integer }
         from: { type: string, format: date, description: Day of the first session. }
@@ -78,6 +78,50 @@ components:
           required: [sessions]
           properties:
             sessions: { type: integer }
+        mat:
+          type: object
+          nullable: true
+          description: "Full edition with 5 or more BJJ sessions, otherwise null."
+          required: [minutes, sessions]
+          properties:
+            minutes: { type: integer, description: "Each session counts for at most 6 hours." }
+            sessions: { type: integer }
+        iron:
+          type: object
+          nullable: true
+          description: "Full edition with 5 or more strength sessions, otherwise null."
+          required: [tonnage_kg, lift]
+          properties:
+            tonnage_kg: { type: number, description: "History's rule, over the year's finished strength sessions." }
+            lift:
+              type: object
+              nullable: true
+              description: "The rise in the most-trained exercise that rose: 6 or more sessions, above the best of its first 28 days. Warm-ups, assisted reps and assisted machines do not count."
+              required: [exercise, from_kg, to_kg, session_id]
+              properties:
+                exercise: { type: string }
+                from_kg: { type: number }
+                to_kg: { type: number }
+                session_id: { type: string, description: "Where to_kg was first lifted." }
+        game:
+          type: object
+          nullable: true
+          description: "Full edition: the most-landed technique, if landed 5 or more times in 3 or more sessions."
+          required: [technique, landed, sessions]
+          properties:
+            technique: { type: string }
+            landed: { type: integer }
+            sessions: { type: integer }
+        promotion:
+          type: object
+          nullable: true
+          description: "The latest promotion dated in the year. Shown in both editions."
+          required: [belt, stripes, degree, promoted_on]
+          properties:
+            belt: { type: string }
+            stripes: { type: integer }
+            degree: { type: integer }
+            promoted_on: { type: string, format: date }
     NutritionMacros:
       type: object
       description: >
