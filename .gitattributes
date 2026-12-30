@@ -6,11 +6,10 @@
 # FROZEN; new history entries are one file each under `docs/decisions/entries/`,
 # so two branches writing entries touch two different paths and there is no
 # shared anchor to conflict on — server-side as well as locally, which is the
-# half this driver could never reach. `docs/testing/functional-scenarios.md` is
-# still appended to by every user-facing ticket, so it is now the document the
-# driver actually earns its keep on.
+# half this driver could never reach. H61 (#1345) did the same for
+# `functional-scenarios.md` (`docs/testing/scenarios/`).
 #
-# `history.md` stays listed below anyway. The attribute costs nothing on a file
+# Both stay listed below anyway. The attribute costs nothing on a file
 # nobody appends to, and if somebody appends to it in spite of the freeze the
 # driver is the behaviour we want rather than one we would have to re-derive.
 #

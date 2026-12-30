@@ -4,7 +4,7 @@ Recommended end-to-end scenarios for every shipped piece of functionality — on
 
 **How to use this doc:** each scenario is a concrete situation + expected outcome, grouped as Happy path / Edge cases & errors / Auth & security. Not every scenario needs its own test — some are natural to combine — but every one listed here should be *covered* by something before a feature is considered done.
 
-**Keeping this current:** this is a living document, same discipline as `docs/decisions/history.md`. Whenever a new module or user-facing feature lands, add its scenarios here as part of finishing that work — see the standing rule in `CLAUDE.md`.
+**Keeping this current:** new scenarios go in [`scenarios/`](scenarios/), one file per change, never appended here. A scenario below that no longer matches the app is still corrected or deleted in place — see the standing rule in `CLAUDE.md`.
 
 **Its companion is [device-checks.md](device-checks.md)**, and the split is worth knowing before you add anything here. This file lists what a test *could* assert. That one lists what **no test can reach** — a camera, a microphone, a real photograph, a permission prompt, a notch, a speaker, a gym with no signal — as a script a person walks on a real phone. If a scenario you are about to write here can only be settled by a human holding hardware, it belongs there instead.
 
@@ -25723,3 +25723,7 @@ and an iPad run will pass them vacuously.
   text scrolls with Back and Next still reachable; the white and black belts
   are visible; monochrome mode still shows which layer is lit; VoiceOver reads
   each card as one sentence, weights included.
+
+---
+
+**This file takes no new sections.** New scenarios go in [`scenarios/`](scenarios/), one file per change.
