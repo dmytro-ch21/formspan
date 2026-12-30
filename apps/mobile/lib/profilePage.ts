@@ -33,9 +33,45 @@ export type ProfilePage = {
     tonnage_kg: number;
   }[];
   weight?: { weight_kg: number; measured_on: string };
+  programs?: FriendProgram[];
+  recipes?: FriendRecipe[];
 };
 
-export const SECTION_KEYS = ['belt', 'badges', 'records', 'training', 'weight'] as const;
+export type FriendProgram = { id: string; name: string; sport: string; exercises: number };
+export type ProgramDetail = FriendProgram & {
+  items: {
+    exercise_name: string;
+    target_sets: number | null;
+    target_reps: number | null;
+    target_weight_kg: number | null;
+    target_seconds: number | null;
+    target_distance_m: number | null;
+  }[];
+};
+export type FriendRecipe = {
+  id: string;
+  name: string;
+  serving_label: string;
+  kcal: number;
+  protein_g: number;
+  carb_g: number;
+  fat_g: number;
+  yield_servings: number | null;
+};
+export type RecipeDetail = FriendRecipe & {
+  items: { name: string; quantity: number; serving_label: string }[];
+};
+export type ItemKind = 'program' | 'recipe';
+
+export const SECTION_KEYS = [
+  'belt',
+  'badges',
+  'records',
+  'training',
+  'weight',
+  'programs',
+  'recipes',
+] as const;
 export type SectionKey = (typeof SECTION_KEYS)[number];
 
 export type PageSettings = Record<SectionKey, boolean> & {
@@ -72,5 +108,31 @@ export function pageDate(day: string): string {
     day: 'numeric',
     month: 'short',
     year: 'numeric',
+  });
+}
+
+function itemPath(username: string, kind: ItemKind, id: string): string {
+  return `/users/${encodeURIComponent(username)}/${kind}s/${encodeURIComponent(id)}`;
+}
+
+export function fetchFriendItem<T extends ProgramDetail | RecipeDetail>(
+  getToken: TokenGetter,
+  username: string,
+  kind: ItemKind,
+  id: string,
+  signal?: AbortSignal,
+): Promise<T> {
+  return apiRequest<T>(getToken, itemPath(username, kind, id), { signal });
+}
+
+/** Saves your own copy and returns its id. */
+export function copyFriendItem(
+  getToken: TokenGetter,
+  username: string,
+  kind: ItemKind,
+  id: string,
+): Promise<{ id: string }> {
+  return apiRequest<{ id: string }>(getToken, `${itemPath(username, kind, id)}/copy`, {
+    method: 'POST',
   });
 }
