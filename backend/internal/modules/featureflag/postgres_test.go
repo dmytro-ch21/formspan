@@ -91,8 +91,16 @@ func TestPostgresRepository_Enabled(t *testing.T) {
 	// Set creates a switch that was never seeded, and changes it afterwards.
 	key := "test_switch_" + t.Name()
 	t.Cleanup(func() { _, _ = pool.Exec(ctx, `DELETE FROM feature_flags WHERE key = $1`, key) })
+	// All or nothing: the second change cannot be written, so neither is.
+	refused := []Change{{Key: key, Enabled: true}, {Key: key + "_b", Enabled: true}, {Key: key + "_b"}}
+	if err := repo.Set(ctx, refused...); err == nil {
+		t.Fatal("a batch naming one key twice was accepted")
+	}
+	if got, err := repo.Enabled(ctx, key); err != nil || got {
+		t.Fatalf("part of a refused batch was written: %v, %v", got, err)
+	}
 	for _, want := range []bool{true, false, true} {
-		if err := repo.Set(ctx, key, want, "a test switch"); err != nil {
+		if err := repo.Set(ctx, Change{Key: key, Enabled: want, Description: "a test switch"}); err != nil {
 			t.Fatalf("set %v: %v", want, err)
 		}
 		if got, err := repo.Enabled(ctx, key); err != nil || got != want {

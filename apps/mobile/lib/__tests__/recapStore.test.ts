@@ -151,6 +151,26 @@ describe('a year opened before it ends', () => {
     expect(await shown()).toMatchObject({ year: 2025, recap: last });
   });
 
+  it('still asks for the finished year when this year’s request fails', async () => {
+    mockApi.mockImplementation((...a: unknown[]) =>
+      String(a[1]).startsWith('/recaps/2026') ? Promise.reject(new Error('500')) : Promise.resolve({ ...recap, year: 2025 }),
+    );
+    expect(await ask()).toBe('fresh');
+    expect(await shown()).toMatchObject({ year: 2025 });
+  });
+
+  // Waving away the December preview must not hide January's announcement.
+  it('announces the finished year again after an early dismissal', async () => {
+    mockApi.mockResolvedValue(recap);
+    await ask();
+    await dismissRecap('a', 2026, december);
+    expect((await shown()).dismissed).toBe(true);
+    const january = new Date(2027, 0, 2);
+    expect(await readShownRecap('a', january)).toMatchObject({ year: 2026, dismissed: false });
+    await dismissRecap('a', 2026, january);
+    expect((await readShownRecap('a', january)).dismissed).toBe(true);
+  });
+
   it('keeps showing what it had when there is no signal', async () => {
     mockApi.mockResolvedValue(recap);
     await ask();

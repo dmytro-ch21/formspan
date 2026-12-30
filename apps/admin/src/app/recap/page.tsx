@@ -12,8 +12,7 @@ export default async function RecapPage() {
     <div className="min-h-screen w-full">
       <AdminMasthead title="Year recap" section="recap" />
       <main className="px-10 py-8">
-        {/* Remounted when the saved choice changes, so the radios follow it. */}
-        <ReleaseForm key={release.state} release={release} />
+        <ReleaseForm release={release} />
       </main>
     </div>
   );

@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useState } from "react";
+import { startTransition, useActionState, useState } from "react";
 
 import type { RecapRelease, RecapReleaseState } from "@/lib/api";
 import { setRecapReleaseAction, type ReleaseResult } from "./actions";
@@ -34,7 +34,16 @@ export function ReleaseForm({ release }: { release: RecapRelease }) {
   const [chosen, setChosen] = useState<RecapReleaseState>(release.state);
 
   return (
-    <form action={formAction} className="flex max-w-xl flex-col gap-4">
+    // Not `action={formAction}`: React resets such a form after every action,
+    // failed ones included, which put the old choice back under the radios.
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        const data = new FormData(e.currentTarget);
+        startTransition(() => formAction(data));
+      }}
+      className="flex max-w-xl flex-col gap-4"
+    >
       <input type="hidden" name="year" value={release.year} />
       <fieldset className="flex flex-col gap-3">
         <legend className="mb-3 font-semibold">{release.year} year recap</legend>
@@ -72,7 +81,7 @@ export function ReleaseForm({ release }: { release: RecapRelease }) {
         >
           {pending ? "Saving…" : "Save"}
         </button>
-        {result.status === "saved" && !pending ? (
+        {result.status === "saved" && result.state === chosen && !pending ? (
           <span role="status" className="text-[13px] text-text-secondary">
             Saved. Phones pick it up within an hour.
           </span>

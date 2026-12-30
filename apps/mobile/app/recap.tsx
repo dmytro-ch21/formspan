@@ -71,9 +71,11 @@ export default function RecapScreen() {
       const owed = await countUnsyncedForRecap(userId, now.year);
       if (!alive) return;
       setPending(owed);
-      setYear(now.year);
-      if (result !== 'failed' || now.recap) setRecap(now.recap);
-      else setFailed(true);
+      // The year and its cards change together, so one never labels the other's.
+      if (result !== 'failed' || now.recap) {
+        setYear(now.year);
+        setRecap(now.recap);
+      } else setFailed(true);
     };
     load().catch(() => alive && setFailed(true));
     return () => {

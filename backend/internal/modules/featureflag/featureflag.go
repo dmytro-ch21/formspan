@@ -23,6 +23,13 @@ type Flag struct {
 	UpdatedAt   time.Time `json:"updated_at"`
 }
 
+// Change is one switch to write. Description is kept only when the switch is new.
+type Change struct {
+	Key         string
+	Enabled     bool
+	Description string
+}
+
 type Repository interface {
 	List(ctx context.Context) ([]Flag, error)
 	// Enabled answers one flag by key, defaulting to false for a key that

@@ -29,6 +29,8 @@ export async function setRecapReleaseAction(
   try {
     await setRecapRelease({ state, year });
   } catch (err) {
+    // Part of a change may have landed, so show what the server holds now.
+    revalidatePath("/recap");
     return {
       status: "error",
       message: err instanceof ApiError && err.detail ? err.detail : "Could not save the choice.",

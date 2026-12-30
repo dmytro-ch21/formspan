@@ -9,22 +9,32 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dmytro-ch21/vola/backend/internal/modules/featureflag"
 	"github.com/dmytro-ch21/vola/backend/internal/platform/auth"
 )
 
-// switches is an in-memory flag table that can be told to fail on one key.
+// switches is an in-memory flag table that can be told to refuse writes, or to
+// fail reading one key.
 type switches struct {
-	on     map[string]bool
-	failOn string
+	on        map[string]bool
+	failWrite bool
+	failRead  string
 }
 
-func (s *switches) Enabled(_ context.Context, key string) (bool, error) { return s.on[key], nil }
+func (s *switches) Enabled(_ context.Context, key string) (bool, error) {
+	if key == s.failRead {
+		return false, errors.New("boom")
+	}
+	return s.on[key], nil
+}
 
-func (s *switches) Set(_ context.Context, key string, on bool, _ string) error {
-	if key == s.failOn {
+func (s *switches) Set(_ context.Context, changes ...featureflag.Change) error {
+	if s.failWrite {
 		return errors.New("boom")
 	}
-	s.on[key] = on
+	for _, c := range changes {
+		s.on[c.Key] = c.Enabled
+	}
 	return nil
 }
 
@@ -110,17 +120,29 @@ func TestReleaseRefuses(t *testing.T) {
 	}
 }
 
-// A failure between the two writes must not leave more open than before.
-func TestReleasePartialWriteStaysClosed(t *testing.T) {
-	s := &switches{on: map[string]bool{}, failOn: EarlyKey(2026)}
-	if w := put(release(s), `{"state":"live","year":2026}`); w.Code != 500 {
-		t.Fatalf("live: %d", w.Code)
+// A save that fails is reported as one.
+func TestReleaseFailedSave(t *testing.T) {
+	s := &switches{on: map[string]bool{}, failWrite: true}
+	if w := put(release(s), `{"state":"live","year":2026}`); w.Code != 500 || len(s.on) != 0 {
+		t.Fatalf("live: %d, changed %v", w.Code, s.on)
 	}
-	if s.on[EarlyKey(2026)] {
-		t.Error("opened early despite the failure")
+}
+
+// The running year stays shut when its switch cannot be read, and a year that
+// has not started cannot be opened at all.
+func TestEarlyOpeningFailsClosed(t *testing.T) {
+	sessions := &fakeRepo{sessions: weekly(60, 60, 60)}
+	ask := func(s *switches, year string) int {
+		h := NewHandler(sessions, s)
+		h.now = func() time.Time { return december }
+		return get(h, year, "?tz=UTC").Code
 	}
-	s = &switches{on: map[string]bool{}, failOn: FlagKey}
-	if w := put(release(s), `{"state":"live","year":2026}`); w.Code != 500 || s.on[EarlyKey(2026)] {
-		t.Errorf("live with the main switch failing: %d %v", w.Code, s.on)
+	unreadable := &switches{on: map[string]bool{FlagKey: true, EarlyKey(2026): true}, failRead: EarlyKey(2026)}
+	if got := ask(unreadable, "2026"); got != 500 {
+		t.Errorf("unreadable early switch: %d, want 500", got)
+	}
+	ahead := &switches{on: map[string]bool{FlagKey: true, EarlyKey(2027): true}}
+	if got := ask(ahead, "2027"); got != 404 {
+		t.Errorf("a year not yet started: %d, want 404", got)
 	}
 }

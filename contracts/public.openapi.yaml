@@ -41,7 +41,7 @@ components:
       type: object
       required: [state, year]
       properties:
-        state: { type: string, enum: [off, scheduled, live] }
+        state: { type: string, enum: ["off", scheduled, live] }
         year:
           type: integer
           description: The year `live` opens early, the current UTC year.
@@ -14920,7 +14920,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/RecapRelease" }
         "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { description: The caller is not an admin. }
+        "403": { $ref: "#/components/responses/Forbidden" }
     put:
       operationId: setRecapRelease
       summary: Turn the year recap off, leave it to open on 1 January, or open it now
@@ -14941,7 +14941,7 @@ paths:
               schema: { $ref: "#/components/schemas/RecapRelease" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { description: The caller is not an admin. }
+        "403": { $ref: "#/components/responses/Forbidden" }
 
   /trackers:
     get:

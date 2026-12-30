@@ -3,12 +3,13 @@ package recap
 import (
 	"context"
 	"fmt"
-	"log"
 	"net/http"
 	"time"
 
+	"github.com/dmytro-ch21/vola/backend/internal/modules/featureflag"
 	"github.com/dmytro-ch21/vola/backend/internal/platform/apihttp"
 	"github.com/dmytro-ch21/vola/backend/internal/platform/auth"
+	"github.com/dmytro-ch21/vola/backend/internal/platform/httplog"
 )
 
 // The three things an admin can choose for a year's recap (N601).
@@ -25,7 +26,7 @@ func EarlyKey(year int) string { return fmt.Sprintf("%s_early_%d", FlagKey, year
 // Switches is the write side of Flags.
 type Switches interface {
 	Flags
-	Set(ctx context.Context, key string, enabled bool, description string) error
+	Set(ctx context.Context, changes ...featureflag.Change) error
 }
 
 // Release is what the admin console shows.
@@ -72,36 +73,33 @@ func (h *ReleaseHandler) Put(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	type change struct {
-		key, description string
-		on               bool
+	main := func(on bool) featureflag.Change {
+		return featureflag.Change{Key: FlagKey, Enabled: on, Description: "Year recap is available"}
 	}
-	main := func(on bool) change { return change{FlagKey, "Year recap is available", on} }
-	early := func(on bool) change {
-		return change{EarlyKey(year), fmt.Sprintf("The %d year recap is open before the year ends", year), on}
+	early := func(on bool) featureflag.Change {
+		return featureflag.Change{Key: EarlyKey(year), Enabled: on,
+			Description: fmt.Sprintf("The %d year recap is open before the year ends", year)}
 	}
-	// Ordered so that a failure between the two writes leaves less open, never more.
-	var changes []change
+	var changes []featureflag.Change
 	switch body.State {
 	case ReleaseOff:
-		changes = []change{main(false), early(false)}
+		changes = []featureflag.Change{main(false), early(false)}
 	case ReleaseScheduled:
-		changes = []change{early(false), main(true)}
+		changes = []featureflag.Change{main(true), early(false)}
 	case ReleaseLive:
-		changes = []change{main(true), early(true)}
+		changes = []featureflag.Change{main(true), early(true)}
 	default:
 		apihttp.WriteError(w, http.StatusBadRequest, apihttp.CodeInvalidInput,
 			"state must be off, scheduled or live")
 		return
 	}
-	for _, c := range changes {
-		if err := h.switches.Set(r.Context(), c.key, c.on, c.description); err != nil {
-			apihttp.WriteInternal(w, r, "recap", err)
-			return
-		}
+	// One write, so a failed save leaves the last saved choice in place.
+	if err := h.switches.Set(r.Context(), changes...); err != nil {
+		apihttp.WriteInternal(w, r, "recap", err)
+		return
 	}
 	claims, _ := auth.ClaimsFromContext(r.Context())
-	log.Printf("recap: %d release set to %s by %s", year, body.State, claims.UserID)
+	httplog.FromContext(r.Context()).Info("recap: release changed", "year", year, "state", body.State, "user_id", claims.UserID)
 	apihttp.WriteJSON(w, http.StatusOK, Release{State: body.State, Year: year})
 }
 

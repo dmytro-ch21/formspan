@@ -56,6 +56,6 @@ describe("setRecapReleaseAction", () => {
     setRecapRelease.mockRejectedValue(new Error("down"));
     const result = await setRecapReleaseAction({ status: "idle" }, form("off"));
     expect(result).toEqual({ status: "error", message: "Could not save the choice." });
-    expect(revalidatePath).not.toHaveBeenCalled();
+    expect(revalidatePath).toHaveBeenCalledWith("/recap");
   });
 });
