@@ -486,3 +486,24 @@ func TestAnOutageBodyThatIsNotTheProvidersJSONIsStillUnreachable(t *testing.T) {
 		}
 	}
 }
+
+// A 429 asking for a longer wait than the caller has. The SDK's default retries
+// are left on: they are what is under test, so completerAt, which turns them
+// off, cannot see this.
+func TestOpenAIDoesNotWaitOutALongRetryAfter(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Retry-After", "20")
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	t.Cleanup(srv.Close)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	_, err := newOpenAI("test-key", "test-model", openaioption.WithBaseURL(srv.URL)).
+		Complete(ctx, aRequest())
+
+	if !errors.Is(err, ErrUnreachable) {
+		t.Fatalf("a 429 with a long Retry-After reported as %v, not ErrUnreachable — "+
+			"the athlete is charged a daily estimate for our provider's rate limit (F16)", err)
+	}
+}

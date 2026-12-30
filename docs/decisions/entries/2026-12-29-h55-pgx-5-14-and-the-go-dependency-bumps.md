@@ -27,3 +27,13 @@ offer 0.13.0 again.
 The same 5.11 parser change applies to `DATABASE_URL`: a `+` in a query value,
 or an unencoded `@` in a password, now reads differently. The deployed values
 were not read.
+
+**openai-go needed a setting, found in review and not by a test.** 3.56.0 capped
+the wait it would take from `Retry-After` at 8s; 3.111.0 waits up to two minutes
+when `MaxRetryDelay` is unset. A 429 asking for 20s then outlived the request's
+deadline and arrived as a timeout with no status, which is metered: the athlete
+would have paid a daily estimate for our rate limit (F16). `newOpenAI` sets the
+8s cap. The existing transport tests turn retries off, so they could not see it.
+
+anthropic-sdk-go (the non-default provider) now also retries a 200 whose body
+drops part-way, so one call can be billed up to three times. Left as is.
