@@ -47,6 +47,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"sort"
@@ -155,32 +156,46 @@ func (s *Store) PresignDelete(key string, expires time.Duration, now time.Time) 
 //
 // Short by design at the call site: a leaked URL is a leaked photo until it
 // expires, and nothing about the read path benefits from a long life.
-// Delete removes one object, server-side. A missing object is success.
-func (s *Store) Delete(ctx context.Context, key string) error {
-	url, err := s.PresignDelete(key, time.Minute, time.Now())
-	if err != nil {
-		return err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, url, nil)
-	if err != nil {
-		return err
-	}
-	res, err := (&http.Client{Timeout: 15 * time.Second}).Do(req)
-	if err != nil {
-		return err
-	}
-	defer res.Body.Close()
-	if res.StatusCode >= 300 && res.StatusCode != http.StatusNotFound {
-		return fmt.Errorf("objectstore: delete returned %d", res.StatusCode)
-	}
-	return nil
-}
-
 func (s *Store) PresignGet(key string, expires time.Duration, now time.Time) (string, error) {
 	if s == nil {
 		return "", ErrNotConfigured
 	}
 	return s.presign("GET", key, "", expires, now)
+}
+
+// Delete removes one object, server-side. A missing object is success. Errors
+// never carry the signed URL, so they are safe to log.
+func (s *Store) Delete(ctx context.Context, key string) error {
+	signed, err := s.PresignDelete(key, time.Minute, time.Now())
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, signed, nil)
+	if err != nil {
+		return errors.New("objectstore: could not build the delete request")
+	}
+	res, err := (&http.Client{Timeout: 15 * time.Second}).Do(req)
+	if err != nil {
+		var withURL *url.Error
+		if errors.As(err, &withURL) {
+			err = withURL.Err
+		}
+		return fmt.Errorf("objectstore: delete: %w", err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode == http.StatusNotFound {
+		// A missing object is normally 204; a missing bucket is a 404 that
+		// must not read as "deleted".
+		body, _ := io.ReadAll(io.LimitReader(res.Body, 4096))
+		if strings.Contains(string(body), "NoSuchBucket") {
+			return errors.New("objectstore: delete: no such bucket")
+		}
+		return nil
+	}
+	if res.StatusCode >= 300 {
+		return fmt.Errorf("objectstore: delete returned %d", res.StatusCode)
+	}
+	return nil
 }
 
 /*

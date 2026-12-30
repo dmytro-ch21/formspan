@@ -5,7 +5,9 @@ CREATE TABLE account_deletions (
     user_id         text PRIMARY KEY,
     requested_at    timestamptz NOT NULL DEFAULT now(),
     due_at          timestamptz NOT NULL,
-    -- Set once the data is erased; from then on it cannot be cancelled.
-    data_erased_at  timestamptz,
-    last_attempt_at timestamptz
+    data_erased_at    timestamptz,
+    -- The request is closed only some time after this, once a last pass has
+    -- caught anything written with a token that was still valid.
+    signin_removed_at timestamptz,
+    last_attempt_at   timestamptz
 );

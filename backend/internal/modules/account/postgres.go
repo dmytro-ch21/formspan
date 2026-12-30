@@ -40,11 +40,23 @@ func deleteBy(table, column string) erasure {
 // Order matters: children before parents, and other athletes' enrollments
 // before the curricula they point at (that foreign key is RESTRICT).
 var erasures = []erasure{
+	// First: this waits for any accept in flight, so the food it copies is
+	// there to be anonymised below.
+	{[]string{"shares.from_user_id", "shares.to_user_id"},
+		`DELETE FROM shares WHERE from_user_id = $1 OR to_user_id = $1`},
 	{nil, `DELETE FROM curriculum_enrollments WHERE curriculum_id IN (SELECT id FROM curricula WHERE owner_user_id = $1)`},
 	deleteBy("curriculum_enrollments", "user_id"),
 	deleteBy("curriculum_item_reads", "user_id"),
 	deleteBy("bjj_focus_sources", "user_id"),
 	deleteBy("bjj_focus", "user_id"),
+	// Another athlete's pin that only these curricula held would otherwise be
+	// left marked as roadmap-held with nothing holding it.
+	{nil, `UPDATE bjj_focus f SET origin = 'unknown'
+		WHERE f.origin = 'roadmap' AND f.user_id <> $1
+		  AND EXISTS (SELECT 1 FROM bjj_focus_sources s JOIN curricula c ON c.id = s.curriculum_id
+		              WHERE s.user_id = f.user_id AND s.technique_id = f.technique_id AND c.owner_user_id = $1)
+		  AND NOT EXISTS (SELECT 1 FROM bjj_focus_sources s JOIN curricula c ON c.id = s.curriculum_id
+		              WHERE s.user_id = f.user_id AND s.technique_id = f.technique_id AND c.owner_user_id IS DISTINCT FROM $1)`},
 	deleteBy("curricula", "owner_user_id"),
 	deleteBy("bjj_session_tags", "user_id"),
 	deleteBy("bjj_session_details", "user_id"),
@@ -80,8 +92,6 @@ var erasures = []erasure{
 	deleteBy("exercise_unit_prefs", "user_id"),
 	deleteBy("pinned_exercises", "user_id"),
 	deleteBy("health_events", "user_id"),
-	{[]string{"shares.from_user_id", "shares.to_user_id"},
-		`DELETE FROM shares WHERE from_user_id = $1 OR to_user_id = $1`},
 	{[]string{"friendships.user_a", "friendships.user_b", "friendships.requested_by"},
 		`DELETE FROM friendships WHERE user_a = $1 OR user_b = $1 OR requested_by = $1`},
 	deleteBy("profile_modules", "user_id"),
@@ -119,40 +129,43 @@ func (r *PostgresRepository) Request(ctx context.Context, userID string, grace t
 }
 
 func (r *PostgresRepository) Cancel(ctx context.Context, userID string) error {
-	// Waits on the row lock if an erase is running, then sees it erased.
+	// Only before the date: after it, stored files may already be gone even if
+	// the erase then failed.
 	if _, err := r.pool.Exec(ctx,
-		`DELETE FROM account_deletions WHERE user_id = $1 AND data_erased_at IS NULL`, userID); err != nil {
+		`DELETE FROM account_deletions WHERE user_id = $1 AND due_at > now() AND data_erased_at IS NULL`, userID); err != nil {
 		return fmt.Errorf("account: cancel deletion: %w", err)
 	}
 	st, err := r.Status(ctx, userID)
 	if err != nil {
 		return err
 	}
-	if st.Erased {
-		return ErrAlreadyErased
+	if st.Pending {
+		return ErrTooLate
 	}
 	return nil
 }
 
-func (r *PostgresRepository) Due(ctx context.Context, limit int) ([]string, error) {
+func (r *PostgresRepository) Due(ctx context.Context, limit int) ([]DueAccount, error) {
 	rows, err := r.pool.Query(ctx, `
-		SELECT user_id FROM account_deletions WHERE due_at <= now()
+		SELECT user_id, signin_removed_at IS NOT NULL FROM account_deletions WHERE due_at <= now()
 		ORDER BY last_attempt_at NULLS FIRST, due_at LIMIT $1`, limit)
 	if err != nil {
 		return nil, fmt.Errorf("account: due: %w", err)
 	}
-	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	due, err := pgx.CollectRows(rows, pgx.RowToStructByPos[DueAccount])
 	if err != nil {
 		return nil, fmt.Errorf("account: due: %w", err)
 	}
-	return ids, nil
+	return due, nil
 }
 
 func (r *PostgresRepository) Erase(ctx context.Context, userID string, deleteObject DeleteObject) error {
 	// Recorded outside the transaction so a failing account moves to the back
 	// of the queue instead of blocking it.
 	if _, err := r.pool.Exec(ctx,
-		`UPDATE account_deletions SET last_attempt_at = now() WHERE user_id = $1 AND due_at <= now()`, userID); err != nil {
+		// SKIP LOCKED, or a second instance would wait here for the first.
+		`UPDATE account_deletions SET last_attempt_at = now() WHERE user_id = (
+			SELECT user_id FROM account_deletions WHERE user_id = $1 AND due_at <= now() FOR UPDATE SKIP LOCKED)`, userID); err != nil {
 		return fmt.Errorf("account: erase: %w", err)
 	}
 	tx, err := r.pool.Begin(ctx)
@@ -179,7 +192,21 @@ func (r *PostgresRepository) Erase(ctx context.Context, userID string, deleteObj
 	if err != nil {
 		return err
 	}
-	if deleteObject != nil {
+	if deleteObject == nil {
+		// No storage configured. Fine if this athlete never stored a file;
+		// otherwise erasing the rows would lose the only record of them.
+		var stored bool
+		if err := tx.QueryRow(ctx, `
+			SELECT EXISTS (SELECT 1 FROM profiles WHERE user_id = $1 AND has_avatar)
+			    OR EXISTS (SELECT 1 FROM body_checkins WHERE user_id = $1 AND photo_key IS NOT NULL)
+			    OR EXISTS (SELECT 1 FROM bjj_promotions WHERE user_id = $1 AND photo_key IS NOT NULL)`,
+			userID).Scan(&stored); err != nil {
+			return fmt.Errorf("account: erase: stored files: %w", err)
+		}
+		if stored {
+			return errors.New("account: erase: the athlete has stored files and file storage is not configured")
+		}
+	} else {
 		for _, key := range keys {
 			if err := deleteObject(ctx, key); err != nil {
 				return fmt.Errorf("account: erase: stored file: %w", err)
@@ -230,10 +257,21 @@ func objectKeys(ctx context.Context, tx pgx.Tx, userID string) ([]string, error)
 	return keys, nil
 }
 
-func (r *PostgresRepository) Forget(ctx context.Context, userID string) error {
-	if _, err := r.pool.Exec(ctx,
-		`DELETE FROM account_deletions WHERE user_id = $1 AND data_erased_at IS NOT NULL`, userID); err != nil {
-		return fmt.Errorf("account: forget: %w", err)
+func (r *PostgresRepository) MarkSignInRemoved(ctx context.Context, userID string) error {
+	if _, err := r.pool.Exec(ctx, `
+		UPDATE account_deletions SET signin_removed_at = COALESCE(signin_removed_at, now())
+		WHERE user_id = $1 AND data_erased_at IS NOT NULL`, userID); err != nil {
+		return fmt.Errorf("account: mark sign-in removed: %w", err)
 	}
 	return nil
+}
+
+func (r *PostgresRepository) Forget(ctx context.Context, userID string) (bool, error) {
+	tag, err := r.pool.Exec(ctx, `
+		DELETE FROM account_deletions
+		WHERE user_id = $1 AND signin_removed_at <= now() - make_interval(secs => $2)`, userID, Settle.Seconds())
+	if err != nil {
+		return false, fmt.Errorf("account: forget: %w", err)
+	}
+	return tag.RowsAffected() == 1, nil
 }

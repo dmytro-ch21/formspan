@@ -41,15 +41,15 @@ func NewPostgresRepository(pool *pgxpool.Pool) *PostgresRepository {
 	return &PostgresRepository{pool: pool}
 }
 
-// resolve turns a handle into a user id, matching the lookup endpoint's
-// semantics exactly: lower() so the expression index serves it, ErrNotFound
-// for anything absent.
 // An account waiting to be deleted is hidden from everyone else (N600). The
 // rows stay, so cancelling brings the friendships back as they were.
 func notLeaving(userID string) string {
 	return ` AND NOT EXISTS (SELECT 1 FROM account_deletions d WHERE d.user_id = ` + userID + `)`
 }
 
+// resolve turns a handle into a user id, matching the lookup endpoint's
+// semantics exactly: lower() so the expression index serves it, ErrNotFound
+// for anything absent.
 func (r *PostgresRepository) resolve(ctx context.Context, username string) (string, error) {
 	var id string
 	err := r.pool.QueryRow(ctx,

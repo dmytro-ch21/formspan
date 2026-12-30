@@ -11,7 +11,10 @@ Edges and errors
   friends or the feed, or open their public workouts and curricula. Cancelling
   restores all of it.
 - A friend keeps foods and workouts received from them, with no name attached.
-- Cancelling after the erasure returns 409.
+- Cancelling after the date returns 409, even if the erasure has not run yet.
+- While pending, their unaccepted shares disappear from inboxes, sent lists and
+  badges; a food a friend already has stops showing their name.
+- While pending, avatar, check-in and promotion photo uploads are refused (403).
 
 Auth and security
 - All three require a signed-in caller and act only on that caller; a user id in

@@ -89,6 +89,8 @@ const pendingCards = `
 	FROM shares s
 	JOIN profiles p ON p.user_id = s.%s
 	WHERE s.%s = $1 AND s.status = 'pending'
+	  -- Hidden while either account waits to be deleted (N600).
+	  AND NOT EXISTS (SELECT 1 FROM account_deletions d WHERE d.user_id IN (s.from_user_id, s.to_user_id))
 	ORDER BY s.created_at DESC, s.id
 	LIMIT $2`
 
@@ -168,6 +170,7 @@ func (r *PostgresRepository) Accept(ctx context.Context, callerID, shareID strin
 	err = tx.QueryRow(ctx, `
 		SELECT resource_type, resource_id, from_user_id FROM shares
 		WHERE id = $1 AND to_user_id = $2 AND status = 'pending'
+		  AND NOT EXISTS (SELECT 1 FROM account_deletions d WHERE d.user_id = shares.from_user_id)
 		FOR UPDATE`, shareID, callerID).Scan(&resourceType, &resourceID, &sharerID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Accepted{}, ErrNotFound
@@ -195,6 +198,19 @@ func (r *PostgresRepository) Accept(ctx context.Context, callerID, shareID strin
 		// could have prevented this — resource_id is polymorphic — so it is
 		// handled here instead, by clearing the dead share rather than
 		// leaving it to fail identically forever.
+		//
+		// Unless it is only hidden because its owner is waiting to be deleted
+		// (N600): that owner can still cancel, so the share is kept.
+		var hidden bool
+		if err := tx.QueryRow(ctx, `
+			SELECT EXISTS (SELECT 1 FROM account_deletions d WHERE d.user_id IN (
+				SELECT owner_user_id FROM workouts WHERE id = $1
+				UNION SELECT owner_user_id FROM curricula WHERE id = $1))`, resourceID).Scan(&hidden); err != nil {
+			return Accepted{}, translate(err, "accept hidden")
+		}
+		if hidden {
+			return Accepted{}, ErrGone
+		}
 		if _, err := tx.Exec(ctx, `DELETE FROM shares WHERE id = $1`, shareID); err != nil {
 			return Accepted{}, translate(err, "accept clear")
 		}
@@ -285,6 +301,7 @@ func (r *PostgresRepository) PendingCount(ctx context.Context, callerID string) 
 		SELECT count(*) FROM (
 			SELECT 1 FROM shares
 			WHERE to_user_id = $1 AND status = 'pending'
+			  AND NOT EXISTS (SELECT 1 FROM account_deletions d WHERE d.user_id = shares.from_user_id)
 			LIMIT $2
 		) capped`, callerID, maxBadgeCount).Scan(&n)
 	if err != nil {

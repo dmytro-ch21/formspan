@@ -50,6 +50,14 @@ All three are services on the same repo, with different root directories:
 - `web` — root directory repo root (a pnpm workspace member can't build standalone without the root lockfile), builds via Nixpacks (auto-detected Node/Next.js). The build command in `railway/web.toml` calls a pinned pnpm (`npx --yes pnpm@11.17.0 … run build:web`); the start command is `pnpm --filter web start`.
 - `admin` — the same shape as `web`: repo root, Nixpacks, the pinned-pnpm `build:admin` / `pnpm --filter admin start`, healthcheck on `/`. Both Nixpacks services need `NIXPACKS_INSTALL_CMD` set on the service to get past corepack — `railway/web.toml` carries the detail.
 
+### Account deletion needs a Clerk secret key
+
+`api` removes an athlete's sign-in 30 days after they ask to delete their
+account (N600), using Clerk's Backend API. Set `CLERK_SECRET_KEY` on the `api`
+service to the secret key of **the same Clerk instance as `CLERK_ISSUER`**.
+Without it the data is still erased, the sign-in stays, and the API logs an
+error every hour.
+
 ### Domains (planned)
 
 Today every public service answers on its Railway-generated `*.up.railway.app` domain (the three URLs in the table), and no custom domain was attached to any of them on 2026-09-14. The planned public names are `web.yourdomain.com`, `api.yourdomain.com` and `admin.yourdomain.com` (none registered yet — placeholders in `.env.example` files). `admin-api`, `worker`, `scheduler` and `redis` are planned to stay on Railway's private internal networking. **Postgres is not private in that sense today**: it has no HTTP domain, but `DATABASE_URL_PUBLIC` above reaches it through Railway's TCP proxy (not re-tested).

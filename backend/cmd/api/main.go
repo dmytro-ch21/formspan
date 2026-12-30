@@ -588,7 +588,7 @@ func main() {
 	// safe to retry.
 	mux.Handle("PUT /v1/body/checkins/{date}", verifier.RequireAuth(http.HandlerFunc(bodyHandler.SaveCheckin)))
 	mux.Handle("DELETE /v1/body/checkins/{date}", verifier.RequireAuth(http.HandlerFunc(bodyHandler.DeleteCheckin)))
-	mux.Handle("POST /v1/body/checkins/{date}/photo", verifier.RequireAuth(http.HandlerFunc(bodyHandler.PhotoUploadURL)))
+	mux.Handle("POST /v1/body/checkins/{date}/photo", verifier.RequireAuth(accountHandler.RefuseWhilePending(http.HandlerFunc(bodyHandler.PhotoUploadURL))))
 	mux.Handle("GET /v1/body/phases", verifier.RequireAuth(http.HandlerFunc(bodyHandler.ListPhases)))
 	mux.Handle("POST /v1/body/phases", verifier.RequireAuth(http.HandlerFunc(bodyHandler.CreatePhase)))
 	mux.Handle("POST /v1/body/phases/{id}/end", verifier.RequireAuth(http.HandlerFunc(bodyHandler.EndPhase)))
@@ -671,7 +671,7 @@ func main() {
 	mux.Handle("POST /v1/bjj/promotions", verifier.RequireAuth(http.HandlerFunc(bjjHandler.CreatePromotion)))
 	mux.Handle("PATCH /v1/bjj/promotions/{promotionID}", verifier.RequireAuth(http.HandlerFunc(bjjHandler.UpdatePromotion)))
 	mux.Handle("DELETE /v1/bjj/promotions/{promotionID}", verifier.RequireAuth(http.HandlerFunc(bjjHandler.DeletePromotion)))
-	mux.Handle("POST /v1/bjj/promotions/{promotionID}/photo", verifier.RequireAuth(http.HandlerFunc(bjjHandler.PhotoUploadURL)))
+	mux.Handle("POST /v1/bjj/promotions/{promotionID}/photo", verifier.RequireAuth(accountHandler.RefuseWhilePending(http.HandlerFunc(bjjHandler.PhotoUploadURL))))
 	// The BJJ half of a session. The session itself is created through
 	// POST /v1/sessions like any other sport — these only carry what a mat
 	// session has and a barbell session does not, exactly as
@@ -898,7 +898,7 @@ func main() {
 	// N12: upload/replace and remove are the same endpoint pair either way —
 	// the avatar's object key is deterministic per user, so "replace" is just
 	// "upload" a second time.
-	mux.Handle("POST /v1/profile/avatar", verifier.RequireAuth(http.HandlerFunc(profileHandler.UploadAvatar)))
+	mux.Handle("POST /v1/profile/avatar", verifier.RequireAuth(accountHandler.RefuseWhilePending(http.HandlerFunc(profileHandler.UploadAvatar))))
 	mux.Handle("DELETE /v1/profile/avatar", verifier.RequireAuth(http.HandlerFunc(profileHandler.RemoveAvatar)))
 	mux.Handle("GET /v1/exercises", verifier.RequireAuth(http.HandlerFunc(exerciseHandler.List)))
 	mux.Handle("GET /v1/exercises/{exerciseID}", verifier.RequireAuth(http.HandlerFunc(exerciseHandler.Get)))

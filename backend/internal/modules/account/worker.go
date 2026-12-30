@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-// Identity removes the athlete's sign-in. A missing identity is success.
+// Identity removes the athlete's sign-in.
 type Identity interface {
 	Delete(ctx context.Context, userID string) error
 }
@@ -40,21 +40,30 @@ func (w *Worker) Run(ctx context.Context, every time.Duration) {
 	}
 }
 
-// RunOnce erases each due account, then removes its sign-in. While the sign-in
-// survives the request is kept and the erase repeated, so anything another
-// device uploaded in the meantime goes too.
+// RunOnce erases each due account, then removes its sign-in. The request is
+// kept, and the erase repeated, until the sign-in has been gone for Settle, so
+// anything another device uploaded in the meantime goes too.
 func (w *Worker) RunOnce(ctx context.Context) {
-	ids, err := w.repo.Due(ctx, 100)
+	due, err := w.repo.Due(ctx, 100)
 	if err != nil {
 		w.logger.Error("account: deletion pass", "err", err)
 		return
 	}
-	for _, id := range ids {
-		sum := sha256.Sum256([]byte(id))
+	for _, d := range due {
+		sum := sha256.Sum256([]byte(d.UserID))
 		log := w.logger.With("account", hex.EncodeToString(sum[:6]))
-		if err := w.repo.Erase(ctx, id, w.deleteObject); err != nil {
+		if err := w.repo.Erase(ctx, d.UserID, w.deleteObject); err != nil {
 			if !errors.Is(err, ErrNotDue) {
 				log.Error("account: erase failed, will retry", "err", err)
+			}
+			continue
+		}
+		if d.SignInRemoved {
+			closed, err := w.repo.Forget(ctx, d.UserID)
+			if err != nil {
+				log.Error("account: could not close the request", "err", err)
+			} else if closed {
+				log.Info("account: deleted")
 			}
 			continue
 		}
@@ -62,14 +71,12 @@ func (w *Worker) RunOnce(ctx context.Context) {
 			log.Error("account: data erased but the sign-in remains: CLERK_SECRET_KEY is not set")
 			continue
 		}
-		if err := w.identity.Delete(ctx, id); err != nil {
+		if err := w.identity.Delete(ctx, d.UserID); err != nil {
 			log.Error("account: data erased but removing the sign-in failed, will retry", "err", err)
 			continue
 		}
-		if err := w.repo.Forget(ctx, id); err != nil {
-			log.Error("account: could not close the request", "err", err)
-			continue
+		if err := w.repo.MarkSignInRemoved(ctx, d.UserID); err != nil {
+			log.Error("account: could not record the removed sign-in", "err", err)
 		}
-		log.Info("account: deleted")
 	}
 }

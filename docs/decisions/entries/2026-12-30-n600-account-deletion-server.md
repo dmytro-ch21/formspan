@@ -9,12 +9,19 @@ erasure happens 30 days after the athlete confirms it and can be cancelled
 until then.
 
 **How it works.** `/v1/account/deletion` (GET, POST, DELETE) records, reports
-and cancels the request. An hourly job in the API erases due accounts: stored
-photos first (their names come from the rows), then every row, in one
-transaction, then the sign-in through Clerk. While the sign-in survives the
-request is kept and the erasure repeated, so a second device's late upload goes
-too. While pending, the account is hidden from username search, friend lists,
-the feed and public workouts and curricula.
+and cancels the request; it can be cancelled only before the date. An hourly job
+erases due accounts: stored photos first (their names come from the rows), then
+every row in one transaction, then the sign-in through Clerk. The request is
+closed on a later pass, after one more erase, so anything written with a token
+that was still valid goes too. While pending, the account is hidden from
+username search, friend lists, the feed, shares and public workouts and
+curricula, and it cannot upload photos.
+
+**What review changed.** The first version deleted a third athlete's share if
+it was accepted during the wait; let a cancel "succeed" after photos were
+already gone; erased the rows naming the photos when storage was unconfigured;
+and counted Clerk's "no such user" as done, which a key from the wrong Clerk
+instance answers for everyone.
 
 **The guard that matters.** The erasure is a list of statements naming the
 columns each clears, and a test compares that list with the live schema. A new
@@ -24,10 +31,15 @@ are untouched. The test sees columns named `*user_id`, `*_by`, `user_a`,
 `user_b` and `actor`; an id stored under another name would slip past it.
 
 **Open.**
-- `CLERK_SECRET_KEY` has to be set on the API service. Without it data is
-  erased but the sign-in remains, and the API logs an error hourly.
+- `CLERK_SECRET_KEY` has to be set on the API service, from the same instance as
+  `CLERK_ISSUER`. Without it data is erased but the sign-in remains, and the API
+  logs an error hourly.
 - The Clerk call is taken from their docs and has not been run against the live
-  service; the status for an unknown user is assumed to be 404.
+  service.
+- A check-in or promotion photo whose earlier delete failed has no row left to
+  name it, so erasure cannot find it. Closing that needs storage listing by
+  prefix.
+- A sign-in removed by hand in Clerk leaves the request open and logging until
+  the row is deleted.
 - Server logs and database backups keep what they keep until they age out.
-- Writes are not blocked while a deletion is pending; they are erased with the
-  rest.
+- Other writes are not blocked while pending; they are erased with the rest.

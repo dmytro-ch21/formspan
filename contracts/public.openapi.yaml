@@ -7539,7 +7539,7 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "409":
           description: >
-            The data has already been erased, so there is nothing to restore
+            The date has passed, so the account can no longer be restored
             (`already_exists`).
           content:
             application/json:

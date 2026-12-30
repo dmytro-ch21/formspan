@@ -98,12 +98,12 @@ func openDB(t *testing.T) (*PostgresRepository, *pgxpool.Pool) {
 		exec(t, pool, `DELETE FROM exercise_revisions WHERE exercise_id = 'acct_fx_ex'`)
 		exec(t, pool, `DELETE FROM technique_revisions WHERE technique_id = 'acct_fx_tech'`)
 		exec(t, pool, `DELETE FROM exercises WHERE id = 'acct_fx_ex'`)
-		exec(t, pool, `DELETE FROM techniques WHERE id = 'acct_fx_tech'`)
+		exec(t, pool, `DELETE FROM techniques WHERE id IN ('acct_fx_tech', 'acct_fx_tech2')`)
 	}
 	clean()
 	t.Cleanup(clean)
 	exec(t, pool, `INSERT INTO exercises (id, name, sport, movement_pattern, load_type) VALUES ('acct_fx_ex', 'acct fx', 'strength', 'squat', 'weight_reps')`)
-	exec(t, pool, `INSERT INTO techniques (id, name, category, position) VALUES ('acct_fx_tech', 'acct fx', 'submission', 'mount')`)
+	exec(t, pool, `INSERT INTO techniques (id, name, category, position) VALUES ('acct_fx_tech', 'acct fx', 'submission', 'mount'), ('acct_fx_tech2', 'acct fx 2', 'submission', 'mount')`)
 	return repo, pool
 }
 
@@ -197,6 +197,10 @@ func TestEraseRemovesEverythingOfTheirsAndNothingElse(t *testing.T) {
 	// A friendship is stored with the lower id first, so a needs one from each side.
 	exec(t, pool, `INSERT INTO friendships (user_a, user_b, requested_by) VALUES ('acct_it_0', 'acct_it_a', 'acct_it_0')`)
 
+	// b has a pin that only a's curriculum holds.
+	exec(t, pool, `INSERT INTO bjj_focus (user_id, technique_id, position, origin) VALUES ('acct_it_b', 'acct_fx_tech2', 1, 'roadmap')`)
+	exec(t, pool, `INSERT INTO bjj_focus_sources (user_id, technique_id, curriculum_id) VALUES ('acct_it_b', 'acct_fx_tech2', 'acct_it_a_cur')`)
+
 	before := counts(t, pool, a)
 	for col, n := range before {
 		if n == 0 {
@@ -205,7 +209,30 @@ func TestEraseRemovesEverythingOfTheirsAndNothingElse(t *testing.T) {
 	}
 	friendBefore := counts(t, pool, b)
 
+	// Asked and thought better of: nothing moves.
+	if _, err := repo.Request(ctx, a, Grace); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.Erase(ctx, a, nil); !errors.Is(err, ErrNotDue) {
+		t.Fatalf("erase inside the grace period = %v", err)
+	}
+	if err := repo.Cancel(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.Erase(ctx, a, nil); !errors.Is(err, ErrNotDue) {
+		t.Fatalf("erase after cancelling = %v", err)
+	}
+	for col, n := range counts(t, pool, a) {
+		if n != before[col] {
+			t.Fatalf("%s changed without a due request: %d -> %d", col, before[col], n)
+		}
+	}
+
 	makeDue(t, repo, a)
+	// Past the date there is no going back, even before the erase has run.
+	if err := repo.Cancel(ctx, a); !errors.Is(err, ErrTooLate) {
+		t.Fatalf("cancel after the date = %v", err)
+	}
 	var deleted []string
 	if err := repo.Erase(ctx, a, func(_ context.Context, key string) error {
 		deleted = append(deleted, key)
@@ -225,6 +252,7 @@ func TestEraseRemovesEverythingOfTheirsAndNothingElse(t *testing.T) {
 		"friendships.user_b":             1,
 		"shares.from_user_id":            1,
 		"shares.to_user_id":              1,
+		"bjj_focus_sources.user_id":      1,
 	}
 	for col, n := range counts(t, pool, b) {
 		if want := friendBefore[col] - lost[col]; n != want {
@@ -239,6 +267,12 @@ func TestEraseRemovesEverythingOfTheirsAndNothingElse(t *testing.T) {
 	var workout *string
 	if err := pool.QueryRow(ctx, `SELECT workout_id FROM plans WHERE id = 'acct_it_b_p2'`).Scan(&workout); err != nil || workout != nil {
 		t.Errorf("friend's plan: workout %v, err %v; want the plan kept without it", workout, err)
+	}
+
+	var origin string
+	if err := pool.QueryRow(ctx, `SELECT origin FROM bjj_focus WHERE user_id = $1 AND technique_id = 'acct_fx_tech2'`, b).
+		Scan(&origin); err != nil || origin != "unknown" {
+		t.Errorf("friend's pin: origin %q, err %v; want it kept and no longer roadmap-held", origin, err)
 	}
 
 	var promotion string
@@ -260,16 +294,31 @@ func TestEraseRemovesEverythingOfTheirsAndNothingElse(t *testing.T) {
 	if err != nil || !st.Erased {
 		t.Fatalf("status = %+v, %v; want erased", st, err)
 	}
-	if err := repo.Cancel(ctx, a); !errors.Is(err, ErrAlreadyErased) {
+	if err := repo.Cancel(ctx, a); !errors.Is(err, ErrTooLate) {
 		t.Fatalf("cancel after erase = %v", err)
 	}
 	// Repeating it is harmless: the worker does so until the sign-in is gone.
 	if err := repo.Erase(ctx, a, nil); err != nil {
 		t.Fatalf("second erase: %v", err)
 	}
-	if err := repo.Forget(ctx, a); err != nil {
+	forget := func(want bool, when string) {
+		t.Helper()
+		closed, err := repo.Forget(ctx, a)
+		if err != nil || closed != want {
+			t.Fatalf("forget %s = %v, %v; want %v", when, closed, err, want)
+		}
+	}
+	forget(false, "while the sign-in exists")
+	if err := repo.MarkSignInRemoved(ctx, a); err != nil {
 		t.Fatal(err)
 	}
+	forget(false, "while a token could still be valid")
+	due, err := repo.Due(ctx, 100)
+	if err != nil || !slices.Contains(due, DueAccount{a, true}) {
+		t.Fatalf("due = %v, %v; want the sign-in recorded as removed", due, err)
+	}
+	exec(t, pool, `UPDATE account_deletions SET signin_removed_at = now() - interval '1 hour' WHERE user_id = 'acct_it_a'`)
+	forget(true, "afterwards")
 	if st, _ = repo.Status(ctx, a); st.Pending {
 		t.Fatalf("status after forget = %+v", st)
 	}
@@ -292,14 +341,14 @@ func TestNothingIsErasedBeforeItIsDueOrAfterCancelling(t *testing.T) {
 	if err != nil || !again.DueAt.Equal(*first.DueAt) {
 		t.Fatalf("asking again moved the date: %v -> %v, %v", first.DueAt, again.DueAt, err)
 	}
-	if ids, err := repo.Due(ctx, 10); err != nil || slices.Contains(ids, a) {
-		t.Fatalf("due = %v, %v", ids, err)
+	if ids := dueIDs(t, repo); slices.Contains(ids, a) {
+		t.Fatalf("due = %v", ids)
 	}
 	if err := repo.Erase(ctx, a, nil); !errors.Is(err, ErrNotDue) {
 		t.Fatalf("erase inside the grace period = %v", err)
 	}
-	if err := repo.Forget(ctx, a); err != nil {
-		t.Fatal(err)
+	if closed, err := repo.Forget(ctx, a); err != nil || closed {
+		t.Fatalf("forget = %v, %v", closed, err)
 	}
 	if st, _ := repo.Status(ctx, a); !st.Pending {
 		t.Fatal("forget dropped a request whose data is still there")
@@ -343,8 +392,66 @@ func TestDueTriesTheLeastRecentlyTriedFirst(t *testing.T) {
 	if err := repo.Erase(ctx, a, nil); err != nil {
 		t.Fatal(err)
 	}
-	ids, err := repo.Due(ctx, 100)
-	if err != nil || slices.Index(ids, b) > slices.Index(ids, a) || !slices.Contains(ids, b) {
-		t.Fatalf("due = %v, %v; want %s before %s", ids, err, b, a)
+	ids := dueIDs(t, repo)
+	if slices.Index(ids, b) > slices.Index(ids, a) || !slices.Contains(ids, b) {
+		t.Fatalf("due = %v; want %s before %s", ids, b, a)
+	}
+}
+
+func dueIDs(t *testing.T, repo *PostgresRepository) []string {
+	t.Helper()
+	due, err := repo.Due(context.Background(), 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, d := range due {
+		ids = append(ids, d.UserID)
+	}
+	return ids
+}
+
+func TestAnotherInstanceMidEraseIsSkippedNotWaitedFor(t *testing.T) {
+	repo, pool := openDB(t)
+	makeDue(t, repo, a)
+	tx, err := pool.Begin(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(context.Background()) }()
+	if _, err := tx.Exec(context.Background(), `SELECT 1 FROM account_deletions WHERE user_id = $1 FOR UPDATE`, a); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if err := repo.Erase(ctx, a, nil); !errors.Is(err, ErrNotDue) {
+		t.Fatalf("erase while another holds it = %v, want it skipped", err)
+	}
+}
+
+func TestStoredFilesWithNoStorageConfiguredKeepTheData(t *testing.T) {
+	repo, pool := openDB(t)
+	ctx := context.Background()
+	for _, statement := range []string{
+		`UPDATE profiles SET has_avatar = true WHERE user_id = 'acct_it_a'`,
+		`UPDATE body_checkins SET photo_key = 'k' WHERE user_id = 'acct_it_a'`,
+		`UPDATE bjj_promotions SET photo_key = 'k' WHERE user_id = 'acct_it_a'`,
+	} {
+		seed(t, pool, seedOwn, a, "")
+		exec(t, pool, statement)
+		makeDue(t, repo, a)
+		if err := repo.Erase(ctx, a, nil); err == nil {
+			t.Errorf("%s: erased with a stored file and nowhere to delete it from", statement)
+		}
+		if counts(t, pool, a)["body_checkins.user_id"] == 0 {
+			t.Errorf("%s: rows lost", statement)
+		}
+		if err := repo.Erase(ctx, a, func(context.Context, string) error { return nil }); err != nil {
+			t.Fatal(err)
+		}
+		exec(t, pool, `DELETE FROM account_deletions WHERE user_id = 'acct_it_a'`)
+		exec(t, pool, `DELETE FROM nutrition_foods WHERE shared_by_user_id = 'deleted'`)
+		exec(t, pool, `DELETE FROM exercise_revisions WHERE exercise_id = 'acct_fx_ex'`)
+		exec(t, pool, `DELETE FROM technique_revisions WHERE technique_id = 'acct_fx_tech'`)
 	}
 }
