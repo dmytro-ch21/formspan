@@ -310,9 +310,9 @@ Both directions are therefore measured in CI, not only locally — which matters
 because every local measurement in this ticket ran against a *simulated* runtime
 stage, the real image being unbuildable on this host.
 
-### 2026-12-29 — re-checked at rebase: the gate held, its self-test had a date bomb
+### Re-checked at the rebase: the gate held, its self-test had a date bomb
 
-Rebased onto `main` after the H58 freeze, which is why this entry is its own
+Rebased onto `main` on 2026-12-29, after the H58 freeze, which is why this entry is its own
 file rather than an append to `history.md`. The base is still `alpine:3.24`,
 the action is still `trivy-action@v0.36.0`, and the vendored table matched the
 live `releases.json` (33 branches, no difference). Real `aquasec/trivy:0.70.0`
