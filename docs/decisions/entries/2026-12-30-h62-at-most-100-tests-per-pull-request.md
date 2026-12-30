@@ -2,7 +2,7 @@
 
 The slim suite from H60 still ran about 1,300 tests (958 on the phone side plus
 the server packages), and the user asked for 100 at most. `scripts/bat.py` now
-lists 96 tests by name, 52 phone and 44 server. CI runs exactly those.
+lists 98 tests by name, 52 phone and 46 server. CI runs exactly those.
 
 The diff-affected tests, the source-scanning tests, and the web, admin and engine
 suites moved to the nightly run. The cost is deliberate: a break outside the list
@@ -20,3 +20,9 @@ the module, so a broken API spec or a dropped table passed. Every run now uses
 
 Gaps: there is no direct test of `auth.RequireAdmin`; the body `replaceSets`
 puts on the wire is not checked by the list (the push paths above it are).
+
+The same day, to make CI actually faster: lint ran twice, so the three per-app
+steps went and `check-lint-ratchet.mjs` now fails on errors as well as on warning
+budgets (it had ignored errors). The Docker build and Trivy scans moved to the
+nightly run, so a broken Dockerfile or a fixable CVE is found the next morning;
+Railway's own build still refuses a Dockerfile that does not build.

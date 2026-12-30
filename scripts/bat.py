@@ -183,10 +183,12 @@ BACKEND = {
         'TestGetUpdateDeleteCannotCrossUsers',
     ],
     'modules/recap': [
+        'TestReleaseChoiceReachesTheAthlete',
         'TestGet',
         'TestGetNamesOnlyEarnedBadges',
     ],
     'platform/auth': [
+        'TestRequireAdminRefusesASignedInAthlete',
         'TestRequireAuthRejectsDisallowedAzpWithoutLeakingTheAllowlist',
         'TestExhaustedBudgetRejectsBeforeTheHandler',
     ],
@@ -311,15 +313,19 @@ def uncommented(text):
 # What the nightly run has to run, since pull requests no longer do.
 NIGHTLY_RUNS = ("pnpm run test:mobile", "pnpm run test:web", "pnpm run test:admin",
                 "pnpm run check:test-clock", "python3 scripts/check-api-tests.py --mode all",
-                "go test -count=1 -timeout 3m ./...")
+                "go test -count=1 -timeout 3m ./...", "docker build -f Dockerfile -t vola-api:ci .",
+                "python3 scripts/check-base-image-eol.py --from-scan trivy-image.json")
 OTHER_SUITES = (r"go test|test:(?:web|admin|mobile|engine|contract|api[\w:]*)|check-api-tests\.py --mode \w+"
                 r"|(?:npx|exec) (?:jest|vitest)|pnpm (?:--filter \S+|--dir \S+) test|pnpm(?: run)? verify(?![\w:])")
 
 
 def nightly_problems(text):
     code = uncommented(text)
-    return [f"the nightly run no longer runs `{cmd}`" for cmd in NIGHTLY_RUNS
-            if not re.search(rf"^\s*(?:- )?run:\s*{re.escape(cmd)}\s*$", code, re.M)]
+    problems = [f"the nightly run no longer runs `{cmd}`" for cmd in NIGHTLY_RUNS
+                if not re.search(rf"^\s*(?:- )?run:\s*{re.escape(cmd)}\s*$", code, re.M)]
+    if 'exit-code: "1"' not in code:
+        problems.append("the nightly image scan no longer fails on a vulnerability")
+    return problems
 
 
 def workflow_problems(text):
@@ -342,7 +348,7 @@ def self_test():
         ("an echoed mention is not a run", workflow_problems(good.replace("run: python3", "run: echo # python3", 1))),
         ("an extra suite is noticed", all(workflow_problems(good + f"run: {cmd}\n") for cmd in (
             "pnpm run test:web", "pnpm run test:engine", "npx jest", "pnpm --filter web test", "pnpm run verify"))),
-        ("an emptied nightly is noticed", len(nightly_problems("run: true\n")) == len(NIGHTLY_RUNS)),
+        ("an emptied nightly is noticed", len(nightly_problems("run: true\n")) == len(NIGHTLY_RUNS) + 1),
         ("a test that did not run is missing", len(mobile_missing({"testResults": []})) == sum(map(len, MOBILE.values()))),
         ("a skipped Go test is not a pass", not backend_results(
             ['{"Action":"skip","Package":"' + MODULE + 'contract","Test":"TestX"}\n'])[0]),

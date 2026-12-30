@@ -365,6 +365,16 @@ function selfTest() {
     { overBudget: [], clearedButStillCapped: [], uncapped: [], advisories: [] },
   );
 
+  // An error fails even where no cap is involved; a warning is not an error.
+  check(
+    "lint errors are reported, warnings are not",
+    lintErrors("app", [{ filePath: "a.ts", messages: [
+      { severity: 2, line: 3, ruleId: "r", message: "m" },
+      { severity: 1, line: 4, ruleId: "w", message: "n" },
+    ] }]),
+    ["[app] a.ts:3 r: m"],
+  );
+
   // 9. Every blocking verdict names its app. Without this, a
   //    `no-unused-vars` failure is ambiguous across three apps that all lint
   //    it — and admin's 8 recorded warnings make that rule genuinely shared.
@@ -430,6 +440,17 @@ function runEslintJson(appDir) {
   return JSON.parse(stdout);
 }
 
+/**
+ * Lint errors. CI lints once, through this script, so an error fails here too.
+ */
+export function lintErrors(dir, report) {
+  return report.flatMap((file) =>
+    file.messages
+      .filter((msg) => msg.severity === 2)
+      .map((msg) => `[${dir}] ${file.filePath}:${msg.line} ${msg.ruleId || "parse error"}: ${msg.message}`),
+  );
+}
+
 function countLiveWarningsByRule(report) {
   const counts = {};
   for (const file of report) {
@@ -452,9 +473,12 @@ function main() {
   }
 
   const liveByApp = {};
+  const errors = [];
   for (const { dir } of APP_BUDGETS) {
     console.log(`\nRunning ESLint against ${dir}...`);
-    liveByApp[dir] = countLiveWarningsByRule(runEslintJson(dir));
+    const report = runEslintJson(dir);
+    errors.push(...lintErrors(dir, report));
+    liveByApp[dir] = countLiveWarningsByRule(report);
   }
 
   const verdicts = evaluateApps(APP_BUDGETS, liveByApp);
@@ -488,13 +512,14 @@ function main() {
     }
   }
 
+  failures.push(...errors);
   if (failures.length) {
-    console.log(`\n${failures.length} lint-ratchet failure(s):\n`);
+    console.log(`\n${failures.length} lint failure(s):\n`);
     for (const f of failures) console.log(`  • ${f}`);
     process.exit(1);
   }
 
-  console.log(`\nLint ratchet: all capped rules within budget across ${APP_BUDGETS.length} app(s).\n`);
+  console.log(`\nLint: no errors, all capped rules within budget across ${APP_BUDGETS.length} app(s).\n`);
 }
 
 // Only run when invoked directly (`node scripts/check-lint-ratchet.mjs`), not
