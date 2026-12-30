@@ -3,7 +3,7 @@
  * coloured here from the tokens. One is shown large, two one above the other,
  * more in a grid. Nothing is drawn for a badge that was not earned.
  */
-import { StyleSheet, View } from 'react-native';
+import { StyleSheet, useWindowDimensions, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 
 import { Text } from '@/components/Themed';
@@ -49,11 +49,15 @@ export function RecapBadge({ kind, size }: { kind: BadgeKind; size: number }) {
 }
 
 const SIZE = [168, 92, 88, 88];
+// Past this text size a half-width column splits names mid-word.
+const GRID_UP_TO_SCALE = 1.35;
 
 export function BadgeWall({ badges, fixedText }: { badges: EarnedBadge[]; fixedText: boolean }) {
   const size = SIZE[badges.length - 1] ?? SIZE[SIZE.length - 1];
   // A lone badge's name and date are the card's title and line.
   const named = badges.length > 1;
+  const { fontScale } = useWindowDimensions();
+  const grid = badges.length > 2 && (fixedText || fontScale <= GRID_UP_TO_SCALE);
   return (
     // The card's sentence names each one; the drawing is not read out.
     <View
@@ -62,7 +66,7 @@ export function BadgeWall({ badges, fixedText }: { badges: EarnedBadge[]; fixedT
       importantForAccessibility="no-hide-descendants"
     >
       {badges.map((b) => (
-        <View key={b.kind} style={[styles.one, badges.length > 2 && styles.half]}>
+        <View key={b.kind} style={[styles.one, grid && styles.half]} testID={`cell-of-badge-${b.kind}`}>
           <RecapBadge kind={b.kind} size={size} />
           {named && (
             <>

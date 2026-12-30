@@ -186,15 +186,28 @@ describe('the badges card (N597)', () => {
     );
   });
 
-  it('counts several, and reads each one out', () => {
+  it('sits after the game card and before the promotion', () => {
+    const kinds = storyCards(
+      {
+        ...base,
+        game: { technique: 'Knee cut', landed: 6, sessions: 4 },
+        promotion: { belt: 'blue', stripes: 1, degree: 0, promoted_on: '2026-09-01' },
+        badges: [{ kind: 'new_peak', achieved_on: '2026-09-01' }],
+      },
+      'metric',
+    ).map((c) => c.kind);
+    expect(kinds.slice(-4)).toEqual(['game', 'badges', 'promotion', 'poster']);
+  });
+
+  it('headlines several as the design has it, and reads each one out', () => {
     const card = badgesOf([
       { kind: 'first_landing', achieved_on: '2026-08-11' },
       { kind: 'unknown_yet', achieved_on: '2026-09-01' },
       { kind: 'light_week', achieved_on: '2026-11-30' },
     ])!;
-    expect(card.title).toBe('2 badges');
+    expect(card.title).toBe('Marked on the map');
     expect(cardSentence(card)).toBe(
-      'What you earned. 2 badges. First one in your log, 11 August. A light week in the weight room, 30 November.',
+      'What you earned. Marked on the map. First one in your log, 11 August. A light week in the weight room, 30 November.',
     );
   });
 

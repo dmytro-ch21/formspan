@@ -86,6 +86,7 @@ export type BrandIconName = keyof typeof BRAND_ICONS;
 const BADGE_SRC = join(root, 'assets/brand/badges');
 const BADGE_OUT = join(root, 'apps/mobile/components/ui/badges.generated.ts');
 const ROLES = ['face', 'facet', 'ink', 'ink-line'];
+const BADGE_ATTRS = ['class', 'd', 'fill', 'fill-opacity', 'stroke', 'stroke-width', 'stroke-linecap'];
 
 function parseBadge(name, svg) {
   const top = attrs(svg.match(/<svg[^>]*>/)[0]);
@@ -93,6 +94,10 @@ function parseBadge(name, svg) {
   const paths = [...svg.matchAll(/<path\b([^>]*)\/>/g)].map((m) => {
     const a = attrs(`<x ${m[1]}>`);
     if (!ROLES.includes(a.class)) throw new Error(`${name}.svg: every path needs a class of ${ROLES}`);
+    // An attribute not read here (a transform, say) would change the preview
+    // and not the app.
+    const extra = Object.keys(a).filter((k) => !BADGE_ATTRS.includes(k));
+    if (extra.length) throw new Error(`${name}.svg: ${extra.join(', ')} is not carried into the app`);
     return a.class === 'ink-line'
       ? { role: a.class, d: a.d, width: +a['stroke-width'] }
       : { role: a.class, d: a.d };

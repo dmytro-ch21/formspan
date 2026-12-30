@@ -200,7 +200,8 @@ function facts(recap: Recap, units: UnitSystem): StoryCard[] {
     cards.push({
       kind: 'badges',
       kicker: 'What you earned',
-      title: badges.length === 1 ? only.name : count(badges.length, 'badge'),
+      // The design's headline; a lone badge's own name is the better one.
+      title: badges.length === 1 ? only.name : 'Marked on the map',
       line: badges.length === 1 ? `${only.date}. ${BADGES[only.kind].about}` : '',
       badges,
     });

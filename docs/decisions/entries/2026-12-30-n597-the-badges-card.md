@@ -9,7 +9,11 @@ Art masters are `assets/brand/badges/*.svg`: a circle for jiu-jitsu, a hexagon
 for lifting, a diamond for the light week. Each path names its role and the app
 colours it from the tokens. `generate_icons.mjs` turns them into
 `components/ui/badges.generated.ts`. That generator's `--check` was in `verify`
-but in no CI job, so a stale icon file could merge; the Web job runs it now.
+but in no CI job, so a stale icon file could merge; the Admin job runs it now.
+
+Two or more badges are headlined "Marked on the map", as the design has it; a
+lone badge is headlined by its own name. With large text the grid becomes one
+column, so names are not split mid-word.
 
 Gaps: the card does not open the session that proves a badge, and the poster has
 no flags on badge weeks.
