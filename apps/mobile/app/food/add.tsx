@@ -1083,7 +1083,8 @@ function heading(scope: Scope, searched: boolean): string {
 
 function emptyLine(scope: Scope, searched: boolean, anySaved: boolean): string {
   if (searched) return 'Nothing saved by that name.';
-  if (scope === 'shared') return 'Nothing has been shared with you yet.';
+  // "on this phone": it may not have finished downloading.
+  if (scope === 'shared') return 'No shared food on this phone yet.';
   if (scope === 'all' && anySaved) {
     return 'Nothing logged for this meal yet. Your saved foods are under My Foods.';
   }
@@ -1141,7 +1142,7 @@ const styles = StyleSheet.create({
   rowMain: { flex: 1, gap: 2 },
   rowName: { fontSize: 15, fontWeight: '600' },
   rowServing: { fontSize: 12, color: vola.textDim },
-  scopes: { flexDirection: 'row', gap: 8, marginBottom: 4 },
+  scopes: { flexWrap: 'wrap', flexDirection: 'row', gap: 8, marginBottom: 4 },
   scopePill: {
     paddingVertical: 7,
     paddingHorizontal: 14,
