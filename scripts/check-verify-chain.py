@@ -349,6 +349,43 @@ def shape_problems(scripts: dict[str, str], base: dict[str, str] | None,
     return problems
 
 
+# The only gates with Python in them that CI's Scripts job may leave out. It is
+# repeated from verify.py on purpose: taking a check out of CI takes two edits.
+LEFT_OUT_OF_SCRIPTS_JOB = {
+    "check:expo-compat", "check:expo-config", "check:expo-native-config",
+    "check:new-advisories", "check:test-clock",
+}
+
+
+def scripts_job_problems(scripts: dict[str, str], base: dict[str, str] | None,
+                         chain: list[str], selected: set[str], left_out: set[str]) -> list[str]:
+    """The ways a Python check can leave CI with nothing going red. Pure.
+
+    `selected` is what `verify.py --python` runs now; `base` carries what ran at
+    the merge base, as the gates whose body was plain Python there.
+    """
+    problems = [f"`{n}` was left out of CI's Scripts job. If CI really runs it elsewhere, add it to "
+                "LEFT_OUT_OF_SCRIPTS_JOB." for n in sorted(left_out - LEFT_OUT_OF_SCRIPTS_JOB)]
+    problems += [f"`{n}` runs Python but its body is not plain `python3 scripts/x.py [args]`, so "
+                 "CI's Scripts job skips it." for n in chain
+                 if "python3" in scripts[n] and n not in selected and n not in LEFT_OUT_OF_SCRIPTS_JOB]
+    for name, body in (base or {}).items():
+        plain = all(part.strip().startswith("python3 scripts/") for part in body.split("&&"))
+        if (name.startswith(GATE_PREFIXES) and plain and name in scripts
+                and name not in ALLOWED_OUTSIDE  # never in the chain; CI coverage is checked below
+                and name not in selected and name not in LEFT_OUT_OF_SCRIPTS_JOB):
+            problems.append(f"`{name}` ran as Python at the merge base and CI's Scripts job no "
+                            f"longer runs it (now: `{scripts[name][:60]}`).")
+    return sorted(set(problems))
+
+
+def verify_module():
+    spec = importlib.util.spec_from_file_location("verify", ROOT / "scripts/verify.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def merge_base_scripts() -> dict[str, str] | None:
     """package.json's scripts at the merge base with origin/main, if readable."""
     def git(*args: str) -> str | None:
@@ -361,10 +398,7 @@ def merge_base_scripts() -> dict[str, str] | None:
 
 
 def runner_chain(scripts: dict[str, str]) -> list[str]:
-    spec = importlib.util.spec_from_file_location("verify", ROOT / "scripts/verify.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module.chain(scripts, ALLOWED_OUTSIDE)
+    return verify_module().chain(scripts, ALLOWED_OUTSIDE)
 
 
 def self_test() -> int:
@@ -396,6 +430,18 @@ def self_test() -> int:
            "alphabetical")
     expect("retired with a reason", shape_problems(without, good, ["check:a", "typecheck:m"], {"check:b": "why"}))
     expect("no merge base", shape_problems(without, None, ["check:a", "typecheck:m"], {}))
+
+    # The ways a Python check can leave CI while everything else stays green.
+    py = {"check:p": "python3 scripts/p.py --self-test && python3 scripts/p.py"}
+    job = scripts_job_problems
+    expect("a Python check that runs", job(py, py, ["check:p"], {"check:p"}, set()))
+    for label, body in (("body replaced", "true"), ("body swallows failure", py["check:p"] + " || true")):
+        expect(label, job({"check:p": body}, py, ["check:p"], set(), set()),
+               *(["ran as Python"] if body == "true" else ["ran as Python", "is not plain"]))
+    expect("a new check the job cannot run", job(
+        {"check:n": "python3 scripts/n.py --mode=strict"}, py, ["check:n"], set(), set()), "is not plain")
+    expect("quietly left out", job(py, py, ["check:p"], set(), {"check:p"}),
+           "ran as Python", "is not plain", "was left out")
 
     for failure in failures:
         print(f"verify-chain self-test FAILED: {failure}", file=sys.stderr)
@@ -454,7 +500,10 @@ def main() -> int:
         print("no gates found in package.json, which is never right.", file=sys.stderr)
         return 1
 
+    verify = verify_module()
     shape = shape_problems(scripts, base, chain, RETIRED_GATES)
+    shape += scripts_job_problems(scripts, base, chain, set(verify.python_gates(scripts, chain)),
+                                  set(verify.NOT_IN_SCRIPTS_JOB))
     unrun: list[str] = []
     for gate in gates:
         if gate in covered or gate not in ALLOWED_OUTSIDE:

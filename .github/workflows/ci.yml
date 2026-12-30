@@ -411,6 +411,13 @@ jobs:
       # new one runs here without editing this file (H61, #1345). Why each
       # exists is in the script's own docstring. No pnpm or Node in this job:
       # verify.py runs the script bodies directly.
+      # Run on their own, not through the runner: a runner that stopped running
+      # or stopped failing would take its own guards with it.
+      - name: The gate chain is complete
+        run: python3 scripts/check-verify-chain.py
+      - name: The runner still runs and fails
+        run: python3 scripts/verify.py --self-test
+
       - name: Python checks
         run: python3 scripts/verify.py --python
 
