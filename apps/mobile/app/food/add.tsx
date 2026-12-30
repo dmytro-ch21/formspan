@@ -286,10 +286,20 @@ export default function AddFoodScreen() {
    * The athlete's own rows, narrowed by scope. `Recipes` reads the stored
    * `kind`; it does not guess from the name.
    */
+  // `matches` with nothing typed is everything saved: "My Foods" and "Recipes"
+  // are that list, not only what has been logged before.
   const ownRows = useMemo(() => {
-    const rows = searched ? matches : recents;
+    const rows = searched || scope !== 'all' ? matches : recents;
     return scope === 'recipes' ? rows.filter((f) => f.kind === 'recipe') : rows;
   }, [searched, matches, recents, scope]);
+
+  // Under "All", what is saved but not recent, so a food just received or
+  // saved can be logged without knowing to search for its name.
+  const savedRest = useMemo(() => {
+    if (searched || scope !== 'all') return [];
+    const recent = new Set(recents.map((f) => f.id));
+    return matches.filter((f) => !recent.has(f.id));
+  }, [searched, scope, matches, recents]);
 
   const shown = ownRows;
   const exact = useMemo(
@@ -535,6 +545,52 @@ export default function AddFoodScreen() {
     );
   }
 
+  const savedRow = (f: Food) => (
+        <View key={f.id} style={styles.savedRow}>
+          <PressableScale
+            style={[styles.row, styles.savedTap]}
+            onPress={() => void log(f)}
+            accessibilityRole="button"
+            accessibilityLabel={`Log ${f.name}`}
+            testID={`add-food-${f.id}`}
+          >
+            <View style={styles.rowMain}>
+              <Text style={styles.rowName} numberOfLines={1}>
+                {f.name}
+              </Text>
+              <Text style={styles.rowServing}>{f.serving_label}</Text>
+            </View>
+            <Text style={styles.rowKcal}>{Math.round(f.kcal)}</Text>
+          </PressableScale>
+          {/* A SEPARATE control, not a long-press or a swipe. Tapping the row
+              still logs — that two-tap repeat is the whole point of this list,
+              and a screen that sometimes navigates instead of logging would
+              break the muscle memory it depends on. N114 makes these rows
+              correctable, which is what stops a stored wrong number coming
+              back forever, so the affordance has to be visible. */}
+          <PressableScale
+            onPress={() =>
+              // **A recipe must NOT open the saved-food editor (N87).** That
+              // screen edits per-serving macros and knows nothing about a yield
+              // or an ingredient list, so saving a recipe through it pushed
+              // `kind: 'recipe'` with no `yield_servings` — which the server
+              // refuses with a 400, which the outbox classifies as a PERMANENT
+              // rejection. The row left the queue, the edit lived only on the
+              // phone, and nothing anywhere said so.
+              f.kind === 'recipe'
+                ? router.push({ pathname: '/food/recipe/[id]', params: { id: f.id } })
+                : router.push({ pathname: '/food/saved/[id]', params: { id: f.id } })
+            }
+            accessibilityRole="button"
+            accessibilityLabel={`Edit ${f.name}`}
+            hitSlop={8}
+            testID={`add-food-edit-${f.id}`}
+          >
+            <Text style={styles.rowEdit}>Edit</Text>
+          </PressableScale>
+        </View>
+  );
+
   return (
     <KeyboardAwareScrollView
       contentContainerStyle={styles.scroll}
@@ -591,53 +647,23 @@ export default function AddFoodScreen() {
         })}
       </View>
 
-      <SectionHeader label={q.trim() ? 'Matches' : 'Recent'} />
+      {/* No empty "Recent" heading sitting above the saved list. */}
+      {shown.length > 0 || savedRest.length === 0 ? (
+        <SectionHeader
+          label={
+            q.trim() ? 'Matches' : scope === 'all' ? 'Recent' : scope === 'mine' ? 'My foods' : 'Recipes'
+          }
+        />
+      ) : null}
 
-      {shown.map((f) => (
-        <View key={f.id} style={styles.savedRow}>
-          <PressableScale
-            style={[styles.row, styles.savedTap]}
-            onPress={() => void log(f)}
-            accessibilityRole="button"
-            accessibilityLabel={`Log ${f.name}`}
-            testID={`add-food-${f.id}`}
-          >
-            <View style={styles.rowMain}>
-              <Text style={styles.rowName} numberOfLines={1}>
-                {f.name}
-              </Text>
-              <Text style={styles.rowServing}>{f.serving_label}</Text>
-            </View>
-            <Text style={styles.rowKcal}>{Math.round(f.kcal)}</Text>
-          </PressableScale>
-          {/* A SEPARATE control, not a long-press or a swipe. Tapping the row
-              still logs — that two-tap repeat is the whole point of this list,
-              and a screen that sometimes navigates instead of logging would
-              break the muscle memory it depends on. N114 makes these rows
-              correctable, which is what stops a stored wrong number coming
-              back forever, so the affordance has to be visible. */}
-          <PressableScale
-            onPress={() =>
-              // **A recipe must NOT open the saved-food editor (N87).** That
-              // screen edits per-serving macros and knows nothing about a yield
-              // or an ingredient list, so saving a recipe through it pushed
-              // `kind: 'recipe'` with no `yield_servings` — which the server
-              // refuses with a 400, which the outbox classifies as a PERMANENT
-              // rejection. The row left the queue, the edit lived only on the
-              // phone, and nothing anywhere said so.
-              f.kind === 'recipe'
-                ? router.push({ pathname: '/food/recipe/[id]', params: { id: f.id } })
-                : router.push({ pathname: '/food/saved/[id]', params: { id: f.id } })
-            }
-            accessibilityRole="button"
-            accessibilityLabel={`Edit ${f.name}`}
-            hitSlop={8}
-            testID={`add-food-edit-${f.id}`}
-          >
-            <Text style={styles.rowEdit}>Edit</Text>
-          </PressableScale>
-        </View>
-      ))}
+      {shown.map(savedRow)}
+
+      {savedRest.length > 0 ? (
+        <>
+          <SectionHeader label="Saved" />
+          {savedRest.map(savedRow)}
+        </>
+      ) : null}
 
       {scope === 'recipes' ? (
         <PressableScale
@@ -662,7 +688,7 @@ export default function AddFoodScreen() {
         </PressableScale>
       ) : null}
 
-      {shown.length === 0 && (
+      {shown.length === 0 && savedRest.length === 0 && (
         <Text style={styles.empty}>
           {searched
             ? 'Nothing saved by that name.'

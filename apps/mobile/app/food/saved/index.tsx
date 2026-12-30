@@ -79,6 +79,7 @@ import {
   View as RNView,
 } from 'react-native';
 
+import { AddToMeal } from '@/components/food/AddToMeal';
 import { KeyboardAwareScrollView } from '@/components/KeyboardAwareScroll';
 import { SwipeToDelete } from '@/components/SwipeToDelete';
 import { Text, View } from '@/components/Themed';
@@ -294,10 +295,11 @@ export default function SavedFoodsScreen() {
         onDelete={() => confirmDelete(f)}
         testID={`${keyPrefix}saved-foods-row-${f.id}`}
       >
+        <RNView style={styles.row}>
         <PressableScale
           onPress={() => edit(f)}
           onLongPress={() => confirmDelete(f)}
-          style={styles.row}
+          style={styles.body}
           accessibilityRole="button"
           // **The refusal has to be IN the label, not merely under it.** A
           // container with an `accessibilityLabel` replaces everything nested
@@ -321,11 +323,11 @@ export default function SavedFoodsScreen() {
               {f.name}
             </Text>
             {f.kind === 'recipe' ? <Text style={styles.mark}>Recipe</Text> : null}
-            <Text style={styles.macros} numberOfLines={1}>
-              {Math.round(f.kcal)} kcal · {Math.round(f.protein_g)}P/{Math.round(f.carb_g)}C/
-              {Math.round(f.fat_g)}F
-            </Text>
           </RNView>
+          <Text style={styles.macros} numberOfLines={1}>
+            {Math.round(f.kcal)} kcal · {Math.round(f.protein_g)}P/{Math.round(f.carb_g)}C/
+            {Math.round(f.fat_g)}F
+          </Text>
           {second ? (
             <Text
               style={[styles.second, from ? styles.from : null]}
@@ -341,21 +343,22 @@ export default function SavedFoodsScreen() {
             </Text>
           ) : null}
         </PressableScale>
+          <AddToMeal food={f} testID={`${keyPrefix}saved-foods-add-${f.id}`} />
+        </RNView>
       </SwipeToDelete>
     );
   }
 
   const showRecent = recent.length > 0 && !q.trim();
+  // Each food once: what the spotlight shows is left out of the list below it.
+  const spotlit = new Set(showRecent ? recent.map((f) => f.id) : []);
+  const rest = foods?.filter((f) => !spotlit.has(f.id)) ?? null;
 
   return (
     <View style={styles.screen}>
       <Stack.Screen options={{ title: 'Saved foods' }} />
       <KeyboardAwareScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
-        <Text style={styles.intro}>
-          Everything you have saved or been sent. Tap a row to edit it; swipe
-          left or long-press to delete. Days you have already logged keep the
-          numbers they were logged with.
-        </Text>
+        <Text style={styles.intro}>Tap a food to edit it, swipe left to delete.</Text>
 
         <TextInput
           style={styles.search}
@@ -399,6 +402,8 @@ export default function SavedFoodsScreen() {
         {/* The sort chips double as the full list's heading. `accessibilityRole`
             "button" with `selected`, not "tab": these reorder one list, they
             do not switch between views. */}
+        {/* Nothing to sort when everything is in the spotlight above. */}
+        {rest === null || rest.length > 0 || !foods?.length ? (
         <RNView style={styles.chipRow} accessibilityRole="radiogroup" accessibilityLabel="Sort saved foods">
           <Text style={styles.chipRowLabel}>Sort</Text>
           {SAVED_FOODS_SORTS.map((s) => {
@@ -421,6 +426,7 @@ export default function SavedFoodsScreen() {
             );
           })}
         </RNView>
+        ) : null}
 
         {foods === null && !error ? (
           <ActivityIndicator style={styles.loading} accessibilityLabel="Loading your saved foods" />
@@ -434,8 +440,8 @@ export default function SavedFoodsScreen() {
           </Text>
         ) : null}
 
-        {foods && foods.length > 0 ? (
-          <RNView style={styles.list}>{foods.map((f) => row(f, ''))}</RNView>
+        {rest && rest.length > 0 ? (
+          <RNView style={styles.list}>{rest.map((f) => row(f, ''))}</RNView>
         ) : null}
       </KeyboardAwareScrollView>
     </View>
@@ -485,9 +491,10 @@ const styles = StyleSheet.create({
   chipText: { color: vola.textMuted, fontSize: 12, fontWeight: '600' },
 
   list: { gap: 0 },
-  // 41pt for a one-line row: 10 + 20 (name lineHeight) + 10 + a hairline.
-  // 59pt with the second line: + 2 margin + 16 lineHeight.
   row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
     paddingVertical: 10,
     paddingHorizontal: 4,
     borderBottomWidth: StyleSheet.hairlineWidth,
@@ -496,6 +503,7 @@ const styles = StyleSheet.create({
     // into view; a transparent row would show it through at rest.
     backgroundColor: vola.bg,
   },
+  body: { flex: 1, gap: 2 },
   rowMain: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   name: { flex: 1, fontSize: 15, lineHeight: 20, fontWeight: '600', color: vola.text },
   mark: {
@@ -508,8 +516,8 @@ const styles = StyleSheet.create({
     backgroundColor: vola.line,
     overflow: 'hidden',
   },
-  macros: { fontSize: 12, lineHeight: 20, color: vola.textMuted, flexShrink: 0 },
-  second: { fontSize: 12, lineHeight: 16, marginTop: 2, color: vola.textDim },
+  macros: { fontSize: 12, lineHeight: 16, color: vola.textMuted },
+  second: { fontSize: 12, lineHeight: 16, color: vola.textDim },
   from: { color: vola.textMuted },
-  problem: { fontSize: 12, lineHeight: 16, marginTop: 2, color: vola.warn },
+  problem: { fontSize: 12, lineHeight: 16, color: vola.warn },
 });

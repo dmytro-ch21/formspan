@@ -394,6 +394,15 @@ it('logs the quantity the athlete chose, scaled', async () => {
   expect(entry.kcal).toBeLessThan(CATALOG_OATS.kcal);
 });
 
+const SAVED_FOOD = {
+  id: 'mine-food', kind: 'food', name: 'Porridge', brand: '', serving_label: '40 g',
+  serving_grams: 40, kcal: 150, protein_g: 5, carb_g: 26, fat_g: 3, fibre_g: 4,
+};
+const SAVED_RECIPE = {
+  id: 'mine-recipe', kind: 'recipe', name: 'Chilli', brand: '', serving_label: '1 portion',
+  serving_grams: 350, kcal: 520, protein_g: 38, carb_g: 44, fat_g: 18, fibre_g: 9,
+};
+
 describe('an empty result says which kind of empty', () => {
   it('blames the catalog ONLY on no_match', async () => {
     mockSearchCatalog.mockResolvedValue(answer({ outcome: 'no_match' }));
@@ -472,15 +481,6 @@ it('says how many of the total it is showing', async () => {
 });
 
 describe('the scope row', () => {
-  const SAVED_FOOD = {
-    id: 'mine-food', kind: 'food', name: 'Porridge', brand: '', serving_label: '40 g',
-    serving_grams: 40, kcal: 150, protein_g: 5, carb_g: 26, fat_g: 3, fibre_g: 4,
-  };
-  const SAVED_RECIPE = {
-    id: 'mine-recipe', kind: 'recipe', name: 'Chilli', brand: '', serving_label: '1 portion',
-    serving_grams: 350, kcal: 520, protein_g: 38, carb_g: 44, fat_g: 18, fibre_g: 9,
-  };
-
   beforeEach(() => {
     mockLocalFoods.mockResolvedValue([SAVED_FOOD, SAVED_RECIPE]);
     mockSearchCatalog.mockResolvedValue(answer({ foods: [CATALOG_OATS], total: 1, outcome: 'ok' }));
@@ -664,5 +664,30 @@ describe('the picking view', () => {
     // — there must be exactly one confirm button, the sticky one.
     await waitFor(() => expect(screen.getByTestId('food-quantity-log')).toBeTruthy());
     expect(screen.queryAllByTestId('food-quantity-log')).toHaveLength(1);
+  });
+});
+
+/** A saved or shared food never logged before is still there to tap. */
+describe('saved foods without searching', () => {
+  beforeEach(() => {
+    mockLocalFoods.mockResolvedValue([SAVED_FOOD, SAVED_RECIPE]);
+  });
+  const scope = async (name: string) => {
+    await act(async () => {
+      await fireEvent.press(screen.getByTestId(`add-scope-${name}`));
+    });
+  };
+
+  it('lists them under All, My Foods and Recipes', async () => {
+    await render(<AddFoodScreen />);
+    await waitFor(() => expect(screen.getByTestId('add-food-mine-food')).toBeTruthy());
+    expect(screen.getByText('SAVED')).toBeTruthy();
+    expect(screen.getByTestId('add-food-mine-recipe')).toBeTruthy();
+    await scope('mine');
+    expect(screen.getByTestId('add-food-mine-food')).toBeTruthy();
+    expect(screen.getByTestId('add-food-mine-recipe')).toBeTruthy();
+    await scope('recipes');
+    expect(screen.queryByTestId('add-food-mine-food')).toBeNull();
+    expect(screen.getByTestId('add-food-mine-recipe')).toBeTruthy();
   });
 });

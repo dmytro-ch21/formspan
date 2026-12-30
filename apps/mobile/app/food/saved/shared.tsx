@@ -17,6 +17,7 @@ import { Stack, useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, RefreshControl, ScrollView, StyleSheet, View as RNView } from 'react-native';
 
+import { AddToMeal } from '@/components/food/AddToMeal';
 import { Text, View } from '@/components/Themed';
 import { PressableScale } from '@/components/ui/PressableScale';
 import { vola } from '@/constants/Colors';
@@ -134,10 +135,10 @@ export default function SharedFoodsScreen() {
             {data.foods.map((f) => {
               const from = sharedFromLine(f);
               return (
+                <RNView key={f.id} style={styles.row}>
                 <PressableScale
-                  key={f.id}
                   onPress={() => router.push(savedFoodHref(f))}
-                  style={styles.row}
+                  style={styles.body}
                   accessibilityRole="button"
                   // The label replaces the row's text for a screen reader, so
                   // everything on the row has to be in it.
@@ -153,15 +154,17 @@ export default function SharedFoodsScreen() {
                       {f.name}
                     </Text>
                     {f.kind === 'recipe' ? <Text style={styles.mark}>Recipe</Text> : null}
-                    <Text style={styles.macros} numberOfLines={1}>
-                      {Math.round(f.kcal)} kcal · {Math.round(f.protein_g)}P/
-                      {Math.round(f.carb_g)}C/{Math.round(f.fat_g)}F
-                    </Text>
                   </RNView>
+                  <Text style={styles.macros} numberOfLines={1}>
+                    {Math.round(f.kcal)} kcal · {Math.round(f.protein_g)}P/
+                    {Math.round(f.carb_g)}C/{Math.round(f.fat_g)}F
+                  </Text>
                   <Text style={styles.from} numberOfLines={1}>
                     {from}
                   </Text>
                 </PressableScale>
+                <AddToMeal food={f} testID={`shared-foods-add-${f.id}`} />
+                </RNView>
               );
             })}
           </RNView>
@@ -206,11 +209,15 @@ const styles = StyleSheet.create({
   error: { color: vola.danger, fontSize: 13 },
   note: { fontSize: 13, color: vola.textMuted, lineHeight: 19, paddingVertical: 16 },
   row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
     paddingVertical: 10,
     paddingHorizontal: 4,
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: vola.line,
   },
+  body: { flex: 1, gap: 2 },
   rowMain: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   name: { flex: 1, fontSize: 15, lineHeight: 20, fontWeight: '600', color: vola.text },
   mark: {
@@ -223,8 +230,8 @@ const styles = StyleSheet.create({
     backgroundColor: vola.line,
     overflow: 'hidden',
   },
-  macros: { fontSize: 12, lineHeight: 20, color: vola.textMuted, flexShrink: 0 },
-  from: { fontSize: 12, lineHeight: 16, marginTop: 2, color: vola.textMuted },
+  macros: { fontSize: 12, lineHeight: 16, color: vola.textMuted },
+  from: { fontSize: 12, lineHeight: 16, color: vola.textMuted },
   footer: { alignItems: 'center', gap: 8, paddingVertical: 8, textAlign: 'center' },
   footerText: { fontSize: 12, color: vola.textDim },
   more: { borderWidth: 1, borderRadius: 999, paddingHorizontal: 20, paddingVertical: 10 },

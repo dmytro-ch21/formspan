@@ -48,6 +48,7 @@ import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, StyleSheet, TextInput, View } from 'react-native';
 
+import { AddToMeal } from '@/components/food/AddToMeal';
 import { KeyboardAwareScrollView } from '@/components/KeyboardAwareScroll';
 import { ShareToFriend } from '@/components/ShareToFriend';
 import { SwipeToDelete } from '@/components/SwipeToDelete';
@@ -268,6 +269,9 @@ export default function RecipeScreen() {
         options={{ title: load.status === 'fresh' ? 'New recipe' : 'Edit recipe' }}
       />
 
+      {load.status === 'editing' && !touched ? (
+        <AddToMeal food={load.food} label="Add to a meal" wide testID="recipe-add-to-meal" />
+      ) : null}
       {shareSync?.rejected ? (
         <Text style={styles.problem} accessibilityLiveRegion="polite" testID="recipe-rejected">
           {savedFoodProblemCopy({ reason: shareSync.rejected, onServer: !shareSync.unsynced })}

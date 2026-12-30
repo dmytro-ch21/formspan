@@ -326,3 +326,20 @@ it('asks about sharing again for a food that arrived without a clean sync', asyn
   await waitFor(() => expect(mockSyncState).toHaveBeenCalled());
   mockSync = { lastSyncAt: null, syncing: false };
 });
+
+jest.mock('@/components/food/AddToMeal', () => {
+  const { Text } = jest.requireActual<typeof import('react-native')>('react-native');
+  return {
+    AddToMeal: ({ food, testID }: { food: { id: string }; testID?: string }) => (
+      <Text testID={testID}>{`add ${food.id}`}</Text>
+    ),
+  };
+});
+
+it('offers to add a saved food to a meal, until an edit is unsaved', async () => {
+  await open();
+  await act(async () => {});
+  expect(screen.getByTestId('saved-add-to-meal')).toBeTruthy();
+  await act(async () => fireEvent.changeText(screen.getByTestId('saved-name'), 'Renamed'));
+  expect(screen.queryByTestId('saved-add-to-meal')).toBeNull();
+});

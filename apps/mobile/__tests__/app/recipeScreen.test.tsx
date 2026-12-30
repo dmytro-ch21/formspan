@@ -376,3 +376,20 @@ describe('fibre', () => {
     );
   });
 });
+
+jest.mock('@/components/food/AddToMeal', () => {
+  const { Text } = jest.requireActual<typeof import('react-native')>('react-native');
+  return {
+    AddToMeal: ({ food, testID }: { food: { id: string }; testID?: string }) => (
+      <Text testID={testID}>{`add ${food.id}`}</Text>
+    ),
+  };
+});
+
+it('offers to add a saved recipe to a meal, and not while picking an ingredient', async () => {
+  await render(<RecipeScreen />);
+  await act(async () => {});
+  expect(screen.getByTestId('recipe-add-to-meal')).toBeTruthy();
+  await act(async () => fireEvent.press(screen.getByTestId('recipe-add-item')));
+  expect(screen.queryByTestId('recipe-add-to-meal')).toBeNull();
+});
