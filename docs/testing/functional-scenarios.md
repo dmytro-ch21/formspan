@@ -8,7 +8,7 @@ Recommended end-to-end scenarios for every shipped piece of functionality — on
 
 **Its companion is [device-checks.md](device-checks.md)**, and the split is worth knowing before you add anything here. This file lists what a test *could* assert. That one lists what **no test can reach** — a camera, a microphone, a real photograph, a permission prompt, a notch, a speaker, a gym with no signal — as a script a person walks on a real phone. If a scenario you are about to write here can only be settled by a human holding hardware, it belongs there instead.
 
-**Correctness pass, 2026-09-12 (N198, #630).** The navigation sections — tab bar, Train, Goals, Library, the nutrition-off states — and every cited mobile file path were checked against `main`. Corrections are marked in place with an `N198` note, and nothing was deleted. Sections without such a note were not individually re-verified: treat a specific visual detail elsewhere (a colour, a layout, an order) as true when written, and check it against the screen before writing a test from it.
+**Correctness pass, 2026-09-12, re-checked 2026-12-29 before it landed (N198, #630).** The navigation sections — tab bar, Train, Goals, Library, the nutrition-off states — and every cited mobile file path were checked against `main`. Corrections are marked in place with an `N198` note, and nothing was deleted. Sections without such a note were not individually re-verified: treat a specific visual detail elsewhere (a colour, a layout, an order) as true when written, and check it against the screen before writing a test from it.
 
 ---
 
@@ -1711,10 +1711,10 @@ card must return to real today's figures.
 
 ## Mobile shell (`apps/mobile` tab navigator)
 
-> **Corrected 2026-09-12 (N198, #630).** Written for the custom `<Tabs>` bar. The bullets on the bar, its seams and the floating controls now describe N504's native bar, and each says what it used to claim. The wordmark and screen-name bullets were checked against `components/ScreenHeader.tsx` and still hold.
+> **Corrected 2026-09-12, re-checked 2026-12-29 (N198, #630).** Written for the custom `<Tabs>` bar. The bullets on the bar, its seams and the floating controls now describe N504's native bar in N580's order, and each says what it used to claim. The wordmark and screen-name bullets were checked against `components/ScreenHeader.tsx` and still hold.
 
-- **No seams.** Header and content share one background; there must be no hairline rule or colour step between them, on tab screens *and* pushed stack screens. Two deliberate exceptions, both later than this line: W10's scroll-edge rule, which `Goals` and `Phase` draw under a header that sits directly on the scroller (see the W10 section), and the tab bar itself, which since N504 is the platform's own chrome (Liquid Glass on iOS 26, Material 3 on Android) rather than the app's ground. *(This said "Header, content and tab bar share one background" until N198.)*
-- **The tab bar is the platform's own (N504, `NativeTabs`)**: Today · Food · Progress · Plan · You, each a VOLA brand icon above a label in Barlow SemiBold 11 — not uppercase. The active tab's label takes the account's accent; its icon does too on iOS, while Android uses a fixed colour pair by design. **There is no VOLA underline** — the platform marks the active tab its own way — and the bar does not sit in normal flow: it floats over the content and minimizes on scroll-down. The N504 section carries the full checks. *(Until N198 this bullet described the custom bar: "an icon above an uppercase label… an underline beneath the active tab… one hairline separator… It sits in normal flow, so nothing scrolls underneath it." N504 removed all of that; #585 had earlier replaced the original type-only, dot-above-the-label description.)*
+- **No seams.** Header and content share one background; there must be no hairline rule or colour step between them, on tab screens *and* pushed stack screens. Two deliberate exceptions, both later than this line: W10's scroll-edge rule, which `Goals`, `Phase` and `Your day` draw under a header that sits directly on the scroller (see the W10 section), and the tab bar itself, which since N504 is the platform's own chrome: on iOS 26 the system draws it (Liquid Glass), and on Android it is a Material 3 bar in the app's ground colour. *(This said "Header, content and tab bar share one background" until N198.)*
+- **The tab bar is the platform's own (N504, `NativeTabs`)**: Food · Progress · Today · Plan · You (N580 — Today in the centre, and still the screen the app opens on), each a VOLA brand icon above a label in Barlow SemiBold 11 — not uppercase. The active tab's label takes the account's accent; its icon does too on iOS, while Android uses a fixed colour pair by design. **There is no VOLA underline** — the platform marks the active tab its own way — and on iOS 26 the bar does not sit in normal flow: it floats over the content and minimizes on scroll-down. The N504 section carries the full checks. *(Until N198 this bullet described the custom bar: "an icon above an uppercase label… an underline beneath the active tab… one hairline separator… It sits in normal flow, so nothing scrolls underneath it." N504 removed all of that; #585 had earlier replaced the original type-only, dot-above-the-label description.)*
 - Floating controls — Today's **New log** pill and Plan's **New workout** — sit clear of the bar, not behind it. Since N504 the bar is drawn over the content, so this is geometry to check on a device (the N504 follow-up section). *(This said "Absolutely-positioned controls (the "New workout" button)" until N198.)*
 - **The wordmark must not collide with the Dynamic Island** — it sits below it. Check on a device with an island, not just a notch.
 - The wordmark's chevron apex must be closed, and must point up.
@@ -1722,7 +1722,7 @@ card must return to real today's figures.
 
 ## You, profile editing, and Settings (`apps/mobile`)
 
-- **You** shows the display name and enabled sports, and refreshes on focus so a save in Edit is visible on return. **Units are no longer on You** — N181 (#586) removed that inert row, and Settings › Preferences › Units is their only home (see the N181 section). *("and current units" corrected by N198, 2026-09-12.)*
+- **You** shows the display name and the enabled modules (the **What you train** row, labelled "Sports" before W17/#737), and refreshes on focus so a save in Edit is visible on return. **Units are no longer on You** — N181 (#586) removed that inert row, and Settings › Preferences › Units is their only home (see the N181 section). *(This said "enabled sports and current units" until N198.)*
 - No profile row yet is an ordinary first-run state, not an error — You shows "Add your name" and Edit starts empty.
 - **Edit** saves name, date of birth, sex and sport toggles. It must create the profile first when there isn't one: `PATCH /v1/profile` 404s otherwise, and Settings is reachable without onboarding.
 - Tapping the selected sex again clears it — this feeds calorie maths and "unset" has to stay reachable.
@@ -12556,7 +12556,7 @@ target screen and the web derivation panel.
 
 ## The tab bar after N70 (`apps/mobile` — Library out, Goals in)
 
-> **Superseded in part — corrected 2026-09-12 (N198, #630).** The bar this section describes is gone: N176 (#581) took Goals off it, N180 (#585) put Food back in every module state, and N504 (#876) moved the Goals screen out of the tab group to `app/goals.tsx`, a pushed stack screen. The shipped bar is **Today · Food · Progress · Plan · You** — see "N176 / N180 — the bottom bar" and "N504 — bottom tab bar". **Still holds:** the Library opens from You (`router.push('/library')` in `app/(tabs)/you.tsx`); `/food/target` is still a `<Redirect>`, now to `/goals`; saving a target still says "Saved" in place rather than navigating away. **No longer holds:** "Goals is a tab", "Goals is gated with Food" (Food is always in the bar, and both screens render `ModuleOffNotice` instead), and the typed-routes check's `/(tabs)/goals`, corrected inline below. The body is otherwise left as written so its reasoning stays readable.
+> **Superseded in part — corrected 2026-09-12 (N198, #630).** The bar this section describes is gone: N176 (#581) took Goals off it, N180 (#585) put Food back in every module state, and N504 (#876) moved the Goals screen out of the tab group to `app/goals.tsx`, a pushed stack screen. The shipped bar is **Food · Progress · Today · Plan · You** (N580 moved Today to the centre) — see "N580", "N176 / N180 — the bottom bar" and "N504 — bottom tab bar". **Still holds:** the Library opens from You (`router.push('/library')` in `app/(tabs)/you.tsx`); `/food/target` is still a `<Redirect>`, now to `/goals`; saving a target still says "Saved" in place rather than navigating away. **No longer holds:** "Goals is a tab", "Goals is gated with Food" (Food is always in the bar, and both screens render `ModuleOffNotice` instead), and the typed-routes check's `/(tabs)/goals`, corrected inline below. The body is otherwise left as written so its reasoning stays readable.
 
 Five tabs: **Today · Food · Plan · Goals · You**. The Library is a row inside
 `You`; the daily target lives in the Goals tab. Both moves are the user's own,
@@ -13052,7 +13052,7 @@ The scenarios that matter are the ones distinguishing three states, not two.
 
 ## The tab bar with nutrition off (#423 — `app/(tabs)/_layout.tsx`, `food.tsx`, `goals.tsx`)
 
-> **Superseded in part — corrected 2026-09-12 (N198, #630).** Goals is no longer in the bar (N176, #581; `app/goals.tsx` since N504), so "Food and Goals are still in the bar" now reads: **Food** is in the bar in every module state (N180, #585; the N504 section's "Exactly five tabs, always"), and **Goals** is reached from Food's target row or a deep link. Both screens still render `ModuleOffNotice` — `{label} is turned off` with the offer to turn it back on, or "Not available" with no offer — and both are still guarded at the fetch (`foodLogGate`). **Wrong outright now:** the no-food-log deployment no longer hides the Food tab; the screen says "Not available". The cold-start frame-hold is still `(tabs)/_layout.tsx`'s `if (!ready) return null`.
+> **Superseded in part — corrected 2026-09-12 (N198, #630).** Goals is no longer in the bar (N176, #581; `app/goals.tsx` since N504), so "Food and Goals are still in the bar" now reads: **Food** is in the bar in every module state (N180, #585; the N504 section's "Exactly five tabs, always"), and **Goals** is reached from Progress's `Targets and adherence` row (drawn whether or not nutrition is on), from Food's `Daily target` row when it is, or by a deep link. Both screens still render `ModuleOffNotice` — `{label} is turned off` with the offer to turn it back on, or "Not available" with no offer — and both are still guarded at the fetch (`foodLogGate`). **Wrong outright now:** the no-food-log deployment no longer hides the Food tab; the screen says "Not available". The cold-start frame-hold is still `(tabs)/_layout.tsx`'s `if (!ready) return null`.
 
 N61's largest instance, fixed separately: the Food and Goals tabs used to
 disappear outright when nutrition was off — two of five, 40% of the primary
@@ -14123,7 +14123,7 @@ the eight callers, and only the first draws a rule:
 
 | screen | arrangement | rule under the header? |
 |---|---|---|
-| `Goals`, `Phase` | header sits directly on the scroller | **yes** |
+| `Goals`, `Phase`, `Your day` | header sits directly on the scroller | **yes** |
 | `Today`, `Food`, `You`, `Plan`, `Progress` | header is inside the scroll view (or, for `Plan`, the `FlatList`'s `ListHeaderComponent`) and scrolls away | no |
 | `Library` | search field and chips below sit between header and list — the fixed chrome block draws its own rule instead (F21/#497) | no |
 
@@ -14157,9 +14157,9 @@ as `Today`/`Food`/`You`, and neither draws a hairline.
    this exact shape and was left unmarked here deliberately, since putting a
    rule under the header would have marked a boundary nothing crosses while
    leaving the real one exactly as unmarked as before.
-5. **The rule matches the tab bar's.** On the screens that draw it, the edge
-   under the header and the edge along the top of the tab bar are the same
-   weight and colour.
+5. ~~**The rule matches the tab bar's.**~~ Superseded by N504: the tab bar is
+   the platform's own and VOLA draws no top edge on it, so there is nothing to
+   match. (N198, 2026-12-29.)
 
 ### Edge cases
 
@@ -14170,8 +14170,8 @@ as `Today`/`Food`/`You`, and neither draws a hairline.
    line is ~60pt tall, so a whole line used to vanish at a time.
 7. **Is the rule legible to you?** F20 (#496) replaced the original `lineSoft`
    colour (1.23:1 against the page ground) with a dedicated `lineBoundary`
-   token at 3.11:1, clearing the WCAG 1.4.11 non-text floor, applied to both
-   this edge and the tab bar's top rule. Judge it at accessibility sizes
+   token at 3.11:1, clearing the WCAG 1.4.11 non-text floor. (It was also
+   applied to the custom tab bar's top rule, which N504 removed.) Judge it at accessibility sizes
    specifically, where it matters most and where the reader most likely has
    reduced vision — this is the acceptance criterion's `NEEDS HUMAN EVIDENCE`
    line, and a "no" here is still a real finding even at 3.11:1.
@@ -14223,8 +14223,10 @@ bug; it does not remove it, and softens it least at accessibility text sizes.
    second hairline under `ScreenHeader` itself is the stacked-seams regression
    this scenario exists to catch (`ScreenHeader` stays `contentScrollsUnder=
    {false}` here).
-3. **The rule matches the one on `Goals`/`Progress` and the tab bar's** — same
-   weight, same colour, since all three draw `vola.lineBoundary`.
+3. **The rule matches the one on `Goals`** — same weight, same colour, since
+   both draw `vola.lineBoundary`. *(This also named `Progress`, which stopped
+   drawing it in N498, and the tab bar's, which N504 removed. N198,
+   2026-12-29.)*
 
 ### Edge cases
 
@@ -14562,7 +14564,9 @@ replacement.
 
 ## N176 / N180 — the bottom bar: Today · Food · Progress · Plan · You (`app/(tabs)/_layout.tsx`, `lib/tabs.ts`, `app/(tabs)/food.tsx`, `components/food/TargetRow.tsx`)
 
-> **Corrected 2026-09-12 (N198, #630)** against N504's native bar (#876): the target-row link, what keeps Train's route alive, and the accessibility and device checks that named the custom underline and uppercase labels. Each corrected line says what it used to claim. The order, Food's slot and the always-five rule were checked against `lib/tabs.ts` and are unchanged.
+> **Corrected 2026-09-12 (N198, #630)** against N504's native bar (#876): the target-row link, what keeps Train's route alive, and the accessibility and device checks that named the custom underline and uppercase labels. Each corrected line says what it used to claim.
+>
+> **The order changed after that, and was corrected on 2026-12-29:** N580 (#1231) moved Today to the centre. The bar is **Food · Progress · Today · Plan · You**, and the app still opens on Today. The heading above and the N176/N180 history below are left as written; see the N580 section. The always-five rule is unchanged.
 
 **This block was written for N176 and is rewritten by N180, which reversed part
 of it.** N176 made the bar Today · Train · Progress · Plan · You. The user
@@ -14578,12 +14582,13 @@ a failure names the athlete-visible defect rather than the file.
 
 ### Happy path
 
-- Cold-launch. The bar reads **Today, Food, Progress, Plan, You**, left to
-  right, and each one navigates. Order is a product decision, not a preference —
-  a reordering is a failure, not a nitpick.
-- **Food is the second tab, beside Today.** Not last, not behind a card on
-  Today. Reaching a meal log from a cold open must not require passing through
-  any other screen.
+- Cold-launch. The bar reads **Food, Progress, Today, Plan, You**, left to
+  right, each one navigates, and the app is on **Today**. Order is a product
+  decision, not a preference — a reordering is a failure, not a nitpick. *(This
+  said "Today, Food, Progress, Plan, You" until N580.)*
+- **Food keeps a permanent slot, first in the bar.** Not behind a card on
+  Today. It is one tap from a cold open, with no other screen in between.
+  *(This said "the second tab, beside Today" until N580.)*
 - Plan is the same screen it always was. Open it, scroll the week, open a
   template, start a session from it: **no behaviour may differ at all.** N176
   renamed nothing and moved nothing there, and N180 did not touch it.
@@ -14855,7 +14860,7 @@ meaning something it did not.
 
 ## N177 — Train, the execution hub (`app/(tabs)/train.tsx`, `lib/trainBoard.ts`, `lib/useTrainBoard.ts`, `lib/startSession.ts`)
 
-> **Superseded by N182 (#587) — pointer added 2026-09-12 (N198).** Train is retired: `vola://train` redirects to Today, and the file is `app/train.tsx` (moved out of `app/(tabs)/` by N504). Train's blocks live on Today (Resume, the day's plans, **New log** for a quick start, Recent) and Plan (Later, plus `Beyond this week`). The section is kept because N182 keeps its non-regression list; read "N182 — Plan owns the forward schedule" first.
+> **Superseded by N182 (#587) — pointer added 2026-09-12 (N198).** Train is retired: `vola://train` redirects to Today, and the file is `app/train.tsx` (moved out of `app/(tabs)/` by N504). Train's blocks live on Today (Resume, the day's plans, **New log** for a quick start, **Logged** where Recent was) and Plan (Later, plus `Beyond this week`). The section is kept because N182 keeps its non-regression list; read "N182 — Plan owns the forward schedule" first.
 
 N176's shell becomes the screen: **Resume · Today · Later · Quick start ·
 Recent**. It creates nothing — every action opens an existing route, and the
@@ -15106,8 +15111,10 @@ on screen. That, and only that, is what moved.
   the bar. N504 removed `OFF_BAR_ROUTES` and moved the file to the app root; the
   bar is `lib/tabs.ts`'s `TABS`, so a route file can no longer add a tab.)*
 - **Everything Train used to offer is still reachable in one tab.** Resume and
-  the day's plans on Today; New log on Today for an unplanned session; Recent on
-  Today; the week and what is beyond it on Plan.
+  the day's plans on Today; New log on Today for an unplanned session; the shown
+  day's sessions on Today's **Logged** rows, with **All** opening the history;
+  the week and what is beyond it on Plan. *(This said "Recent on Today";
+  N548 replaced that list with the Logged rows. N198, 2026-12-29.)*
 
 - **NEEDS HUMAN EVIDENCE — open `vola://train` on a device** and confirm it
   lands on Today rather than flashing an empty screen or bouncing. A redirect
@@ -17513,7 +17520,7 @@ to prove that claim never collides with either guard.
 
 ## N459 — mobile native scaffolding for GPS running: map library, when-in-use location permission (`apps/mobile/app.json`, `apps/mobile/package.json`)
 
-> **Superseded in part — noted 2026-09-12 (N198).** Two things here are no longer true of `main`. (1) The config is `apps/mobile/app.config.js`; N482 (#845) replaced `app.json`. (2) W21 (#992) enabled the `location` background mode (`isIosBackgroundLocationEnabled: true`) so a run keeps recording with the screen locked, and rewrote the permission copy to match — the quoted "does not track your location in the background" text is gone, and `UIBackgroundModes` **does** contain `location`. **Still holds:** no Always authorization (`locationAlwaysAndWhenInUsePermission` and `locationAlwaysPermission` stay `false`), so the prompt offers no "Always Allow"; and no motion prompt (`motionUsagePermission: false`).
+> **Superseded in part — noted 2026-09-12 (N198).** Two things here are no longer true of `main`. (1) The config is `apps/mobile/app.config.js`; N482 (#845) replaced `app.json`. (2) W21 (#992) enabled the `location` background mode (`isIosBackgroundLocationEnabled: true`) so a run keeps recording with the screen locked, and rewrote the permission copy to match — the quoted "does not track your location in the background" text is gone, and `UIBackgroundModes` **does** contain `location`. **Still holds:** no Always authorization (`locationAlwaysAndWhenInUsePermission` and `locationAlwaysPermission` stay `false`), so the prompt offers no "Always Allow". **Changed since (checked 2026-12-29):** `motionUsagePermission` is no longer `false`. It is a purpose string, so `NSMotionUsageDescription` **is** in the Info.plist — App Store Connect refused an upload without it. Nothing in the app calls a motion API directly, so there should still be no motion prompt.
 
 This ticket is scaffolding only — `expo-location` and `react-native-maps` are
 added as dependencies and app.json is configured, but no running screen
@@ -17557,10 +17564,11 @@ hand).
 - Toggle location services off system-wide (Settings → Privacy → Location
   Services) and confirm the app's error path names that a location is
   unavailable, distinct from the permission-denied path.
-- Confirm no motion-activity permission prompt appears anywhere — VOLA does
-  not use `NSMotionUsageDescription` in this ticket's scope, and the
-  app.json plugin config explicitly suppresses expo-location's default text
-  for it.
+- Confirm no motion-activity permission prompt appears anywhere — VOLA calls
+  no motion API. The Info.plist does carry `NSMotionUsageDescription` (VOLA's
+  own wording, not expo-location's default), so its presence there is not a
+  failure. *(This said VOLA does not use the key and the config suppresses it,
+  until N198.)*
 
 ### Auth/security and scope
 
@@ -18524,10 +18532,12 @@ are navigation shortcuts to a different screen, not filters on this one).
 
 ### Auth/security
 
-- HealthKit access is READ-ONLY — the plugin config
-  (`apps/mobile/app.config.js` — `app.json` until N482) explicitly sets `NSHealthUpdateUsageDescription:
-  false`, so the app never declares (and the settings toggle never
-  requests) write access to Health data.
+- HealthKit access is READ-ONLY — the settings toggle never requests write
+  access (`requestHealthKitReadAuthorization` in `lib/healthkit.ts` passes
+  `toRead` only). The plugin config in `apps/mobile/app.config.js` does set an
+  `NSHealthUpdateUsageDescription` string, because App Store Connect refuses
+  the upload without one; it says VOLA writes nothing. *(This said the key was
+  set to `false`, in `app.json`, until N198.)*
 - The `PUT /v1/running/sessions/{sessionID}` endpoint N458 already built is
   reused unchanged for an imported run — ownership and sport checks apply
   identically to a HealthKit-sourced detail as to a phone-GPS or manual one,
@@ -19101,9 +19111,9 @@ Still API-level only — no client surface exists yet, same as N476.
   goes through the same authenticated `apiRequest` path as every other
   mobile API client — no separate, unauthenticated path for HealthKit data.
 - The shared toggle's permission scope is READ-ONLY for heart rate and
-  VO2max too — `NSHealthUpdateUsageDescription: false` in `app.json` is
-  unchanged by this ticket, so nothing this feature adds can write to
-  Health.
+  VO2max too — no write (`toShare`) types are requested, so nothing this
+  feature adds can write to Health. *(This credited `NSHealthUpdateUsageDescription:
+  false` in `app.json` until N198; the key is now a string in `app.config.js`.)*
 - A session's HRmax/enrichment call is scoped to sessions the signed-in
   athlete owns — `computeSessionMetrics` is called only with session ids
   `sessionsNeedingBiometricSync` already filtered to the calling `user_id`,
@@ -21417,8 +21427,9 @@ Simulator-verified (iOS 26.5, see `docs/decisions/history.md`'s N504 entry
 for exactly what was checked and how); real-device and Android are both
 still outstanding — see "Needs a device" below.
 
-- On any tab screen, sighted: the bar reads Today · Food · Progress · Plan ·
-  You, in that order, each with VOLA's own brand icon shape (not an Apple SF
+- On any tab screen, sighted: the bar reads Food · Progress · Today · Plan ·
+  You, in that order *(this said "Today · Food · Progress…" until N580; N198,
+  2026-12-29)*, each with VOLA's own brand icon shape (not an Apple SF
   Symbol or Android Material Symbol) and a label.
 - Tap each tab in turn: the tapped tab's icon AND label switch to the
   account's accent colour; every other tab's icon and label stay a neutral
