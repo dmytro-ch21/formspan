@@ -317,8 +317,14 @@ actually affect and test an area affected."* It reads what changed since
 `origin/main`, runs the matching links of `verify`, only the mobile tests that
 reach your files (plus the ones that scan source from disk), and only the Go
 packages that import what you touched. A file it has no rule for, a lockfile or
-a workflow runs the whole chain. CI still runs everything on every pull request
-and is the gate. A new link in `verify` needs a rule in
+a workflow runs the whole chain.
+
+**CI runs a slim suite, not everything** (the same day: *"i dont want ci to run
+all tests i need a slim version suite"*). `scripts/bat.py` runs the business
+acceptance tests plus what the diff reaches; the type checks, lint and builds
+are unchanged. Everything runs nightly on `main`
+(`.github/workflows/full-suite.yml`), which opens an issue when it fails. A test
+that guards data, money or privacy belongs in `bat.py`'s lists. A new link in `verify` needs a rule in
 `scripts/verify-affected.py`; `check:verify-affected` fails without one. The
 full `pnpm run verify` below stays for when you want it.
 
