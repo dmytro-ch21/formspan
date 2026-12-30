@@ -20,3 +20,12 @@ is H57 (#1294).
 eslint-plugin-import and -jsx-a11y, declare no eslint 10 peer, and both
 eslint-config-next depends on all three (eslint-config-expo on the first two).
 H56 (#1296) holds the choice of how to stop Dependabot raising it.
+
+**sharp and source-map-js moved as well.** `check:new-advisories` failed on
+sharp 0.35.6 and source-map-js 1.3.0, which next 16.5.3 and tailwind bring in.
+Neither version is vulnerable: the script matches an advisory to any added
+version of a package name, without reading the range. The vulnerable copies were
+sharp 0.35.4 (the root pin) and source-map-js 1.2.1, both already on main. The
+pin moves to 0.35.6, the version Next now uses, which is what the pin is for, and
+the lockfile takes 1.3.0 throughout. The script's range blindness is not fixed
+here.
