@@ -15,6 +15,9 @@ import type { TokenGetter } from './useAuthToken';
 export type RecapShape =
   'trailhead' | 'high_plateau' | 'twin_peaks' | 'late_summit' | 'strong_start' | 'centre_peak';
 
+/** A lift's weights are set weights as logged: one dumbbell of a pair. */
+export type RecapLift = { exercise: string; from_kg: number; to_kg: number; session_id: string; };
+
 export type Recap = {
   year: number;
   /** `YYYY-MM-DD` of the first and last session. */
@@ -27,6 +30,17 @@ export type Recap = {
     peak: { start: string; minutes: number };
   };
   totals: { sessions: number };
+  // The fact cards (N597). Null means there is no such card; absent means the
+  // copy was kept from before the server sent them.
+  mat?: { minutes: number; sessions: number } | null;
+  iron?: { tonnage_kg: number; lift: RecapLift | null } | null;
+  game?: { technique: string; landed: number; sessions: number } | null;
+  promotion?: {
+    belt: string;
+    stripes: number;
+    degree: number;
+    promoted_on: string;
+  } | null;
 };
 
 export type StoredRecap = {

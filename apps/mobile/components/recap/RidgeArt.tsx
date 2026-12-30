@@ -9,7 +9,14 @@ import { Text } from '@/components/Themed';
 import { isMono, ridgeColors, vola } from '@/constants/Colors';
 import { Spacing } from '@/constants/Spacing';
 import { Typography } from '@/constants/Typography';
-import { ridge, RIDGE_LAYERS, svgPoints, type RecapWeek, type RidgeSport } from '@/lib/recapRidge';
+import {
+  columnOn,
+  ridge,
+  RIDGE_LAYERS,
+  svgPoints,
+  type RecapWeek,
+  type RidgeSport,
+} from '@/lib/recapRidge';
 import { monthShort } from '@/lib/recapStory';
 
 const LABEL: Record<RidgeSport, string> = { bjj: 'Mat', strength: 'Bar', running: 'Road' };
@@ -22,6 +29,8 @@ export function RidgeArt({
   markPeak = false,
   months = false,
   silhouette = false,
+  lit,
+  markDay,
   rise = SIZE.rise,
   ground = SIZE.ground,
 }: {
@@ -30,13 +39,21 @@ export function RidgeArt({
   months?: boolean;
   /** One flat off-white shape, with no sports and no key. */
   silhouette?: boolean;
+  /** One sport in its colour and the rest greyed, with no key: the card names it. */
+  lit?: RidgeSport;
+  /** A `YYYY-MM-DD` day whose week gets a dot, if the mountain has that week. */
+  markDay?: string;
   rise?: number;
   ground?: number;
 }) {
   const shape = ridge(weeks, { width: SIZE.width, rise, ground });
   if (!shape) return null;
   const colors = ridgeColors(isMono);
+  const marked = markPeak ? shape.peak : markDay ? columnOn(shape.columns, markDay) : undefined;
   const present = RIDGE_LAYERS.filter((s) => weeks.some((w) => w[`${s}_min`] > 0));
+  // With none of the lit sport to draw, greying the rest would leave nothing
+  // to see.
+  const greys = (s: RidgeSport) => lit !== undefined && present.includes(lit) && s !== lit;
   // The first drawn week of each month, thinned so labels never collide.
   const firsts = shape.columns.filter(
     (c, i) => i === 0 || monthShort(c.start) !== monthShort(shape.columns[i - 1].start),
@@ -67,8 +84,9 @@ export function RidgeArt({
           .map((l) => (
             <Polygon
               key={l.sport}
+              testID={`ridge-${l.sport}`}
               points={svgPoints(l.points)}
-              fill={silhouette ? vola.text : colors[l.sport]}
+              fill={silhouette ? vola.text : greys(l.sport) ? vola.line : colors[l.sport]}
             />
           ))}
         {!silhouette &&
@@ -86,8 +104,15 @@ export function RidgeArt({
         {shape.shadows.map((face, i) => (
           <Polygon key={i} points={svgPoints(face)} fill={vola.bg} fillOpacity={0.32} />
         ))}
-        {markPeak && (
-          <Circle cx={shape.peak.x} cy={shape.peak.y} r={6} fill={vola.text} stroke={vola.bg} />
+        {marked && (
+          <Circle
+            testID="ridge-mark"
+            cx={marked.x}
+            cy={marked.y}
+            r={6}
+            fill={vola.text}
+            stroke={vola.bg}
+          />
         )}
       </Svg>
       {months && (
@@ -119,7 +144,7 @@ export function RidgeArt({
           marginTop: 8,
         }}
       >
-        {(silhouette ? [] : present).map((s) => (
+        {(silhouette || lit ? [] : present).map((s) => (
           <View key={s} style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
             <View style={{ width: 10, height: 10, backgroundColor: colors[s] }} />
             <Text style={[Typography.meta, { color: vola.textMuted }]}>{LABEL[s]}</Text>

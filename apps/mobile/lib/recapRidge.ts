@@ -185,6 +185,16 @@ function shadows(outline: Point[], groundY: number, needed: number): Point[][] {
   return out;
 }
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** The drawn week a `YYYY-MM-DD` day falls in, if the mountain has it. */
+export function columnOn(columns: readonly Column[], day: string): Column | undefined {
+  const at = Date.parse(day);
+  let found: Column | undefined;
+  for (const c of columns) if (Date.parse(c.start) <= at) found = c;
+  return found && at - Date.parse(found.start) < 7 * DAY_MS ? found : undefined;
+}
+
 /** `react-native-svg` wants "x,y x,y". */
 export function svgPoints(points: readonly Point[]): string {
   return points.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');

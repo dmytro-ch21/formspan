@@ -21,7 +21,7 @@ const full: Recap = {
 };
 
 it('tells a full year in three cards and names the shape only on the last', () => {
-  const cards = storyCards(full);
+  const cards = storyCards(full, 'metric');
   expect(cards.map((c) => c.kind)).toEqual(['opening', 'peak', 'poster']);
   const named = cards.filter((c) => cardSentence(c).includes(SHAPE_NAMES.late_summit));
   expect(named).toEqual([cards[2]]);
@@ -31,20 +31,23 @@ it('tells a full year in three cards and names the shape only on the last', () =
 });
 
 it('counts hours from the weeks and only the weeks trained', () => {
-  const poster = storyCards(full)[2];
+  const poster = storyCards(full, 'metric')[2];
   expect(cardSentence(poster)).toBe(
     'Your mountain. The Late Summit. August to December 2026. 14 sessions, 12 hours, 2 weeks trained.',
   );
 });
 
 it('starts a small year at its beginning, with no biggest week', () => {
-  const cards = storyCards({
-    ...full,
-    from: '2026-12-09',
-    to: '2026-12-09',
-    edition: 'trailhead',
-    ridge: { ...full.ridge, shape: 'trailhead' },
-  });
+  const cards = storyCards(
+    {
+      ...full,
+      from: '2026-12-09',
+      to: '2026-12-09',
+      edition: 'trailhead',
+      ridge: { ...full.ridge, shape: 'trailhead' },
+    },
+    'metric',
+  );
   expect(cards.map((c) => c.kind)).toEqual(['opening', 'started', 'poster']);
   expect(cards[1].title).toBe('9 December');
   expect(cards[2].line).toBe('December 2026');
@@ -53,7 +56,7 @@ it('starts a small year at its beginning, with no biggest week', () => {
 });
 
 it('never mentions gaps, ranks or other people', () => {
-  const words = storyCards(full).map(cardSentence).join(' ');
+  const words = storyCards(full, 'metric').map(cardSentence).join(' ');
   expect(words).not.toMatch(/miss|gap|streak|top \d|rank|others/i);
 });
 
@@ -62,6 +65,93 @@ it('reads durations plainly', () => {
 });
 
 it('does not say "1 hours"', () => {
-  const cards = storyCards({ ...full, ridge: { ...full.ridge, weeks: [week('2026-08-03', 60)] } });
+  const cards = storyCards(
+    { ...full, ridge: { ...full.ridge, weeks: [week('2026-08-03', 60)] } },
+    'metric',
+  );
   expect(cardSentence(cards[2])).toContain('1 hour, 1 week trained');
+});
+
+const facts: Recap = {
+  ...full,
+  mat: { minutes: 5795, sessions: 61 },
+  iron: {
+    tonnage_kg: 248000,
+    lift: { exercise: 'Back squat', from_kg: 110, to_kg: 132.5, session_id: 's' },
+  },
+  game: { technique: 'Knee cut pass', landed: 14, sessions: 9 },
+  promotion: { belt: 'blue', stripes: 1, degree: 0, promoted_on: '2026-12-19' },
+};
+const factCards = (recap: Recap) =>
+  storyCards(recap, 'metric').filter((c) => ['mat', 'iron', 'game', 'promotion'].includes(c.kind));
+
+it('puts the fact cards between the biggest week and the name', () => {
+  expect(storyCards(facts, 'metric').map((c) => c.kind)).toEqual([
+    'opening',
+    'peak',
+    'mat',
+    'iron',
+    'game',
+    'promotion',
+    'poster',
+  ]);
+  expect(factCards(facts).map(cardSentence)).toEqual([
+    'On the mat. 96 h 35 min. As logged, across 61 sessions.',
+    'Under the bar. Back squat. From 110 kilograms in your first four weeks of it in 2026 to 132.5 kilograms, as logged. 248.0 tonnes lifted in 2026.',
+    'Your game. Knee cut pass. Landed 14 times across 9 sessions, from your notes.',
+    'Promotion. Blue belt, 1 stripe. 19 December.',
+  ]);
+});
+
+it('writes every weight in the athlete’s own unit', () => {
+  const iron = storyCards(facts, 'imperial').find((c) => c.kind === 'iron')!;
+  if (iron.kind !== 'iron') throw new Error('not the iron card');
+  expect(iron.line).toBe(
+    'From 242.5lb in your first four weeks of it in 2026 to 292.1lb, as logged.',
+  );
+  expect(iron.total).toBe('546.7k lb lifted in 2026.');
+  // Spoken in words, not letters.
+  expect(cardSentence(iron)).toContain('to 292.1 pounds, as logged. 546.7 thousand pounds lifted');
+  expect(cardSentence(iron)).not.toMatch(/kg|kilograms|lb/);
+  expect(iron.lift).toEqual({
+    from: '242.5lb',
+    to: '292.1lb',
+    ratio: 110 / 132.5,
+  });
+});
+
+it('lets the total lead when no lift rose', () => {
+  const [iron] = factCards({ ...full, iron: { tonnage_kg: 5400, lift: null } });
+  expect(cardSentence(iron)).toBe('Under the bar. 5.4 tonnes. Lifted in 2026.');
+  expect(iron).toMatchObject({ lift: null, total: null });
+});
+
+it('has no card for a fact that is null, or was never sent', () => {
+  expect(factCards({ ...full, mat: null, iron: null, game: null, promotion: null })).toEqual([]);
+  expect(factCards(full)).toEqual([]);
+});
+
+it('never draws a card that says zero, or a belt it does not know', () => {
+  expect(
+    factCards({
+      ...full,
+      mat: { minutes: 0, sessions: 5 },
+      iron: { tonnage_kg: 0.2, lift: null },
+      game: { technique: 'Armbar', landed: 0, sessions: 0 },
+      promotion: { belt: 'grey', stripes: 0, degree: 0, promoted_on: '2026-05-01' },
+    }),
+  ).toEqual([]);
+});
+
+it('keeps a promotion in a small year', () => {
+  const cards = storyCards(
+    { ...facts, edition: 'trailhead', mat: null, iron: null, game: null },
+    'metric',
+  );
+  expect(cards.map((c) => c.kind)).toEqual(['opening', 'started', 'promotion', 'poster']);
+});
+
+it('says nothing about gaps, ranks or other people on the fact cards', () => {
+  const words = factCards(facts).map(cardSentence).join(' ');
+  expect(words).not.toMatch(/miss|gap|streak|top \d|rank|others|only|just/i);
 });

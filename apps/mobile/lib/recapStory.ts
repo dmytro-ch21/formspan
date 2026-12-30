@@ -5,6 +5,8 @@
  * The shape's name is on the last card only: that is the story's ending.
  */
 import type { Recap, RecapShape } from './recapStore';
+import { formatVolume, formatWeight, weightUnit, weightUnitName, type UnitSystem } from './units';
+import { describeBelt, type Belt } from '@/components/Belt';
 
 export const SHAPE_NAMES: Record<RecapShape, string> = {
   trailhead: 'The Trailhead',
@@ -57,6 +59,29 @@ export type StoryCard =
   | { kind: 'opening'; kicker: string; title: string; line: string }
   | { kind: 'peak'; kicker: string; title: string; line: string }
   | { kind: 'started'; kicker: string; title: string; line: string }
+  | { kind: 'mat'; kicker: string; title: string; line: string }
+  | {
+      kind: 'iron';
+      kicker: string;
+      title: string;
+      line: string;
+      /** The two blocks. Null when no lift rose and the total leads. */
+      lift: { from: string; to: string; ratio: number } | null;
+      /** The year's total, under the lift. */
+      total: string | null;
+      units: UnitSystem;
+    }
+  | { kind: 'game'; kicker: string; title: string; line: string }
+  | {
+      kind: 'promotion';
+      kicker: string;
+      title: string;
+      line: string;
+      belt: Belt;
+      stripes: number;
+      degree: number;
+      promotedOn: string;
+    }
   | { kind: 'poster'; kicker: string; title: string; line: string; stats: Stat[] };
 
 function period(recap: Recap, short: boolean): string {
@@ -87,7 +112,76 @@ function poster(recap: Recap): StoryCard {
   };
 }
 
-export function storyCards(recap: Recap): StoryCard[] {
+const BELTS: readonly string[] = ['white', 'blue', 'purple', 'brown', 'black'];
+
+/**
+ * The fact cards. The server decides which there are; the checks here only keep
+ * a card from saying zero, or drawing a belt this build does not know.
+ */
+function facts(recap: Recap, units: UnitSystem): StoryCard[] {
+  const { mat, iron, game, promotion } = recap;
+  const cards: StoryCard[] = [];
+  if (mat && mat.minutes > 0) {
+    cards.push({
+      kind: 'mat',
+      kicker: 'On the mat',
+      title: duration(mat.minutes),
+      line: `As logged, across ${count(mat.sessions, 'session')}.`,
+    });
+  }
+  if (iron && Math.round(iron.tonnage_kg) > 0) {
+    const total = formatVolume(iron.tonnage_kg, units);
+    const lift = iron.lift;
+    if (lift) {
+      const from = formatWeight(lift.from_kg, units);
+      const to = formatWeight(lift.to_kg, units);
+      cards.push({
+        kind: 'iron',
+        kicker: 'Under the bar',
+        title: lift.exercise,
+        line: `From ${from} in your first four weeks of it in ${recap.year} to ${to}, as logged.`,
+        lift: { from, to, ratio: lift.from_kg / lift.to_kg },
+        total: `${total} lifted in ${recap.year}.`,
+        units,
+      });
+    } else {
+      cards.push({
+        kind: 'iron',
+        kicker: 'Under the bar',
+        title: total,
+        line: `Lifted in ${recap.year}.`,
+        lift: null,
+        total: null,
+        units,
+      });
+    }
+  }
+  if (game && game.landed > 0) {
+    cards.push({
+      kind: 'game',
+      kicker: 'Your game',
+      title: game.technique,
+      line: `Landed ${count(game.landed, 'time')} across ${count(game.sessions, 'session')}, from your notes.`,
+    });
+  }
+  if (promotion && BELTS.includes(promotion.belt)) {
+    const belt = promotion.belt as Belt;
+    const on = dayOf(promotion.promoted_on);
+    cards.push({
+      kind: 'promotion',
+      kicker: 'Promotion',
+      title: describeBelt(belt, promotion.stripes, promotion.degree),
+      line: `${on.day} ${on.month}`,
+      belt,
+      stripes: promotion.stripes,
+      degree: promotion.degree,
+      promotedOn: promotion.promoted_on,
+    });
+  }
+  return cards;
+}
+
+export function storyCards(recap: Recap, units: UnitSystem): StoryCard[] {
   if (recap.edition === 'trailhead') {
     const first = dayOf(recap.from);
     return [
@@ -103,6 +197,7 @@ export function storyCards(recap: Recap): StoryCard[] {
         title: `${first.day} ${first.month}`,
         line: 'Your log starts here.',
       },
+      ...facts(recap, units),
       poster(recap),
     ];
   }
@@ -120,13 +215,25 @@ export function storyCards(recap: Recap): StoryCard[] {
       title: `Week of ${peak.day} ${peak.month}`,
       line: `${duration(recap.ridge.peak.minutes)} of training.`,
     },
+    ...facts(recap, units),
     poster(recap),
   ];
+}
+
+/** A screen reader says a unit's abbreviation as letters, so say the word. */
+function spokenWeights(text: string, units: UnitSystem): string {
+  const [short, name] = [weightUnit(units), weightUnitName(units)];
+  return text
+    .replace(new RegExp(`(\\d)k ${short}\\b`, 'g'), `$1 thousand ${name}`)
+    .replace(new RegExp(`(\\d)${short}\\b`, 'g'), `$1 ${name}`)
+    .replace(/(\d)t\b/g, '$1 tonnes');
 }
 
 /** One card read as one sentence, for VoiceOver. */
 export function cardSentence(card: StoryCard): string {
   const parts = [card.kicker, card.title, card.line];
+  if (card.kind === 'iron' && card.total) parts.push(card.total);
   if (card.kind === 'poster') parts.push(card.stats.map((s) => `${s.value} ${s.label}`).join(', '));
-  return parts.map((p) => p.replace(/\.$/, '')).join('. ') + '.';
+  const sentence = parts.map((p) => p.replace(/\.$/, '')).join('. ') + '.';
+  return card.kind === 'iron' ? spokenWeights(sentence, card.units) : sentence;
 }

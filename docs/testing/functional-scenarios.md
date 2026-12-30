@@ -25708,3 +25708,18 @@ and an iPad run will pass them vacuously.
 - **Auth** — a second account on the same phone sees none of the first's; a
   cursor taken from another account only repositions within the caller's own
   list.
+
+## Year recap fact cards on the phone (`app/recap.tsx`, N597)
+
+- **Happy path** — after the biggest week come On the mat, Under the bar, Your
+  game and Promotion, then the mountain's name. Each has a small mountain with
+  its own sport lit; Promotion also marks its week.
+- **Edge** — a null fact has no card. A small year shows only Promotion. With no
+  lift that rose, the total leads and there are no blocks. A promotion before
+  the first or after the last week has no dot.
+- **Units** — switch to pounds: every weight on the lifting card is in pounds.
+- **Offline** — a recap kept from before the cards existed opens without them.
+- **Device** — long exercise and technique names wrap without clipping; large
+  text scrolls with Back and Next still reachable; the white and black belts
+  are visible; monochrome mode still shows which layer is lit; VoiceOver reads
+  each card as one sentence, weights included.

@@ -36,6 +36,8 @@ jest.mock('@/lib/recapStore', () => ({
 const mockGetToken = async () => 'tok';
 jest.mock('@/lib/useAuthToken', () => ({ useAuthToken: () => mockGetToken }));
 jest.mock('@clerk/clerk-expo', () => ({ useAuth: () => ({ userId: 'a' }) }));
+let mockUnits = { units: 'metric', unitsReady: true };
+jest.mock('@/lib/useUnits', () => ({ useUnits: () => mockUnits }));
 const mockBack = jest.fn();
 const mockPush = jest.fn();
 jest.mock('expo-router', () => {
@@ -52,6 +54,7 @@ jest.mock('react-native-safe-area-context', () => ({
 beforeEach(() => {
   jest.clearAllMocks();
   mockStored = { recap, dismissed: false, fetchedAt: null };
+  mockUnits = { units: 'metric', unitsReady: true };
 });
 
 it('walks forward and back, naming the mountain only at the end', async () => {
@@ -137,4 +140,89 @@ it('does not ask the server again within the hour', async () => {
   await render(<RecapEntry />);
   await waitFor(() => screen.getByTestId('recap-entry'));
   expect(mockRefresh).not.toHaveBeenCalled();
+});
+
+const facts: Recap = {
+  ...recap,
+  mat: { minutes: 150, sessions: 6 },
+  iron: {
+    tonnage_kg: 5400,
+    lift: { exercise: 'Back squat', from_kg: 100, to_kg: 125, session_id: 's' },
+  },
+  game: { technique: 'Knee cut pass', landed: 14, sessions: 9 },
+  promotion: { belt: 'blue', stripes: 2, degree: 0, promoted_on: '2026-08-12' },
+};
+const hidden = { includeHiddenElements: true };
+const next = () => fireEvent.press(screen.getByTestId('recap-next'));
+// The drawings are hidden from a screen reader, so the queries have to ask.
+const drawn = (id: string) => screen.queryByTestId(id, hidden);
+const fill = (sport: string) => drawn(`ridge-${sport}`)!.props.fill;
+
+it('draws each fact card with its own sport lit on the small mountain', async () => {
+  mockStored = { recap: facts, dismissed: false, fetchedAt: null };
+  await render(<RecapScreen />);
+  await waitFor(() => screen.getByTestId('recap-next'));
+  await next();
+  await next();
+  expect(screen.getByText('2 h 30 min')).toBeTruthy();
+  const matLit = [fill('bjj'), fill('strength')];
+  expect(drawn('ridge-mark')).toBeNull();
+
+  await next();
+  expect(screen.getByText('Back squat')).toBeTruthy();
+  expect(screen.getByText('5.4t lifted in 2026.')).toBeTruthy();
+  const ironLit = [fill('bjj'), fill('strength')];
+  // The sport that is not the card's is greyed the same way on both.
+  expect(matLit[1]).toEqual(ironLit[0]);
+  expect(matLit[0]).not.toEqual(matLit[1]);
+  expect(ironLit[1]).not.toEqual(ironLit[0]);
+  const height = (id: string) =>
+    StyleSheet.flatten(screen.getByTestId(id, hidden).props.style).height;
+  // 100 of 125 kg on a 120 point block.
+  expect([height('lift-from'), height('lift-added')]).toEqual([96, 24]);
+
+  await next();
+  expect(screen.getByText('Knee cut pass')).toBeTruthy();
+
+  await next();
+  expect(screen.getByText('Blue belt, 2 stripes')).toBeTruthy();
+  expect(drawn('belt-blue')).toBeTruthy();
+  expect(screen.getByText('12 August')).toBeTruthy();
+  expect(drawn('ridge-mark')).toBeTruthy();
+});
+
+it('prints no weight before the athlete’s unit is known', async () => {
+  mockStored = { recap: facts, dismissed: false, fetchedAt: null };
+  mockUnits = { units: 'metric', unitsReady: false };
+  await render(<RecapScreen />);
+  await waitFor(() => screen.getByText('Loading your year…'));
+  expect(screen.queryByTestId('recap-next')).toBeNull();
+});
+
+it('keeps the mountain’s colours when the card’s sport is not on it', async () => {
+  const lifting = {
+    ...facts,
+    mat: null,
+    iron: null,
+    game: null,
+    ridge: {
+      ...facts.ridge,
+      weeks: facts.ridge.weeks.map((w) => ({ ...w, bjj_min: 0 })),
+    },
+  };
+  mockStored = { recap: facts, dismissed: false, fetchedAt: null };
+  const view = await render(<RecapScreen />);
+  await waitFor(() => screen.getByTestId('recap-next'));
+  await next();
+  await next();
+  const greyed = fill('strength');
+  await view.unmount();
+
+  mockStored = { recap: lifting, dismissed: false, fetchedAt: null };
+  await render(<RecapScreen />);
+  await waitFor(() => screen.getByTestId('recap-next'));
+  await next();
+  await next();
+  expect(screen.getByText('Blue belt, 2 stripes')).toBeTruthy();
+  expect(fill('strength')).not.toEqual(greyed);
 });
