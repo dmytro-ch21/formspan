@@ -1,8 +1,11 @@
 package recap
 
 import (
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/dmytro-ch21/vola/backend/internal/modules/exercise"
 )
 
 func logged(sport string, n int) []Session {
@@ -32,6 +35,39 @@ func TestTheSportCardsNeedFiveSessionsOfThatSport(t *testing.T) {
 	r.AddFacts(logged("bjj", 5), Facts{})
 	if *r.Mat != (Mat{Minutes: 450, Sessions: 5}) || r.Iron != nil {
 		t.Errorf("mat %+v iron %+v", r.Mat, r.Iron)
+	}
+}
+
+func TestNoCardSaysZero(t *testing.T) {
+	mat, iron := full(), full()
+	empty := logged("bjj", 5)
+	for i := range empty {
+		empty[i].EndedAt = empty[i].StartedAt
+	}
+	mat.AddFacts(empty, Facts{})
+	iron.AddFacts(logged("strength", 5), Facts{})
+	if mat.Mat != nil || iron.Iron != nil {
+		t.Errorf("mat %+v iron %+v", mat.Mat, iron.Iron)
+	}
+}
+
+func TestMatMinutesAreTheWholeMinutesDone(t *testing.T) {
+	s := logged("bjj", 5)
+	for i := range s {
+		s[i].EndedAt = s[i].EndedAt.Add(11 * time.Second)
+	}
+	r := full()
+	r.AddFacts(s, Facts{})
+	// 450 minutes and 55 seconds.
+	if r.Mat.Minutes != 450 {
+		t.Errorf("minutes = %d", r.Mat.Minutes)
+	}
+}
+
+func TestTheLiftPointsAtTheFirstTimeAtThatWeight(t *testing.T) {
+	got := pickLift(sets("squat", 100, 100, 100, 100, 100, 120, 110, 120))
+	if got == nil || got.SessionID != "squat-f" {
+		t.Errorf("%+v", got)
 	}
 }
 
@@ -99,5 +135,27 @@ func TestASmallAccessoryDoesNotBeatTheSquatTrainedMore(t *testing.T) {
 	got := pickLift(list)
 	if got == nil || got.Exercise != "squat" || got.FromKg != 100 || got.ToKg != 112.5 {
 		t.Errorf("%+v", got)
+	}
+}
+
+// The query names the assisted machines by id, so a new one in the catalog has
+// to be added there or its help would read as a lift going up.
+func TestEveryAssistedMachineInTheCatalogIsExcluded(t *testing.T) {
+	found := 0
+	catalog, err := exercise.SeedData()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range catalog {
+		if e.LoadType != "weight_reps" || !strings.Contains(strings.ToLower(e.Name), "assisted") {
+			continue
+		}
+		found++
+		if !strings.Contains(notAssisted, "'"+e.ID+"'") {
+			t.Errorf("%s is not excluded", e.ID)
+		}
+	}
+	if found < 2 {
+		t.Errorf("only %d assisted machines found", found)
 	}
 }

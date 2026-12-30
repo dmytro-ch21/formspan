@@ -89,14 +89,14 @@ components:
         iron:
           type: object
           nullable: true
-          description: "Full edition with 5 or more strength sessions, otherwise null."
+          description: "Full edition with 5 or more strength sessions and some weight lifted, otherwise null."
           required: [tonnage_kg, lift]
           properties:
             tonnage_kg: { type: number, description: "History's rule, over the year's finished strength sessions." }
             lift:
               type: object
               nullable: true
-              description: "The rise in the most-trained exercise that rose: 6 or more sessions, above the best of its first 28 days. Warm-ups, assisted reps and assisted machines do not count."
+              description: "The rise in the most-trained exercise that rose: 6 or more sessions, above the best of its first 28 days. Warm-ups, assisted reps and assisted machines do not count. Weights are as logged, so one dumbbell of a pair, while tonnage_kg counts both."
               required: [exercise, from_kg, to_kg, session_id]
               properties:
                 exercise: { type: string }

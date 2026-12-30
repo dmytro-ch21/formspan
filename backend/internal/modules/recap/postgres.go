@@ -85,9 +85,9 @@ func (r *PostgresRepository) Facts(ctx context.Context, userID string, year int,
 	err = r.pool.QueryRow(ctx, `
 		SELECT t.name, sum(tg.count)::int, count(DISTINCT s.id)::int
 		FROM sessions s
-		JOIN bjj_session_tags tg ON tg.session_id = s.id
+		JOIN bjj_session_tags tg ON tg.session_id = s.id AND tg.user_id = $1
 		JOIN techniques t ON t.id = tg.technique_id
-		WHERE `+inYear+` AND tg.event = 'scored'
+		WHERE `+inYear+` AND s.sport = 'bjj' AND tg.event = 'scored'
 		GROUP BY t.id, t.name
 		ORDER BY 2 DESC, 3 DESC, t.name
 		LIMIT 1`, userID, from, to).Scan(&g.Technique, &g.Landed, &g.Sessions)

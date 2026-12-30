@@ -14,15 +14,18 @@ import (
 )
 
 type fakeRepo struct {
-	sessions []Session
-	userID   string
-	from, to time.Time
-	facts    Facts
-	factsFor string
+	sessions  []Session
+	userID    string
+	from, to  time.Time
+	facts     Facts
+	factsFor  string
+	factsYear int
+	factsFrom time.Time
+	factsTo   time.Time
 }
 
-func (f *fakeRepo) Facts(_ context.Context, userID string, _ int, _, _ time.Time) (Facts, error) {
-	f.factsFor = userID
+func (f *fakeRepo) Facts(_ context.Context, userID string, year int, from, to time.Time) (Facts, error) {
+	f.factsFor, f.factsYear, f.factsFrom, f.factsTo = userID, year, from, to
 	return f.facts, nil
 }
 
@@ -108,5 +111,24 @@ func TestGetAsksForTheCallersLocalYear(t *testing.T) {
 	// The cards are read for the same athlete, and absent ones are null.
 	if repo.factsFor != "user_recap" || body["mat"] != nil || body["promotion"] != nil {
 		t.Errorf("facts for %q: %v", repo.factsFor, body)
+	}
+}
+
+func TestGetServesTheCardsForThatYear(t *testing.T) {
+	repo := &fakeRepo{
+		sessions: weekly(60, 60, 60, 60, 60, 60, 60, 60, 60, 60, 60, 60),
+		facts:    Facts{Promotion: &Promotion{Belt: "blue", PromotedOn: "2026-05-01"}},
+	}
+	w := get(handler(repo, flag{on: true}, time.Date(2027, 1, 2, 0, 0, 0, 0, time.UTC)), "2026", "")
+	var body Recap
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	// Twelve hour-long mat sessions: the card is filled from the same sessions.
+	if body.Promotion == nil || body.Promotion.Belt != "blue" || body.Mat == nil || body.Mat.Minutes != 720 {
+		t.Errorf("cards: %+v", body)
+	}
+	if repo.factsYear != 2026 || !repo.factsFrom.Equal(repo.from) || !repo.factsTo.Equal(repo.to) {
+		t.Errorf("facts for %d, %s..%s", repo.factsYear, repo.factsFrom, repo.factsTo)
 	}
 }

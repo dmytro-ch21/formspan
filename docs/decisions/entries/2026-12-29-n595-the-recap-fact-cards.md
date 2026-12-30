@@ -17,3 +17,7 @@ when there is not enough logged. Gates are in `recap/facts.go`.
 
 The thresholds are still the plan's, not measured: the calibration tool has not
 run against real data.
+
+After review: no card says zero (an iron card needs some weight lifted, a mat
+card some time), mat minutes are floored as History shows them, and the tag
+join carries the user id so it uses its index.

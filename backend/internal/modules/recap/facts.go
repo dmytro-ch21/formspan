@@ -87,10 +87,12 @@ func (r *Recap) AddFacts(sessions []Session, f Facts) {
 			strength++
 		}
 	}
-	if bjj >= cardSessions {
-		r.Mat = &Mat{Minutes: minutes(mat), Sessions: bjj}
+	// No card says zero: sessions with no length or no weight are not one.
+	// Minutes are whole minutes done, as History shows them.
+	if bjj >= cardSessions && mat >= time.Minute {
+		r.Mat = &Mat{Minutes: int(mat / time.Minute), Sessions: bjj}
 	}
-	if strength >= cardSessions {
+	if strength >= cardSessions && f.TonnageKg > 0 {
 		r.Iron = &Iron{TonnageKg: f.TonnageKg, Lift: pickLift(f.Lifts)}
 	}
 	if g := f.TopTechnique; g != nil && g.Landed >= gameLandings && g.Sessions >= gameSessions {

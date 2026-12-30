@@ -54,6 +54,8 @@ func TestFactsCountTheCallersRealLiftsAndAgreeWithHistory(t *testing.T) {
 		own("exercises", id, `INSERT INTO exercises (id, name, sport, movement_pattern, load_type)
 			VALUES ($1, $1, 'strength', 'squat', 'weight_reps')`)
 	}
+	own("exercises", "recap_fx_reps", `INSERT INTO exercises (id, name, sport, movement_pattern, load_type)
+		VALUES ($1, $1, 'strength', 'squat', 'reps')`)
 	own("exercises", "recap_fx_db", `INSERT INTO exercises (id, name, sport, movement_pattern, load_type, implements)
 		VALUES ($1, $1, 'strength', 'squat', 'weight_reps', 2)`)
 	for _, id := range []string{"recap_fx_armbar", "recap_fx_kimura"} {
@@ -127,6 +129,12 @@ func TestFactsCountTheCallersRealLiftsAndAgreeWithHistory(t *testing.T) {
 	tag(again, me, "recap_fx_armbar", "scored", 3)
 	tag(add(other, "bjj", day, true), other, "recap_fx_kimura", "scored", 20)
 
+	set(mine, me, "recap_fx_reps", "working", 8, 0, 25, true) // counted by reps, not a lift
+	odd := add(me, "running", day.AddDate(0, 0, 4), true)
+	set(odd, me, "recap_fx_squat", "working", 1, 0, 200, true) // not a strength session
+	// Two either side of the year's first day.
+	exec(`INSERT INTO bjj_promotions (user_id, belt, promoted_on) VALUES
+		('recap_facts_before', 'blue', '2024-12-31'), ('recap_facts_first', 'blue', '2025-01-01')`)
 	exec(`INSERT INTO bjj_promotions (user_id, belt, stripes, promoted_on) VALUES
 		($1, 'white', 4, '2025-02-01'), ($1, 'blue', 0, '2025-12-31'),
 		($1, 'purple', 0, '2026-01-01'), ($2, 'black', 0, '2025-06-01')`, me, other)
@@ -181,6 +189,13 @@ func TestFactsCountTheCallersRealLiftsAndAgreeWithHistory(t *testing.T) {
 	}
 	if got.Promotion == nil || *got.Promotion != (Promotion{Belt: "blue", PromotedOn: "2025-12-31"}) {
 		t.Errorf("promotion = %+v", got.Promotion)
+	}
+
+	for user, want := range map[string]bool{"recap_facts_before": false, "recap_facts_first": true} {
+		f, err := repo.Facts(ctx, user, 2025, from, to)
+		if err != nil || (f.Promotion != nil) != want {
+			t.Errorf("%s: %+v, %v", user, f.Promotion, err)
+		}
 	}
 
 	none, err := repo.Facts(ctx, "recap_facts_nobody", 2025, from, to)
