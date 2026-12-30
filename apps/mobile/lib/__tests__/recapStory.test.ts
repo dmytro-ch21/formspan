@@ -33,7 +33,7 @@ it('tells a full year in three cards and names the shape only on the last', () =
 it('counts hours from the weeks and only the weeks trained', () => {
   const poster = storyCards(full)[2];
   expect(cardSentence(poster)).toBe(
-    'Your mountain. The Late Summit. August to December 2026. 14 sessions, 12 hours, 2 weeks.',
+    'Your mountain. The Late Summit. August to December 2026. 14 sessions, 12 hours, 2 weeks trained.',
   );
 });
 
@@ -47,7 +47,9 @@ it('starts a small year at its beginning, with no biggest week', () => {
   });
   expect(cards.map((c) => c.kind)).toEqual(['opening', 'started', 'poster']);
   expect(cards[1].title).toBe('9 December');
-  expect(cards[2].line).toBe('December to December 2026');
+  expect(cards[2].line).toBe('December 2026');
+  // The name is the ending here too.
+  expect(cards.slice(0, 2).map(cardSentence).join(' ')).not.toContain(SHAPE_NAMES.trailhead);
 });
 
 it('never mentions gaps, ranks or other people', () => {
@@ -57,4 +59,9 @@ it('never mentions gaps, ranks or other people', () => {
 
 it('reads durations plainly', () => {
   expect([duration(45), duration(120), duration(135)]).toEqual(['45 min', '2 h', '2 h 15 min']);
+});
+
+it('does not say "1 hours"', () => {
+  const cards = storyCards({ ...full, ridge: { ...full.ridge, weeks: [week('2026-08-03', 60)] } });
+  expect(cardSentence(cards[2])).toContain('1 hour, 1 week trained');
 });

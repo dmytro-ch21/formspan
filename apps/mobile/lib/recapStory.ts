@@ -59,25 +59,30 @@ export type StoryCard =
   | { kind: 'started'; kicker: string; title: string; line: string }
   | { kind: 'poster'; kicker: string; title: string; line: string; stats: Stat[] };
 
+function period(recap: Recap, short: boolean): string {
+  if (!short) return `${recap.year}`;
+  const [first, last] = [dayOf(recap.from).month, dayOf(recap.to).month];
+  return first === last ? `${first} ${recap.year}` : `${first} to ${last} ${recap.year}`;
+}
+
 function poster(recap: Recap): StoryCard {
   const { weeks, shape } = recap.ridge;
   const minutes = weeks.reduce((sum, w) => sum + total(w), 0);
   const trained = weeks.filter((w) => total(w) > 0).length;
+  const hours = Math.round(minutes / 60);
   const short = !recap.from.startsWith(`${recap.year}-01`);
   return {
     kind: 'poster',
     kicker: 'Your mountain',
     title: SHAPE_NAMES[shape] ?? SHAPE_NAMES.centre_peak,
-    line: short
-      ? `${dayOf(recap.from).month} to ${dayOf(recap.to).month} ${recap.year}`
-      : `${recap.year}`,
+    line: period(recap, short),
     stats: [
       {
         value: `${recap.totals.sessions}`,
         label: recap.totals.sessions === 1 ? 'session' : 'sessions',
       },
-      { value: `${Math.round(minutes / 60)}`, label: 'hours' },
-      { value: `${trained}`, label: trained === 1 ? 'week' : 'weeks' },
+      { value: `${hours}`, label: hours === 1 ? 'hour' : 'hours' },
+      { value: `${trained}`, label: trained === 1 ? 'week trained' : 'weeks trained' },
     ],
   };
 }

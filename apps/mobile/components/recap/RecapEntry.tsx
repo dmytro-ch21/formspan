@@ -26,6 +26,8 @@ import {
 } from '@/lib/recapStore';
 import { useAuthToken } from '@/lib/useAuthToken';
 
+const RECHECK_MS = 60 * 60 * 1000;
+
 export function RecapEntry({ dismissable = false }: { dismissable?: boolean }) {
   const { userId } = useAuth();
   const getToken = useAuthToken();
@@ -46,8 +48,13 @@ export function RecapEntry({ dismissable = false }: { dismissable?: boolean }) {
       };
       // Kept answer first, then the server's.
       show()
-        .then(() => refreshRecap(userId, year, localZone(), getToken))
-        .then(show)
+        .then(async () => {
+          // These screens are focused all day; asking once an hour is enough.
+          const { fetchedAt } = await readRecap(userId, year);
+          if (fetchedAt && Date.now() - Date.parse(fetchedAt) < RECHECK_MS) return;
+          await refreshRecap(userId, year, localZone(), getToken);
+          await show();
+        })
         // A card that cannot be read is not shown; nothing else depends on it.
         .catch(() => {});
       return () => {

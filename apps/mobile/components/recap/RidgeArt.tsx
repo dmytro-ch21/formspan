@@ -14,17 +14,26 @@ import { monthShort } from '@/lib/recapStory';
 
 const LABEL: Record<RidgeSport, string> = { bjj: 'Mat', strength: 'Bar', running: 'Road' };
 const SIZE = { width: 360, rise: 260, ground: 40 };
+/** Closer than this, two month names run into each other. */
+const LABEL_GAP = 40;
 
 export function RidgeArt({
   weeks,
   markPeak = false,
   months = false,
+  silhouette = false,
+  rise = SIZE.rise,
+  ground = SIZE.ground,
 }: {
   weeks: RecapWeek[];
   markPeak?: boolean;
   months?: boolean;
+  /** One flat off-white shape, with no sports and no key. */
+  silhouette?: boolean;
+  rise?: number;
+  ground?: number;
 }) {
-  const shape = ridge(weeks, SIZE);
+  const shape = ridge(weeks, { width: SIZE.width, rise, ground });
   if (!shape) return null;
   const colors = ridgeColors(isMono);
   const present = RIDGE_LAYERS.filter((s) => weeks.some((w) => w[`${s}_min`] > 0));
@@ -32,7 +41,11 @@ export function RidgeArt({
   const firsts = shape.columns.filter(
     (c, i) => i === 0 || monthShort(c.start) !== monthShort(shape.columns[i - 1].start),
   );
-  const every = Math.ceil(firsts.length / 6);
+  const labels: typeof firsts = [];
+  for (const c of firsts) {
+    const before = labels[labels.length - 1];
+    if (!before || c.x - before.x >= LABEL_GAP) labels.push(c);
+  }
 
   return (
     // The card's sentence says all of this; the drawing is not read out.
@@ -52,19 +65,24 @@ export function RidgeArt({
         {shape.layers
           .filter((l) => present.includes(l.sport))
           .map((l) => (
-            <Polygon key={l.sport} points={svgPoints(l.points)} fill={colors[l.sport]} />
-          ))}
-        {shape.layers
-          .filter((l) => present.includes(l.sport))
-          .map((l) => (
-            <Polyline
-              key={`${l.sport}-seam`}
-              points={svgPoints(l.top)}
-              fill="none"
-              stroke={vola.bg}
-              strokeWidth={1.5}
+            <Polygon
+              key={l.sport}
+              points={svgPoints(l.points)}
+              fill={silhouette ? vola.text : colors[l.sport]}
             />
           ))}
+        {!silhouette &&
+          shape.layers
+            .filter((l) => present.includes(l.sport))
+            .map((l) => (
+              <Polyline
+                key={`${l.sport}-seam`}
+                points={svgPoints(l.top)}
+                fill="none"
+                stroke={vola.bg}
+                strokeWidth={1.5}
+              />
+            ))}
         {shape.shadows.map((face, i) => (
           <Polygon key={i} points={svgPoints(face)} fill={vola.bg} fillOpacity={0.32} />
         ))}
@@ -74,32 +92,37 @@ export function RidgeArt({
       </Svg>
       {months && (
         <View style={{ height: 18 }}>
-          {firsts
-            .filter((_, i) => i % every === 0)
-            .map((c) => (
-              <Text
-                key={c.start}
-                style={[
-                  Typography.caption,
-                  {
-                    position: 'absolute',
-                    left: `${Math.min(92, (c.x / shape.width) * 100 - 3)}%`,
-                    color: vola.textMuted,
-                  },
-                ]}
-              >
-                {monthShort(c.start)}
-              </Text>
-            ))}
+          {labels.map((c) => (
+            <Text
+              key={c.start}
+              maxFontSizeMultiplier={1.3}
+              style={[
+                Typography.meta,
+                {
+                  position: 'absolute',
+                  left: `${Math.min(92, (c.x / shape.width) * 100 - 3)}%`,
+                  color: vola.textMuted,
+                },
+              ]}
+            >
+              {monthShort(c.start)}
+            </Text>
+          ))}
         </View>
       )}
       <View
-        style={{ flexDirection: 'row', gap: Spacing.lg, justifyContent: 'center', marginTop: 8 }}
+        style={{
+          flexDirection: 'row',
+          flexWrap: 'wrap',
+          gap: Spacing.lg,
+          justifyContent: 'center',
+          marginTop: 8,
+        }}
       >
-        {present.map((s) => (
+        {(silhouette ? [] : present).map((s) => (
           <View key={s} style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
             <View style={{ width: 10, height: 10, backgroundColor: colors[s] }} />
-            <Text style={[Typography.caption, { color: vola.textMuted }]}>{LABEL[s]}</Text>
+            <Text style={[Typography.meta, { color: vola.textMuted }]}>{LABEL[s]}</Text>
           </View>
         ))}
       </View>

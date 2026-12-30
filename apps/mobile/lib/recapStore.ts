@@ -6,7 +6,7 @@
  * every row is keyed by athlete, so a second account on the same phone sees
  * nothing of the first's.
  */
-import { isNotFound } from './apiError';
+import { ApiError, isNotFound } from './apiError';
 import { apiRequest } from './apiRequest';
 import { getDb } from './db';
 import type { RecapWeek } from './recapRidge';
@@ -29,7 +29,12 @@ export type Recap = {
   totals: { sessions: number };
 };
 
-export type StoredRecap = { recap: Recap | null; dismissed: boolean };
+export type StoredRecap = {
+  recap: Recap | null;
+  dismissed: boolean;
+  /** When the server last answered, or null if it never has. */
+  fetchedAt: string | null;
+};
 
 /** The recap is about the year that has finished. */
 export function recapYear(now: Date = new Date()): number {
@@ -49,12 +54,39 @@ function parse(payload: string | null): Recap | null {
 
 export async function readRecap(userID: string, year: number): Promise<StoredRecap> {
   const db = await getDb();
-  const row = await db.getFirstAsync<{ payload: string | null; dismissed: number }>(
-    'SELECT payload, dismissed FROM recap_cache WHERE user_id = ? AND year = ?',
+  const row = await db.getFirstAsync<{
+    payload: string | null;
+    dismissed: number;
+    fetched_at: string;
+  }>(
+    'SELECT payload, dismissed, fetched_at FROM recap_cache WHERE user_id = ? AND year = ?',
     userID,
     year,
   );
-  return { recap: parse(row?.payload ?? null), dismissed: row?.dismissed === 1 };
+  return {
+    recap: parse(row?.payload ?? null),
+    dismissed: row?.dismissed === 1,
+    fetchedAt: row?.fetched_at ?? null,
+  };
+}
+
+/**
+ * Sessions from that year this phone still owes the server, so the recap may be
+ * missing them or showing an older copy. Deleted and unfinished ones are never
+ * part of a recap.
+ */
+export async function countUnsyncedForRecap(userID: string, year: number): Promise<number> {
+  const db = await getDb();
+  const row = await db.getFirstAsync<{ n: number }>(
+    `SELECT COUNT(*) AS n FROM local_sessions
+      WHERE user_id = ? AND dirty = 1 AND deleted_at IS NULL AND ended_at IS NOT NULL
+        AND sport IN ('strength', 'bjj', 'running')
+        AND julianday(started_at) >= julianday(?) AND julianday(started_at) < julianday(?)`,
+    userID,
+    new Date(year, 0, 1).toISOString(),
+    new Date(year + 1, 0, 1).toISOString(),
+  );
+  return row?.n ?? 0;
 }
 
 async function store(userID: string, year: number, payload: string | null): Promise<void> {
@@ -90,7 +122,7 @@ export async function refreshRecap(
     await store(userID, year, payload);
     return 'fresh';
   } catch (err) {
-    if (!isNotFound(err)) return 'failed';
+    if (!isNotFound(err) || (err as ApiError).code !== 'not_found') return 'failed';
     await store(userID, year, null);
     return 'none';
   }

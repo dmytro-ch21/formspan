@@ -562,6 +562,18 @@ it('re-running the source migration is not an error', async () => {
   expect(cols.filter((c) => c === 'source')).toHaveLength(1);
 });
 
+it('a device already stamped 45 gains recap_cache', async () => {
+  const db = await migratedFixture();
+  db.raw.exec('DROP TABLE recap_cache; PRAGMA user_version = 45;');
+
+  await migrate(db as never);
+
+  const cols = (db.raw.prepare('PRAGMA table_info(recap_cache)').all() as { name: string }[]).map(
+    (c) => c.name,
+  );
+  expect(cols).toEqual(['user_id', 'year', 'payload', 'dismissed', 'fetched_at']);
+});
+
 it('a device already stamped 23 gains the recipe columns', async () => {
   // Same class as `foods.source` above — a real ALTER with no `CREATE TABLE IF
   // NOT EXISTS` backstop — and the failure is quieter than that one was. A

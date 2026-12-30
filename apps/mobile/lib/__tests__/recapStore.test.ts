@@ -3,7 +3,14 @@
  * what a "no recap" answer clears, and whose row it is.
  */
 import { ApiError } from '../apiError';
-import { dismissRecap, readRecap, recapYear, refreshRecap, type Recap } from '../recapStore';
+import {
+  countUnsyncedForRecap,
+  dismissRecap,
+  readRecap,
+  recapYear,
+  refreshRecap,
+  type Recap,
+} from '../recapStore';
 import { migratedFixture, type FixtureDb } from './support/sqlite';
 
 let mockFixture: FixtureDb;
@@ -62,7 +69,7 @@ it('forgets the recap when the server says there is none', async () => {
 it('shows one athlete nothing of another’s', async () => {
   mockApi.mockResolvedValue(recap);
   await refresh('a');
-  expect(await readRecap('b', 2026)).toEqual({ recap: null, dismissed: false });
+  expect(await readRecap('b', 2026)).toEqual({ recap: null, dismissed: false, fetchedAt: null });
 });
 
 it('keeps a dismissal through later answers', async () => {
@@ -77,4 +84,43 @@ it('does not store a payload it cannot draw', async () => {
   mockApi.mockResolvedValue({ year: 2026 });
   expect(await refresh()).toBe('failed');
   expect((await readRecap('a', 2026)).recap).toBeNull();
+});
+
+it('keeps the recap when something else answers 404', async () => {
+  mockApi.mockResolvedValue(recap);
+  await refresh();
+  mockApi.mockRejectedValue(new ApiError('Application not found', 'unknown', 404));
+  expect(await refresh()).toBe('failed');
+  expect((await readRecap('a', 2026)).recap).toEqual(recap);
+});
+
+it('counts only the sessions this recap could be missing', async () => {
+  const add = (id: string, over: Record<string, unknown> = {}) => {
+    const row: Record<string, unknown> = {
+      id,
+      user_id: 'a',
+      sport: 'bjj',
+      name: 'x',
+      started_at: '2026-06-01T10:00:00.000Z',
+      ended_at: '2026-06-01T11:00:00.000Z',
+      dirty: 1,
+      updated_at: '2026-06-01T11:00:00.000Z',
+      deleted_at: null,
+      ...over,
+    };
+    const keys = Object.keys(row);
+    mockFixture.raw
+      .prepare(
+        `INSERT INTO local_sessions (${keys.join(', ')}) VALUES (${keys.map(() => '?').join(', ')})`,
+      )
+      .run(...(Object.values(row) as string[]));
+  };
+  add('counted');
+  add('synced', { dirty: 0 });
+  add('deleted', { deleted_at: '2026-06-02T00:00:00.000Z' });
+  add('unfinished', { ended_at: null });
+  add('next-year', { started_at: '2027-01-05T10:00:00.000Z' });
+  add('another-athlete', { user_id: 'b' });
+  add('not-a-recap-sport', { sport: 'mobility' });
+  expect(await countUnsyncedForRecap('a', 2026)).toBe(1);
 });

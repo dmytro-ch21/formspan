@@ -8,7 +8,15 @@
 import { useAuth } from '@clerk/clerk-expo';
 import { useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { Image, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import {
+  AccessibilityInfo,
+  Image,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  View,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { RidgeArt } from '@/components/recap/RidgeArt';
@@ -21,8 +29,13 @@ import { Typography } from '@/constants/Typography';
 import { useAccent } from '@/lib/AccentProvider';
 import { localZone } from '@/lib/history';
 import { cardSentence, storyCards, type StoryCard } from '@/lib/recapStory';
-import { readRecap, recapYear, refreshRecap, type Recap } from '@/lib/recapStore';
-import { countPendingSessions } from '@/lib/sessionStore';
+import {
+  countUnsyncedForRecap,
+  readRecap,
+  recapYear,
+  refreshRecap,
+  type Recap,
+} from '@/lib/recapStore';
 import { useAuthToken } from '@/lib/useAuthToken';
 
 export default function RecapScreen() {
@@ -38,7 +51,6 @@ export default function RecapScreen() {
   const [failed, setFailed] = useState(false);
   const [pending, setPending] = useState(0);
   const [index, setIndex] = useState(0);
-  const [width, setWidth] = useState(0);
 
   useEffect(() => {
     if (!userId) return;
@@ -48,7 +60,7 @@ export default function RecapScreen() {
       if (alive && cached.recap) setRecap(cached.recap);
       const result = await refreshRecap(userId, year, localZone(), getToken);
       const now = await readRecap(userId, year);
-      const owed = await countPendingSessions(userId);
+      const owed = await countUnsyncedForRecap(userId, year);
       if (!alive) return;
       setPending(owed);
       if (result !== 'failed' || now.recap) setRecap(now.recap);
@@ -67,6 +79,12 @@ export default function RecapScreen() {
   const back = () => setIndex(Math.max(0, at - 1));
   const next = () => setIndex(Math.min(cards.length - 1, at + 1));
 
+  // VoiceOver stays on the button that was pressed, so say what replaced the card.
+  const spoken = card ? `${cardSentence(card)} Card ${at + 1} of ${cards.length}.` : '';
+  useEffect(() => {
+    if (spoken) AccessibilityInfo.announceForAccessibility(spoken);
+  }, [spoken]);
+
   return (
     <View
       style={[
@@ -74,6 +92,8 @@ export default function RecapScreen() {
         {
           paddingTop: Platform.OS === 'ios' ? Spacing.lg : insets.top + Spacing.sm,
           paddingBottom: insets.bottom + Spacing.lg,
+          paddingLeft: insets.left + Spacing.lg,
+          paddingRight: insets.right + Spacing.lg,
         },
       ]}
       testID="recap-screen"
@@ -104,25 +124,33 @@ export default function RecapScreen() {
               />
             ))}
           </View>
-          <ScrollView
-            contentContainerStyle={styles.scroll}
-            onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
-          >
-            {/* Tap the left third to go back, anywhere else to go on. */}
-            <Pressable
-              accessible={false}
-              onPress={(e) => (e.nativeEvent.locationX < width / 3 ? back() : next())}
-              style={styles.card}
-              testID="recap-card"
-            >
+          <ScrollView contentContainerStyle={styles.scroll}>
+            <View style={styles.card}>
               <Card card={card} recap={recap!} />
-            </Pressable>
+              {/* Left third goes back, the rest goes on. Two zones laid over the
+                  card, so what was tapped on it makes no difference; VoiceOver
+                  uses the buttons below. */}
+              <View style={styles.zones}>
+                <Pressable
+                  accessible={false}
+                  onPress={back}
+                  style={styles.zoneBack}
+                  testID="recap-tap-back"
+                />
+                <Pressable
+                  accessible={false}
+                  onPress={next}
+                  style={styles.zoneNext}
+                  testID="recap-tap-next"
+                />
+              </View>
+            </View>
           </ScrollView>
           {last && pending > 0 && (
             <Text style={styles.pending} testID="recap-pending">
               {pending === 1
-                ? '1 session on this phone is not included yet.'
-                : `${pending} sessions on this phone are not included yet.`}
+                ? `1 session from ${year} on this phone hasn't synced yet.`
+                : `${pending} sessions from ${year} on this phone haven't synced yet.`}
             </Text>
           )}
           <View style={styles.footer}>
@@ -182,6 +210,12 @@ function Card({ card, recap }: { card: StoryCard; recap: Recap }) {
           weeks={recap.ridge.weeks}
           markPeak={card.kind === 'peak'}
           months={card.kind === 'peak'}
+          // The opening is the mountain's outline alone; the sports come with
+          // the next card.
+          silhouette={card.kind === 'opening'}
+          // A few weeks drawn full height reads as a wedge, not a foothill.
+          rise={recap.edition === 'trailhead' ? 120 : undefined}
+          ground={card.kind === 'poster' ? 56 : undefined}
         />
       )}
       {card.kind === 'poster' && (
@@ -199,7 +233,7 @@ function Card({ card, recap }: { card: StoryCard; recap: Recap }) {
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: vola.bg, paddingHorizontal: Spacing.lg },
+  screen: { flex: 1, backgroundColor: vola.bg },
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   lockup: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm },
   mark: { width: 22, height: 22 },
@@ -215,14 +249,23 @@ const styles = StyleSheet.create({
     alignSelf: 'center',
     justifyContent: 'center',
   },
+  zones: { ...StyleSheet.absoluteFillObject, flexDirection: 'row' },
+  zoneBack: { flex: 1 },
+  zoneNext: { flex: 2 },
   content: { gap: Spacing.md },
-  kicker: { ...Typography.eyebrow, color: vola.textMuted, textAlign: 'center' },
+  kicker: { ...Typography.meta, color: vola.textMuted, textAlign: 'center' },
   title: { ...Typography.display, color: vola.text, textAlign: 'center' },
   line: { ...Typography.body, color: vola.textMuted, textAlign: 'center' },
-  stats: { flexDirection: 'row', justifyContent: 'space-around', marginTop: Spacing.md },
+  stats: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-around',
+    gap: Spacing.md,
+    marginTop: Spacing.md,
+  },
   stat: { alignItems: 'center' },
   statValue: { ...Typography.display, color: vola.text },
-  statLabel: { ...Typography.meta, color: vola.textMuted },
+  statLabel: { ...Typography.emphasis, color: vola.textMuted },
   pending: { ...Typography.meta, color: vola.textMuted, textAlign: 'center' },
   footer: { flexDirection: 'row', gap: Spacing.md, marginTop: Spacing.sm },
   button: {
