@@ -79,8 +79,10 @@ export function RidgeArt({
       <Svg
         testID="ridge-svg"
         width="100%"
-        viewBox={`0 ${-headroom} ${shape.width} ${shape.height + headroom}`}
-        style={{ aspectRatio: shape.width / (shape.height + headroom) }}
+        // The sides too: in a long year the first and last weeks are closer to
+        // the edge than the dot is wide.
+        viewBox={`${-headroom} ${-headroom} ${shape.width + 2 * headroom} ${shape.height + headroom}`}
+        style={{ aspectRatio: (shape.width + 2 * headroom) / (shape.height + headroom) }}
       >
         <Rect
           x={0}
@@ -136,7 +138,7 @@ export function RidgeArt({
                 Typography.meta,
                 {
                   position: 'absolute',
-                  left: `${Math.min(92, (c.x / shape.width) * 100 - 3)}%`,
+                  left: `${Math.min(92, ((c.x + headroom) / (shape.width + 2 * headroom)) * 100 - 3)}%`,
                   color: vola.textMuted,
                 },
               ]}

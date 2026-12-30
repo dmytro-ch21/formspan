@@ -31,7 +31,7 @@ import { Radius, Spacing } from '@/constants/Spacing';
 import { Typography } from '@/constants/Typography';
 import { useAccent } from '@/lib/AccentProvider';
 import { localZone } from '@/lib/history';
-import { readPref, writePref } from '@/lib/prefs';
+import { PREF_RECAP_NUMBERS, readPref, writePref } from '@/lib/prefs';
 import { cardSentence, storyCards } from '@/lib/recapStory';
 import {
   countUnsyncedForRecap,
@@ -92,9 +92,10 @@ export default function RecapScreen() {
   useEffect(() => {
     if (!userId) return;
     let alive = true;
-    readPref(userId, NUMBERS_PREF)
+    readPref(userId, PREF_RECAP_NUMBERS)
       .then((v) => alive && setNumbers(v !== '0'))
-      .catch(() => alive && setNumbers(true));
+      // Unreadable counts as off: an image must never carry numbers they hid.
+      .catch(() => alive && setNumbers(false));
     return () => {
       alive = false;
     };
@@ -102,7 +103,7 @@ export default function RecapScreen() {
   const toggleNumbers = () => {
     const next = numbers === false;
     setNumbers(next);
-    if (userId) writePref(userId, NUMBERS_PREF, next ? '1' : '0').catch(() => {});
+    if (userId) writePref(userId, PREF_RECAP_NUMBERS, next ? '1' : '0').catch(() => {});
   };
 
   const exportRef = useRef<ViewInstance>(null);
@@ -117,7 +118,11 @@ export default function RecapScreen() {
       dialogTitle: 'Share your year',
     });
     // A dismissed share sheet stays quiet.
-    if (!result.ok && result.reason !== 'failed') setShareError({ at, message: result.message });
+    if (!result.ok && result.reason !== 'failed') {
+      setShareError({ at, message: result.message });
+      // The alert role alone does not make VoiceOver speak it.
+      AccessibilityInfo.announceForAccessibility(result.message);
+    }
     setSharing(false);
   };
 
@@ -303,7 +308,6 @@ export default function RecapScreen() {
   );
 }
 
-const NUMBERS_PREF = 'recap_numbers';
 const STORY_HEIGHT_PX = 1920;
 
 const styles = StyleSheet.create({

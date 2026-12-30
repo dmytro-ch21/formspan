@@ -24,7 +24,7 @@ export const RecapExportCard = forwardRef<
 >(function RecapExportCard({ card, recap, year }, ref) {
   return (
     <View ref={ref} style={styles.frame} collapsable={false} testID="recap-export">
-      <View style={styles.safe}>
+      <View style={styles.safe} testID="recap-export-safe">
         <View style={styles.lockup}>
           <Image source={require('@/assets/images/vola-mark.png')} style={styles.mark} />
           <Text allowFontScaling={false} style={styles.lockupText}>

@@ -233,7 +233,7 @@ function spokenWeights(text: string, units: UnitSystem): string {
 export function cardSentence(card: StoryCard): string {
   const parts = [card.kicker, card.title, card.line];
   if (card.kind === 'iron' && card.total) parts.push(card.total);
-  if (card.kind === 'poster') parts.push(card.stats.map((s) => `${s.value} ${s.label}`).join(', '));
+  if (card.kind === 'poster' && card.stats.length > 0) parts.push(card.stats.map((s) => `${s.value} ${s.label}`).join(', '));
   const sentence = parts.map((p) => p.replace(/\.$/, '')).join('. ') + '.';
   return card.kind === 'iron' ? spokenWeights(sentence, card.units) : sentence;
 }

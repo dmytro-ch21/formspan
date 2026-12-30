@@ -531,3 +531,6 @@ export const PREF_HR_MONITOR = 'hr_monitor';
  * device inheriting "on" would claim an alert it has no permission to send.
  */
 export const PREF_REST_LOCK_ALERT = 'rest_lock_alert';
+
+/** `'0'` hides the numbers on the year recap's poster and its shared image. */
+export const PREF_RECAP_NUMBERS = 'recap_numbers';

@@ -15,4 +15,5 @@ card's dot cut in half, on screen too, because the biggest week reaches the top
 of the drawing; the mountain now leaves room above a dot.
 
 Gaps: nobody has posted one from a real iPhone to Instagram or WhatsApp (also
-the open spike, N589). iPad's share popover anchor is not set.
+the open spike, N589). On iPad the popover is anchored by `expo-sharing`'s own
+default; it has not been run there.

@@ -41,9 +41,11 @@ jest.mock('@/lib/useUnits', () => ({ useUnits: () => mockUnits }));
 const mockShare = jest.fn(async (..._a: unknown[]) => ({ ok: true }) as unknown);
 jest.mock('@/lib/shareCard', () => ({ shareCard: (...a: unknown[]) => mockShare(...a) }));
 let mockPref: string | null = null;
+let mockReadPref = async () => mockPref;
 const mockWritePref = jest.fn(async (..._a: unknown[]) => {});
 jest.mock('@/lib/prefs', () => ({
-  readPref: async () => mockPref,
+  PREF_RECAP_NUMBERS: 'recap_numbers',
+  readPref: () => mockReadPref(),
   writePref: (...a: unknown[]) => mockWritePref(...a),
 }));
 const mockBack = jest.fn();
@@ -64,6 +66,7 @@ beforeEach(() => {
   mockStored = { recap, dismissed: false, fetchedAt: null };
   mockUnits = { units: 'metric', unitsReady: true };
   mockPref = null;
+  mockReadPref = async () => mockPref;
 });
 
 it('walks forward and back, naming the mountain only at the end', async () => {
@@ -300,7 +303,46 @@ it('leaves room above the biggest week for the whole of its dot', async () => {
   await render(<RecapScreen />);
   await waitFor(() => screen.getByTestId('recap-next'));
   await next();
-  const top = inCard().getByTestId('ridge-svg', hidden).props.minY;
+  const view = inCard().getByTestId('ridge-svg', hidden).props;
   const dot = drawn('ridge-mark')!.props;
-  expect(Number(dot.cy) - Number(dot.r)).toBeGreaterThanOrEqual(top);
+  expect(Number(dot.cy) - Number(dot.r)).toBeGreaterThanOrEqual(view.minY);
+  // Half a column from the edge in a full year is less than the dot's radius.
+  expect(180 / 52 - Number(dot.r)).toBeGreaterThanOrEqual(view.minX);
+});
+
+it.each([
+  ['is still being read', () => new Promise<string | null>(() => {})],
+  ['cannot be read', () => Promise.reject(new Error('disk'))],
+])('never shows numbers it may have been told to hide while the choice %s', async (_, read) => {
+  mockReadPref = read as () => Promise<string | null>;
+  await render(<RecapScreen />);
+  await toPoster();
+  await fireEvent.press(screen.getByTestId('recap-share'));
+  const shared = mockShare.mock.calls.length > 0;
+  // Either nothing was shared yet, or what was shared has no numbers.
+  expect(shared && image().queryByText('sessions', hidden) !== null).toBe(false);
+});
+
+it('keeps every word of every image in the safe area, at a fixed size', async () => {
+  mockStored = { recap: facts, dismissed: false, fetchedAt: null };
+  await render(<RecapScreen />);
+  await waitFor(() => screen.getByTestId('recap-next'));
+  for (;;) {
+    const safe = StyleSheet.flatten(image().getByTestId('recap-export-safe', hidden).props.style);
+    expect([safe.top, safe.top + safe.height]).toEqual([96, 510]);
+    for (const text of image().getAllByText(/\S/, hidden)) {
+      expect(text.props.allowFontScaling).toBe(false);
+    }
+    if (!screen.queryByTestId('recap-next')) break;
+    await next();
+  }
+});
+
+it('says nothing about numbers that are switched off', async () => {
+  mockPref = '0';
+  await render(<RecapScreen />);
+  await toPoster();
+  expect(inCard().getByLabelText(/Your mountain/).props.accessibilityLabel).toMatch(/2026\.$/);
+  expect(inCard().getByLabelText(/Your mountain/).props.accessibilityLabel).not.toContain('..');
+  expect(inCard().getByLabelText(/Your mountain/).props.accessibilityLabel).not.toContain('. .');
 });
