@@ -41,11 +41,14 @@
 package objectstore
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
 	"net/url"
 	"sort"
 	"strings"
@@ -158,6 +161,41 @@ func (s *Store) PresignGet(key string, expires time.Duration, now time.Time) (st
 		return "", ErrNotConfigured
 	}
 	return s.presign("GET", key, "", expires, now)
+}
+
+// Delete removes one object, server-side. A missing object is success. Errors
+// never carry the signed URL, so they are safe to log.
+func (s *Store) Delete(ctx context.Context, key string) error {
+	signed, err := s.PresignDelete(key, time.Minute, time.Now())
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, signed, nil)
+	if err != nil {
+		return errors.New("objectstore: could not build the delete request")
+	}
+	res, err := (&http.Client{Timeout: 15 * time.Second}).Do(req)
+	if err != nil {
+		var withURL *url.Error
+		if errors.As(err, &withURL) {
+			err = withURL.Err
+		}
+		return fmt.Errorf("objectstore: delete: %w", err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode == http.StatusNotFound {
+		// A missing object is normally 204; a missing bucket is a 404 that
+		// must not read as "deleted".
+		body, _ := io.ReadAll(io.LimitReader(res.Body, 4096))
+		if strings.Contains(string(body), "NoSuchBucket") {
+			return errors.New("objectstore: delete: no such bucket")
+		}
+		return nil
+	}
+	if res.StatusCode >= 300 {
+		return fmt.Errorf("objectstore: delete returned %d", res.StatusCode)
+	}
+	return nil
 }
 
 /*

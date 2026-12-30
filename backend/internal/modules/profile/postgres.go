@@ -39,8 +39,9 @@ func (r *PostgresRepository) GetByUsername(ctx context.Context, username string)
 	var userID string
 	var hasAvatar bool
 	err := r.pool.QueryRow(ctx, `
-		SELECT user_id, username, display_name, has_avatar FROM profiles
-		WHERE lower(username) = lower($1)`, username).
+		SELECT user_id, username, display_name, has_avatar FROM profiles p
+		WHERE lower(username) = lower($1)
+		  AND NOT EXISTS (SELECT 1 FROM account_deletions d WHERE d.user_id = p.user_id)`, username).
 		Scan(&userID, &p.Username, &p.DisplayName, &hasAvatar)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {

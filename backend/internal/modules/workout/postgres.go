@@ -68,7 +68,12 @@ func scanWorkout(row scannable) (*Workout, error) {
 // see your own workouts and anything public. Written once and reused by both
 // List and Get so the two can't drift apart — a Get that's more permissive
 // than its List is a classic way to leak rows.
-const visibleTo = `(owner_user_id = $1 OR visibility = 'public')`
+//
+// publicArm also hides what an account waiting to be deleted had published
+// (N600).
+const publicArm = `visibility = 'public' AND NOT EXISTS (SELECT 1 FROM account_deletions d WHERE d.user_id = owner_user_id)`
+
+const visibleTo = `(owner_user_id = $1 OR (` + publicArm + `))`
 
 // maxWorkouts bounds the visible workout list.
 //
@@ -116,7 +121,7 @@ func (r *PostgresRepository) List(ctx context.Context, userID string, f Filter) 
 	case f.Mine && !f.Public:
 		where = append(where, `owner_user_id = $1`)
 	case f.Public && !f.Mine:
-		where = append(where, `(owner_user_id IS DISTINCT FROM $1 AND visibility = 'public')`)
+		where = append(where, `(owner_user_id IS DISTINCT FROM $1 AND `+publicArm+`)`)
 	}
 	if f.Sport != "" {
 		args = append(args, f.Sport)

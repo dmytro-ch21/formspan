@@ -19,6 +19,7 @@ import (
 	_ "time/tzdata"
 
 	"github.com/dmytro-ch21/vola/backend/internal/modules/accomplishment"
+	"github.com/dmytro-ch21/vola/backend/internal/modules/account"
 	"github.com/dmytro-ch21/vola/backend/internal/modules/activity"
 	"github.com/dmytro-ch21/vola/backend/internal/modules/biometric"
 	"github.com/dmytro-ch21/vola/backend/internal/modules/bjj"
@@ -334,6 +335,8 @@ func main() {
 	featureFlagHandler := featureflag.NewHandler(featureFlagRepo)
 	recapHandler := recap.NewHandler(recap.NewPostgresRepository(pool), featureFlagRepo)
 	recapReleaseHandler := recap.NewReleaseHandler(featureFlagRepo)
+	accountRepo := account.NewPostgresRepository(pool)
+	accountHandler := account.NewHandler(accountRepo)
 	activityHandler := activity.NewHandler(activity.NewPostgresRepository(pool))
 	exerciseRepo := exercise.NewPostgresRepository(pool)
 	exerciseHandler := exercise.NewHandler(exerciseRepo, os.Getenv("MEDIA_BASE_URL"))
@@ -585,7 +588,7 @@ func main() {
 	// safe to retry.
 	mux.Handle("PUT /v1/body/checkins/{date}", verifier.RequireAuth(http.HandlerFunc(bodyHandler.SaveCheckin)))
 	mux.Handle("DELETE /v1/body/checkins/{date}", verifier.RequireAuth(http.HandlerFunc(bodyHandler.DeleteCheckin)))
-	mux.Handle("POST /v1/body/checkins/{date}/photo", verifier.RequireAuth(http.HandlerFunc(bodyHandler.PhotoUploadURL)))
+	mux.Handle("POST /v1/body/checkins/{date}/photo", verifier.RequireAuth(accountHandler.RefuseWhilePending(http.HandlerFunc(bodyHandler.PhotoUploadURL))))
 	mux.Handle("GET /v1/body/phases", verifier.RequireAuth(http.HandlerFunc(bodyHandler.ListPhases)))
 	mux.Handle("POST /v1/body/phases", verifier.RequireAuth(http.HandlerFunc(bodyHandler.CreatePhase)))
 	mux.Handle("POST /v1/body/phases/{id}/end", verifier.RequireAuth(http.HandlerFunc(bodyHandler.EndPhase)))
@@ -668,7 +671,7 @@ func main() {
 	mux.Handle("POST /v1/bjj/promotions", verifier.RequireAuth(http.HandlerFunc(bjjHandler.CreatePromotion)))
 	mux.Handle("PATCH /v1/bjj/promotions/{promotionID}", verifier.RequireAuth(http.HandlerFunc(bjjHandler.UpdatePromotion)))
 	mux.Handle("DELETE /v1/bjj/promotions/{promotionID}", verifier.RequireAuth(http.HandlerFunc(bjjHandler.DeletePromotion)))
-	mux.Handle("POST /v1/bjj/promotions/{promotionID}/photo", verifier.RequireAuth(http.HandlerFunc(bjjHandler.PhotoUploadURL)))
+	mux.Handle("POST /v1/bjj/promotions/{promotionID}/photo", verifier.RequireAuth(accountHandler.RefuseWhilePending(http.HandlerFunc(bjjHandler.PhotoUploadURL))))
 	// The BJJ half of a session. The session itself is created through
 	// POST /v1/sessions like any other sport — these only carry what a mat
 	// session has and a barbell session does not, exactly as
@@ -877,6 +880,9 @@ func main() {
 	mux.Handle("GET /v1/shares/sent", verifier.RequireAuth(http.HandlerFunc(shareHandler.Sent)))
 	mux.Handle("POST /v1/shares/{id}/accept", verifier.RequireAuth(http.HandlerFunc(shareHandler.Accept)))
 	mux.Handle("DELETE /v1/shares/{id}", verifier.RequireAuth(http.HandlerFunc(shareHandler.Delete)))
+	mux.Handle("GET /v1/account/deletion", verifier.RequireAuth(http.HandlerFunc(accountHandler.Get)))
+	mux.Handle("POST /v1/account/deletion", verifier.RequireAuth(http.HandlerFunc(accountHandler.Request)))
+	mux.Handle("DELETE /v1/account/deletion", verifier.RequireAuth(http.HandlerFunc(accountHandler.Cancel)))
 	mux.Handle("GET /v1/profile", verifier.RequireAuth(http.HandlerFunc(profileHandler.Get)))
 	mux.Handle("POST /v1/profile", verifier.RequireAuth(http.HandlerFunc(profileHandler.Create)))
 	mux.Handle("PATCH /v1/profile", verifier.RequireAuth(http.HandlerFunc(profileHandler.Update)))
@@ -892,7 +898,7 @@ func main() {
 	// N12: upload/replace and remove are the same endpoint pair either way —
 	// the avatar's object key is deterministic per user, so "replace" is just
 	// "upload" a second time.
-	mux.Handle("POST /v1/profile/avatar", verifier.RequireAuth(http.HandlerFunc(profileHandler.UploadAvatar)))
+	mux.Handle("POST /v1/profile/avatar", verifier.RequireAuth(accountHandler.RefuseWhilePending(http.HandlerFunc(profileHandler.UploadAvatar))))
 	mux.Handle("DELETE /v1/profile/avatar", verifier.RequireAuth(http.HandlerFunc(profileHandler.RemoveAvatar)))
 	mux.Handle("GET /v1/exercises", verifier.RequireAuth(http.HandlerFunc(exerciseHandler.List)))
 	mux.Handle("GET /v1/exercises/{exerciseID}", verifier.RequireAuth(http.HandlerFunc(exerciseHandler.Get)))
@@ -1047,6 +1053,17 @@ func main() {
 	// having to synthesize an OS signal.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	// N600: carry out deletions whose grace period has run out.
+	var deleteStored account.DeleteObject
+	if photoStore != nil {
+		deleteStored = photoStore.Delete
+	}
+	identity := account.NewClerk(os.Getenv("CLERK_SECRET_KEY"))
+	if identity == nil {
+		logger.Error("CLERK_SECRET_KEY is not set: deleted accounts will keep their sign-in")
+	}
+	go account.NewWorker(accountRepo, identity, deleteStored, logger).Run(ctx, time.Hour)
 
 	logger.Info("api listening", "port", port, "slow_request_ms", slowRequestAfter.Milliseconds())
 	if err := runUntilShutdown(ctx, srv, ln, shutdownTimeout, logger); err != nil {

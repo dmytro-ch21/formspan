@@ -361,7 +361,8 @@ const foodCols = `
 	kcal, protein_g, carb_g, fat_g, fibre_g,
 	saturated_fat_g, sugar_g, added_sugar_g, sodium_mg, cholesterol_mg,
 	yield_servings, source, external_id, barcode,
-	(SELECT p.username FROM profiles p WHERE p.user_id = nutrition_foods.shared_by_user_id),
+	(SELECT p.username FROM profiles p WHERE p.user_id = nutrition_foods.shared_by_user_id
+		AND NOT EXISTS (SELECT 1 FROM account_deletions d WHERE d.user_id = p.user_id)),
 	shared_at,
 	created_at, updated_at`
 
