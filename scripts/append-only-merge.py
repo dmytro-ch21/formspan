@@ -926,24 +926,35 @@ def self_test() -> int:
     check("the harness recorded that failure", recorded)
     print()
 
-    # ---- 11. The real file, against the real conflicting branch ----------
-    # A synthetic fixture cannot prove anything about a 41,000-line document.
-    real = _real_append_case()
-    if real is None:
-        print("  skip  real append-only doc case: no fetched branch carries a "
-              f"two-sided change to any of {', '.join(ATTRIBUTED)}")
-    else:
-        base_t, ours_t, theirs_t, label, doc = real
-        merged, unresolved = safe_resolve(base_t, ours_t, theirs_t)
-        check(f"real {doc} vs {label} resolves", unresolved == 0)
-        check("every line of both sides survives",
-              _appended_lines(base_t, ours_t) <= set(merged.splitlines())
-              and _appended_lines(base_t, theirs_t) <= set(merged.splitlines()))
-        if doc == HISTORY:
-            # Only `history.md` has a trailing anchor to strand.
-            check("`## Open items` remains the last `## ` heading",
-                  _last_h2(merged).startswith("## Open items"),
-                  _last_h2(merged)[:60])
+    # ---- 11. H61: the frozen scenarios file and its directory ------------
+    frozen = f"# Scenarios\n\n## One\n\n- a\n\n{FROZEN_SCENARIOS_MARKER}\n"
+    check("scenarios: the frozen file passes", scenarios_problems(frozen, 1) == [],
+          str(scenarios_problems(frozen, 1)))
+    check("scenarios: a correction in place passes",
+          scenarios_problems(frozen.replace("- a", "- a, corrected"), 1) == [])
+    check("scenarios: a removed section passes",
+          scenarios_problems(frozen.replace("## One\n\n- a\n\n", ""), 1) == [])
+    check("scenarios: a section added above the pointer is caught",
+          any("merge base" in p for p in scenarios_problems(
+              frozen.replace("## One", "## New\n\n- b\n\n## One"), 1)))
+    check("scenarios: text appended below the pointer is caught, with no merge base",
+          any("below the freeze pointer" in p
+              for p in scenarios_problems(frozen + "\n- b\n", None)))
+    check("scenarios: a lost pointer is caught",
+          any("freeze pointer" in p for p in scenarios_problems("## One\n", 1)))
+
+    good_name, good_text = "2026-12-30-h61-x.md", "## Feature (H61)\n\n- a\n"
+    check("scenario file: a correct one passes", scenario_problems(good_name, good_text) == [])
+    for label, name, text, needle in (
+        ("a bad name", "recap.md", good_text, "does not match"),
+        ("an impossible date", "2026-13-01-h61-x.md", good_text, "calendar date"),
+        ("no heading", good_name, "- a\n", "does not open with"),
+        ("an open fence", good_name, good_text + "```\n", "unterminated"),
+        ("conflict markers", good_name, good_text + "<<<<<<< x\n", "conflict markers"),
+    ):
+        check(f"scenario file: {label} is caught",
+              any(needle in p for p in scenario_problems(name, text)))
+    _scenarios_merge_cleanly()
 
     print()
     if FAILURES:
@@ -1183,6 +1194,26 @@ def _entries_merge_cleanly() -> None:
                                       "--diff-filter=U").stdout)
 
 
+def _scenarios_merge_cleanly() -> None:
+    """Two branches each adding scenarios, merged as GitHub merges: no driver."""
+    a_name = f"{SCENARIO_FILES}/2026-12-30-n1-a.md"
+    b_name = f"{SCENARIO_FILES}/2026-12-30-n2-b.md"
+    with tempfile.TemporaryDirectory() as tmp:
+        repo = _Repo(tmp, "text")
+        repo.no_driver()
+        repo.write("doc.md", "## One\n", "base")
+        for branch, name in (("branch-a", a_name), ("branch-b", b_name)):
+            repo.git("checkout", "-q", "-b", branch, "main")
+            repo.write(name, f"## {branch}\n", branch)
+        repo.git("checkout", "-q", "main")
+        first = repo.git("merge", "--no-edit", "branch-a")
+        second = repo.git("merge", "--no-edit", "branch-b")
+        check("scenarios: two branches adding one merge with no rebase",
+              first.returncode == 0 and second.returncode == 0, second.stderr.strip()[:200])
+        check("scenarios: and both files survive",
+              (repo.dir / a_name).exists() and (repo.dir / b_name).exists())
+
+
 def _union_is_wrong() -> None:
     """`merge=union` on the case the driver refuses. This is the rejection."""
     same = _doc(["A", "B"], ["gap one"])
@@ -1258,66 +1289,9 @@ def _last_h2(text: str) -> str:
     return next((l for l in reversed(text.splitlines()) if l.startswith("## ")), "")
 
 
-def _appended_lines(base: str, side: str) -> set[str]:
-    """Non-blank lines present in `side` that are not in `base` at all."""
-    base_lines = set(base.splitlines())
-    return {l for l in side.splitlines() if l.strip() and l not in base_lines}
-
-
 def _git(*args: str) -> str | None:
     proc = subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True)
     return proc.stdout if proc.returncode == 0 else None
-
-
-def _real_append_case() -> tuple[str, str, str, str, str] | None:
-    """The live large-document case: `origin/main` versus another open branch.
-
-    Skips rather than fails when no second branch is fetched — a developer
-    machine or a shallow CI checkout may have neither. It is a bonus over the
-    fixtures above, which are the guarantee.
-
-    **It used to look at `history.md` only, and H58 is why it no longer can.**
-    That file is frozen: no branch will ever carry a two-sided change to it
-    again, so the case would have decayed into a permanent `skip` — slowly,
-    because branches cut BEFORE the freeze still differ on it, which is the
-    worst version of that decay. A check that can no longer succeed reads
-    exactly like one that keeps succeeding when the only thing printed either
-    way is a line nobody counts (CLAUDE.md, "a watcher pinned to a SHA").
-
-    So it now walks every `ATTRIBUTED` document and returns the first real
-    conflict it finds anywhere. In practice that is
-    `docs/testing/functional-scenarios.md`, which is still appended to by every
-    user-facing ticket and is therefore where the driver now earns its keep.
-    """
-    if _git("rev-parse", "--verify", "-q", "origin/main") is None:
-        return None
-    refs = _git("for-each-ref", "--format=%(refname)", "refs/remotes/origin")
-    if not refs:
-        return None
-    for ref in refs.split():
-        name = ref[len("refs/remotes/"):]
-        if name in ("origin/main", "origin/HEAD"):
-            continue
-        merge_base = _git("merge-base", "origin/main", name)
-        if not merge_base:
-            continue
-        mb = merge_base.strip()
-        for doc in ATTRIBUTED:
-            texts = []
-            for rev in (mb, "origin/main", name):
-                blob = _git("show", f"{rev}:{doc}")
-                if blob is None:
-                    break
-                texts.append(blob)
-            if len(texts) != 3:
-                continue
-            base_t, ours_t, theirs_t = texts
-            if base_t == ours_t or base_t == theirs_t:
-                continue  # not a two-sided change; proves nothing
-            _, conflicts = _merge_file_texts(base_t, ours_t, theirs_t)
-            if conflicts:
-                return base_t, ours_t, theirs_t, name, doc
-    return None
 
 
 # ---------------------------------------------------------------------------
@@ -1328,6 +1302,7 @@ def _real_append_case() -> tuple[str, str, str, str, str] | None:
 HISTORY = "docs/decisions/history.md"
 ENTRIES = "docs/decisions/entries"
 SCENARIOS = "docs/testing/functional-scenarios.md"
+SCENARIO_FILES = "docs/testing/scenarios"
 OPEN_ITEMS = "## Open items / known gaps as of this entry"
 
 # Every entry opens `## YYYY-MM-DD — …`. The date is what marks it as an entry
@@ -1335,15 +1310,25 @@ OPEN_ITEMS = "## Open items / known gaps as of this entry"
 # level is an entry at the wrong depth (H26).
 DATED_HEADING = re.compile(r"^(#+) \d{4}-\d{2}-\d{2}\b")
 
+# ---- H61: the same freeze for the scenarios document ----------------------
+#
+# `functional-scenarios.md` takes no new sections; they are one file each under
+# `SCENARIO_FILES`, named like history entries. Unlike `history.md` it is still
+# EDITED: a scenario that no longer matches the app is corrected or removed
+# where it is. So the check is "nothing added", not "nothing changed": no more
+# `## ` sections than at the merge base, and nothing below the pointer.
+FROZEN_SCENARIOS_MARKER = (
+    "**This file takes no new sections.** New scenarios go in "
+    "[`scenarios/`](scenarios/), one file per change."
+)
+
 # Files `.gitattributes` must route through this driver. Kept here so a rename
 # of either side fails rather than silently orphaning the attribute — the same
 # floor `check-verify-chain.py` puts on a `verify` link.
 #
-# `history.md` stays listed after the H58 freeze even though it no longer takes
-# appends. The attribute costs nothing on a file nobody appends to, and if
-# somebody does append to it anyway the driver is the behaviour we want rather
-# than the one we would have to re-derive. `SCENARIOS` is now the only document
-# the driver earns its keep on.
+# Both stay listed after their freezes (H58, H61). The attribute costs nothing
+# on a file nobody appends to, and if a branch cut before the freeze appends to
+# it anyway, the driver is the behaviour we want on its rebase.
 ATTRIBUTED = (HISTORY, SCENARIOS)
 
 # ---- H58: the freeze, and the directory that replaced the append -----------
@@ -1741,6 +1726,79 @@ def entry_problems(name: str, text: str) -> list[str]:
     return problems
 
 
+def section_count(text: str) -> int:
+    return sum(1 for l in _unfenced(text) if l.startswith("## "))
+
+
+def scenarios_problems(text: str, base_sections: int | None) -> list[str]:
+    """The frozen `functional-scenarios.md`: corrected in place, never added to."""
+    problems: list[str] = []
+    lines = _unfenced(text)
+    marker = [i for i, l in enumerate(lines) if l.strip() == FROZEN_SCENARIOS_MARKER]
+    if len(marker) != 1:
+        problems.append(
+            f"{SCENARIOS}: {len(marker)} lines carry the freeze pointer, expected 1. "
+            "It goes at the bottom."
+        )
+    elif any(l.strip() for l in text.splitlines()[marker[0] + 1:]):
+        problems.append(
+            f"{SCENARIOS}: text below the freeze pointer (line {marker[0] + 1}).\n"
+            f"    Move it to a new file in `{SCENARIO_FILES}/`."
+        )
+    if base_sections is not None and section_count(text) > base_sections:
+        problems.append(
+            f"{SCENARIOS}: {section_count(text)} `## ` sections, {base_sections} at the "
+            "merge base with origin/main.\n"
+            f"    New scenarios are a new file in `{SCENARIO_FILES}/`; appending here is "
+            "what made every two pull requests conflict."
+        )
+    return problems
+
+
+def scenario_problems(name: str, text: str) -> list[str]:
+    """The shape of ONE file under `SCENARIO_FILES`."""
+    problems: list[str] = []
+    where = f"{SCENARIO_FILES}/{name}"
+    match = ENTRY_FILENAME.match(name)
+    if match is None:
+        problems.append(f"{where}: filename does not match `YYYY-MM-DD-<ticket-id>-<slug>.md`.")
+    else:
+        try:
+            datetime.date.fromisoformat(match.group("date"))
+        except ValueError:
+            problems.append(f"{where}: `{match.group('date')}` is not a real calendar date.")
+    if unterminated_fence(text) is not None:
+        problems.append(f"{where}: unterminated code fence opened at line {unterminated_fence(text)}.")
+    lines = _unfenced(text)
+    first = next((l for l in lines if l.strip()), "")
+    if not first.startswith("## "):
+        problems.append(
+            f"{where}: does not open with a `## <feature>` heading, so its scenarios "
+            "read as part of whichever file precedes it."
+        )
+    stray = [i + 1 for i, l in enumerate(lines)
+             if l.startswith(("<" * 7, "|" * 7, "=" * 7, ">" * 7))]
+    if stray:
+        problems.append(f"{where}: conflict markers committed at line(s) "
+                        f"{', '.join(map(str, stray[:5]))}.")
+    return problems
+
+
+def scenario_directory_problems(directory: Path) -> list[str]:
+    """Every path in `SCENARIO_FILES`. An empty directory is fine."""
+    if not (directory / "README.md").is_file():
+        return [f"{SCENARIO_FILES}/README.md is missing; it says how to name a file here."]
+    problems: list[str] = []
+    for path in sorted(directory.iterdir()):
+        if path.name.startswith(".") or path.name in ENTRY_EXEMPT:
+            continue
+        if not (path.name.endswith(".md") and path.is_file()):
+            problems.append(f"{SCENARIO_FILES}/{path.name}: not a `.md` file, so nothing reads it.")
+            continue
+        problems += scenario_problems(path.name, path.read_text(encoding="utf-8"))
+    return problems
+
+
 def entries_problems(names: list[str]) -> list[str]:
     """The assertions about the DIRECTORY, as opposed to a file in it.
 
@@ -1822,8 +1880,7 @@ def check_shape() -> int:
     that did to each assertion is written out in `history_problems` and
     `entry_problems`; the summary is that three of them changed MEANING (from
     "the append landed in the right place" to "nothing appended here at all"),
-    four RELOCATED to the per-entry file, two are NEW, and exactly one was
-    dropped — see `_real_append_case`.
+    four RELOCATED to the per-entry file and two are NEW.
 
     On the frozen `docs/decisions/history.md`:
 
@@ -1894,6 +1951,15 @@ def check_shape() -> int:
         problems += entry_problems(
             name, (entries_dir / name).read_text(encoding="utf-8"))
 
+    scenarios = ROOT / SCENARIOS
+    if scenarios.exists():
+        base_scenarios = (_git("show", f"{base_ref.strip()}:{SCENARIOS}")
+                          if base_ref and base_ref.strip() else None)
+        problems += scenarios_problems(
+            scenarios.read_text(encoding="utf-8"),
+            section_count(base_scenarios) if base_scenarios is not None else None)
+    problems += scenario_directory_problems(ROOT / SCENARIO_FILES)
+
     for rel in ATTRIBUTED:
         path = ROOT / rel
         if not path.exists():
@@ -1929,8 +1995,11 @@ def check_shape() -> int:
     frozen = (f"frozen at {base_count} entries, unchanged from the merge base"
               if base_count is not None
               else "entry count NOT CHECKED (no merge base with origin/main)")
+    scenario_count = len([p for p in (ROOT / SCENARIO_FILES).glob("*.md")
+                          if p.name not in ENTRY_EXEMPT])
     print(f"append-only doc shape: {HISTORY} {frozen} and still ending with "
-          f"its gap list; {entry_count} "
+          f"its gap list; {SCENARIOS} frozen, {scenario_count} file(s) in "
+          f"{SCENARIO_FILES}/; {entry_count} "
           f"entr{'y' if entry_count == 1 else 'ies'} in {ENTRIES}/; "
           f"{len(ATTRIBUTED)} docs routed through `{DRIVER_NAME}`.")
     return 0

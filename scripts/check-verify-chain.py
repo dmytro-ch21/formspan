@@ -3,26 +3,27 @@
 
 ## The failure this prevents
 
-`verify` is one ~1,300-character line in `package.json` that every task appends
-to. Two branches touching it always conflict — and always in a way where taking
-one side looks like a correct resolution while silently deleting the other's
-link.
+A gate that stops running while `verify` still exits 0. Nothing goes red, the
+script still passes when invoked by hand, and the next person to find out is
+whoever ships the bug it existed to catch.
 
-**A dropped link is not a broken build. It is a gate that stops running while
-`verify` still exits 0.** Nothing goes red. Nothing is missing from the tree.
-The script is still there, still passing when invoked by hand. The next person
-to find out is whoever ships the bug it existed to catch.
+`verify` used to be one ~1,300-character line that every task appended to, so a
+merge could silently drop a link (it happened on N50) and any two branches
+adding a check conflicted. H61 (#1345) derives the chain from the gate names
+instead (`scripts/verify.py`), so the ways to lose a gate changed, and each has
+an assertion here:
 
-That is worse than the `README.md` merge trap it resembles: that one loses a
-sentence, this one loses a guarantee. It happened for real on N50, where `main`
-had added `check:tasks` at the front of the chain and the branch had added
-`check:telemetry-parity` in the middle — either side taken wholesale drops the
-other.
+- its script is deleted or renamed: every gate at the merge base with
+  `origin/main` must still exist, unless `RETIRED_GATES` says why;
+- the runner leaves it out: every gate must be run by it, or be excluded below;
+- `verify` stops being the runner: its body is pinned;
+- and `scripts` stays in alphabetical order, so two new checks land in
+  different places rather than both at the end.
 
 ## What it asserts
 
 Every **gate** — a script whose name starts with one of `GATE_PREFIXES` — must
-be reachable from `verify`, unless it is named in `ALLOWED_OUTSIDE` with a
+be run by `verify`, unless it is named in `ALLOWED_OUTSIDE` with a
 reason. Each allowed-outside gate must additionally be run **by CI**, so an
 exclusion cannot quietly become a gate that runs nowhere at all.
 
@@ -45,7 +46,7 @@ reasoning that produced it is seductive: `build:web` really is deliberately
 outside `verify`, so "or CI" looks like the tolerant, correct generalisation.
 It is the escape hatch that makes the check unable to fail.
 
-The exclusion list is the right shape instead: three names, each with a reason
+The exclusion list is the right shape instead: a few names, each with a reason
 somebody had to write, and each still required to run in CI.
 
 ## What it does not promise
@@ -59,14 +60,15 @@ behaviour**, and that limit is wider than it first looks:
 - It cannot know a gate is *meaningful*, only that something invokes it.
 
 What it now does catch, after review found each of these defeating the first
-version: a `#` truncating the chain, a commented-out CI step counting as CI
-coverage, a bare `node …` link that is in the chain but is not a script and so
-was protected by nothing, a renamed gate silently leaving the gate set, and a
-generator prerequisite (`routes:mobile`) being dropped from inside another gate.
+version: a `#` truncating a command, a commented-out CI step counting as CI
+coverage, a renamed gate silently leaving the gate set, and a generator
+prerequisite (`routes:mobile`) being dropped from inside another gate.
 """
 
+import importlib.util
 import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -89,11 +91,12 @@ GATE_PREFIXES = (
     "routes:",
 )
 
-# The gate count may not silently fall. Renaming a gate out of GATE_PREFIXES —
-# `check:python` to `python:syntax`, say — and dropping its link retires it
-# with nothing objecting, because the check only ever sees the gates that are
-# still named like gates. Same floor `check-tasks-integrity.py` puts on ids.
-# Raise this deliberately when a gate is genuinely retired.
+# `verify` is the runner and nothing else: no `|| true`, no filter argument.
+VERIFY_BODY = "python3 scripts/verify.py"
+
+# A gate that existed at the merge base and is deliberately gone, with why.
+RETIRED_GATES: dict[str, str] = {}
+
 WORKFLOWS = ROOT / ".github/workflows"
 
 # Jobs that produce a check run on a pull request and have NO `package.json`
@@ -135,6 +138,7 @@ CI_ONLY_JOBS: dict[str, str] = {
 # section is about, relocated into the check written to close another one.
 PARSER_CONTROL = ("Backend (Go)", "Dependency review", "Secret scan (Gitleaks)")
 
+# A backstop for when the merge base cannot be read.
 MIN_GATES = 28
 
 # A CI command shorter than this substring-matches by accident.
@@ -298,13 +302,165 @@ def pr_triggered_jobs() -> dict[str, str]:
     return found
 
 
+def gate_names(scripts: dict[str, str]) -> list[str]:
+    return sorted(n for n in scripts if n.startswith(GATE_PREFIXES))
+
+
+def coverage(scripts: dict[str, str], chain: list[str]) -> set[str]:
+    """Every script `verify` runs: the chain, and what the chain invokes."""
+    covered = set(chain)
+    for name in chain:
+        covered |= reachable_from(name, scripts)
+    return covered
+
+
+def shape_problems(scripts: dict[str, str], base: dict[str, str] | None,
+                   chain: list[str], retired: dict[str, str]) -> list[str]:
+    """What the derived chain can get wrong. Pure, so `--self-test` can break it."""
+    problems = []
+
+    if scripts.get("verify") != VERIFY_BODY:
+        problems.append(f"`verify` must be exactly `{VERIFY_BODY}`, not "
+                        f"`{scripts.get('verify', '(missing)')[:70]}`.")
+
+    names = list(scripts)
+    for earlier, later in zip(names, names[1:]):
+        if later < earlier:
+            problems.append(f"package.json scripts are not in alphabetical order: `{later}` "
+                            f"comes after `{earlier}`. Appending at the end is what makes two "
+                            "branches conflict.")
+            break
+
+    covered = coverage(scripts, chain)
+    for gate in gate_names(scripts):
+        if gate not in covered and gate not in ALLOWED_OUTSIDE:
+            problems.append(
+                f"`{gate}` is not run by `verify`. A gate that stops running is not a failing "
+                "build. Fix scripts/verify.py, or add it to ALLOWED_OUTSIDE with a reason (and "
+                "make sure CI runs it).")
+
+    for gate in gate_names(base or {}):
+        if gate not in scripts and gate not in retired:
+            problems.append(
+                f"`{gate}` was a gate at the merge base and is gone. If a merge dropped it, put "
+                "it back; if it is deliberately retired or renamed, say why in RETIRED_GATES.")
+
+    problems += [f"RETIRED_GATES names `{g}`, which still exists." for g in retired if g in scripts]
+    return problems
+
+
+# The only gates with Python in them that CI's Scripts job may leave out. It is
+# repeated from verify.py on purpose: taking a check out of CI takes two edits.
+LEFT_OUT_OF_SCRIPTS_JOB = {
+    "check:expo-compat", "check:expo-config", "check:expo-native-config",
+    "check:new-advisories", "check:test-clock",
+}
+
+
+def scripts_job_problems(scripts: dict[str, str], base: dict[str, str] | None,
+                         chain: list[str], selected: set[str], left_out: set[str]) -> list[str]:
+    """The ways a Python check can leave CI with nothing going red. Pure.
+
+    `selected` is what `verify.py --python` runs now; `base` carries what ran at
+    the merge base, as the gates whose body was plain Python there.
+    """
+    problems = [f"`{n}` was left out of CI's Scripts job. If CI really runs it elsewhere, add it to "
+                "LEFT_OUT_OF_SCRIPTS_JOB." for n in sorted(left_out - LEFT_OUT_OF_SCRIPTS_JOB)]
+    problems += [f"`{n}` runs Python but its body is not plain `python3 scripts/x.py [args]`, so "
+                 "CI's Scripts job skips it." for n in chain
+                 if "python3" in scripts[n] and n not in selected and n not in LEFT_OUT_OF_SCRIPTS_JOB]
+    for name, body in (base or {}).items():
+        plain = all(part.strip().startswith("python3 scripts/") for part in body.split("&&"))
+        if (name.startswith(GATE_PREFIXES) and plain and name in scripts
+                and name not in ALLOWED_OUTSIDE  # never in the chain; CI coverage is checked below
+                and name not in selected and name not in LEFT_OUT_OF_SCRIPTS_JOB):
+            problems.append(f"`{name}` ran as Python at the merge base and CI's Scripts job no "
+                            f"longer runs it (now: `{scripts[name][:60]}`).")
+    return sorted(set(problems))
+
+
+def verify_module():
+    spec = importlib.util.spec_from_file_location("verify", ROOT / "scripts/verify.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def merge_base_scripts() -> dict[str, str] | None:
+    """package.json's scripts at the merge base with origin/main, if readable."""
+    def git(*args: str) -> str | None:
+        done = subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True)
+        return done.stdout if done.returncode == 0 else None
+
+    base = git("merge-base", "HEAD", "origin/main")
+    text = git("show", f"{base.strip()}:package.json") if base else None
+    return json.loads(text)["scripts"] if text else None
+
+
+def runner_chain(scripts: dict[str, str]) -> list[str]:
+    return verify_module().chain(scripts, ALLOWED_OUTSIDE)
+
+
+def self_test() -> int:
+    failures = []
+
+    def expect(name: str, problems: list[str], *needles: str) -> None:
+        ok = len(problems) == len(needles) and all(n in p for n, p in zip(needles, problems))
+        if not ok:
+            failures.append(f"{name}: {problems}")
+
+    good = {"check:a": "a", "check:b": "b", "routes:m": "r",
+            "typecheck:m": "pnpm run routes:m && tsc", "verify": VERIFY_BODY}
+    chain = ["check:a", "check:b", "typecheck:m"]
+    without = {k: v for k, v in good.items() if k != "check:b"}
+    expect("a correct setup", shape_problems(good, good, chain, {}))
+    # The point of the file: each way a gate can silently stop running.
+    expect("a deleted script", shape_problems(without, good, ["check:a", "typecheck:m"], {}),
+           "`check:b` was a gate")
+    expect("a renamed script", shape_problems(
+        {"check:a": "a", "check:c": "b", **{k: good[k] for k in ("routes:m", "typecheck:m", "verify")}},
+        good, ["check:a", "check:c", "typecheck:m"], {}), "`check:b` was a gate")
+    expect("the runner skips one", shape_problems(good, good, ["check:a", "typecheck:m"], {}),
+           "`check:b` is not run")
+    expect("a prerequisite is dropped", shape_problems(
+        {**good, "typecheck:m": "tsc"}, good, chain, {}), "`routes:m` is not run")
+    expect("verify is neutered", shape_problems(
+        {**good, "verify": VERIFY_BODY + " || true"}, good, chain, {}), "must be exactly")
+    expect("appended at the end", shape_problems({**good, "check:c": "c"}, good, [*chain, "check:c"], {}),
+           "alphabetical")
+    expect("retired with a reason", shape_problems(without, good, ["check:a", "typecheck:m"], {"check:b": "why"}))
+    expect("no merge base", shape_problems(without, None, ["check:a", "typecheck:m"], {}))
+
+    # The ways a Python check can leave CI while everything else stays green.
+    py = {"check:p": "python3 scripts/p.py --self-test && python3 scripts/p.py"}
+    job = scripts_job_problems
+    expect("a Python check that runs", job(py, py, ["check:p"], {"check:p"}, set()))
+    for label, body in (("body replaced", "true"), ("body swallows failure", py["check:p"] + " || true")):
+        expect(label, job({"check:p": body}, py, ["check:p"], set(), set()),
+               *(["ran as Python"] if body == "true" else ["ran as Python", "is not plain"]))
+    expect("a new check the job cannot run", job(
+        {"check:n": "python3 scripts/n.py --mode=strict"}, py, ["check:n"], set(), set()), "is not plain")
+    expect("quietly left out", job(py, py, ["check:p"], set(), {"check:p"}),
+           "ran as Python", "is not plain", "was left out")
+
+    for failure in failures:
+        print(f"verify-chain self-test FAILED: {failure}", file=sys.stderr)
+    if not failures:
+        print("verify-chain self-test ok")
+    return 1 if failures else 0
+
+
 def main() -> int:
+    if "--self-test" in sys.argv:
+        return self_test()
     scripts: dict[str, str] = json.loads(PKG.read_text())["scripts"]
     if "verify" not in scripts:
         print("package.json has no `verify` script — see this script's docstring.", file=sys.stderr)
         return 1
 
-    covered = reachable_from("verify", scripts)
+    chain = runner_chain(scripts)
+    covered = coverage(scripts, chain)
+    base = merge_base_scripts()
     ci_text = strip_comments(CI.read_text()) if CI.exists() else ""
     # Pull requests run the slim suite, so the full backend run lives in the
     # nightly workflow; a gate run there still runs.
@@ -314,13 +470,9 @@ def main() -> int:
         print(f"{CI} is missing or empty; cannot check CI coverage.", file=sys.stderr)
         return 1
 
-    # A `#` makes the rest of a shell line a comment, so the chain stops there
-    # and exits 0 — while `script_deps` regexes over the raw string and still
-    # reports every name after it as covered. One inserted character turns
-    # twenty-six gates into five with nothing red anywhere, and it is the most
-    # plausible artifact of a hand-edit on a 1,300-character line. Categorically
-    # worse than the `|| true` case, which neuters one link rather than all of
-    # them. Found in review.
+    # A `#` makes the rest of a shell line a comment, so the command stops there
+    # and exits 0 while the words after it are still on the page. Found in
+    # review, when one character could turn twenty-six gates into five.
     commented = sorted(n for n in covered | {"verify"} if "#" in scripts.get(n, ""))
     if commented:
         print("these scripts contain a `#`, which silently truncates the rest "
@@ -331,7 +483,7 @@ def main() -> int:
               file=sys.stderr)
         return 1
 
-    gates = sorted(n for n in scripts if n.startswith(GATE_PREFIXES))
+    gates = gate_names(scripts)
     if len(gates) < MIN_GATES:
         print(
             f"only {len(gates)} gates found, expected at least {MIN_GATES}.\n"
@@ -348,13 +500,13 @@ def main() -> int:
         print("no gates found in package.json, which is never right.", file=sys.stderr)
         return 1
 
-    missing: list[str] = []
+    verify = verify_module()
+    shape = shape_problems(scripts, base, chain, RETIRED_GATES)
+    shape += scripts_job_problems(scripts, base, chain, set(verify.python_gates(scripts, chain)),
+                                  set(verify.NOT_IN_SCRIPTS_JOB))
     unrun: list[str] = []
     for gate in gates:
-        if gate in covered:
-            continue
-        if gate not in ALLOWED_OUTSIDE:
-            missing.append(gate)
+        if gate in covered or gate not in ALLOWED_OUTSIDE:
             continue
         # A gate whose CI coverage is vouched for by another gate's command
         # (see SUBSUMED_BY) is checked against THAT gate's body instead of its
@@ -379,18 +531,9 @@ def main() -> int:
         if target not in ALLOWED_OUTSIDE or target not in scripts
     )
 
-    if missing or unrun or stale:
-        if missing:
-            print("these gates are NOT in the `verify` chain:\n", file=sys.stderr)
-            for gate in missing:
-                print(f"  {gate}  ->  {scripts[gate][:70]}", file=sys.stderr)
-            print(
-                "\nA gate missing from the chain is not a failing build — it is a "
-                "check that silently stopped running, while `verify` still exits 0."
-                "\nAdd it to `verify`, or add it to ALLOWED_OUTSIDE with a reason "
-                "(and make sure CI runs it).",
-                file=sys.stderr,
-            )
+    if shape or unrun or stale:
+        for problem in shape:
+            print(problem, file=sys.stderr)
         if unrun:
             print("\nthese gates are excluded from `verify` but CI does not run them "
                   "either:\n", file=sys.stderr)
@@ -455,7 +598,7 @@ def main() -> int:
             "and are not declared CI-only:\n\n  "
             + "\n  ".join(f"{n}  <- {jobs[n]}" for n in undeclared)
             + "\n\nA green local `verify` does not cover them, and nothing says so. "
-            "Either give the gate a package.json equivalent in the `verify` chain, "
+            "Either give the gate a package.json script that `verify` runs, "
             "or add it to CI_ONLY_JOBS with the reason it cannot have one.",
             file=sys.stderr,
         )
@@ -477,9 +620,10 @@ def main() -> int:
 
     outside = sorted(g for g in gates if g not in covered)
     print(
-        f"verify chain ok — {len(gates)} gates, {len(gates) - len(outside)} in the chain, "
+        f"verify chain ok — {len(gates)} gates, {len(gates) - len(outside)} run by verify, "
         f"{len(outside)} excluded and run by CI"
         + (f" ({', '.join(outside)})" if outside else "")
+        + ("" if base is not None else "; retired gates NOT CHECKED (no merge base with origin/main)")
     )
     return 0
 

@@ -8,11 +8,14 @@ CI runs a slim suite on every pull request (scripts/bat.py) and everything
 nightly, so this is the fast local pass and not the gate. Two rules keep it from skipping something silently:
 
 - a changed file no rule knows about runs the full `verify`;
-- `--self-test` fails if a link in `verify` has no rule here.
+- a gate with no rule here runs on every change. A rule is how a gate earns the
+  right to be skipped, so adding one is optional and adding a gate is not an
+  edit to this file.
 
 Exit 0 everything that ran passed, 1 something failed.
 """
 
+import importlib.util
 import json
 import os
 import pathlib
@@ -26,17 +29,19 @@ CONTRACTS, DOCS, BRAND = "contracts/", "docs/", "assets/brand/"
 APPS = (MOBILE, WEB, ADMIN)
 
 # A change to any of these can affect anything.
-EVERYTHING = ("package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", ".github/", "packages/", ".vola-agent/")
+EVERYTHING = ("package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", ".github/", "packages/", ".vola-agent/",
+              "scripts/verify.py")
 # Files no check reads.
 NOTHING = ("README.md", "CLAUDE.md", ".claude/", ".gitignore", "railway/", "tests/")
 
-# link in `verify` -> path prefixes that trigger it. A check's own script always
+# gate in `verify` -> path prefixes that trigger it. A check's own script always
 # triggers it too. An empty tuple means only that.
 RULES = {
     "check:tasks": ("docs/TASKS.md",),
     "check:doc-merge": (DOCS,),
     "check:verify-chain": (),
     "check:verify-affected": (),
+    "check:verify-runner": (),
     "check:bat": ("apps/mobile/lib/__tests__/",),
     "check:ci-detector": (),
     "check:pr-work": (),
@@ -110,7 +115,10 @@ def scripts():
 
 
 def links():
-    return [x.strip().removeprefix("pnpm run ") for x in scripts()["verify"].split("&&")]
+    spec = importlib.util.spec_from_file_location("verify", ROOT / "scripts/verify.py")
+    verify = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(verify)
+    return verify.chain(scripts(), verify.excluded())
 
 
 def own_scripts(link):
@@ -132,8 +140,11 @@ def plan(changed):
         return None
     out = []
     for link in links():
-        triggers = RULES[link] + tuple(own_scripts(link))
-        if triggers and any(p.startswith(triggers) for p in changed):
+        if link in RULES:
+            triggers = RULES[link] + tuple(own_scripts(link))
+            if not triggers or not any(p.startswith(triggers) for p in changed):
+                continue
+        if changed:
             out.append(link)
     return out
 
@@ -236,18 +247,23 @@ def self_test():
         if not ok:
             failures.append(name)
 
-    expect("every verify link has a rule", set(links()) == set(RULES))
+    expect("every rule names a gate verify runs", set(RULES) <= set(links()))
+    unruled = [l for l in links() if l not in RULES]
     mobile = plan(["apps/mobile/app/recap.tsx"])
     expect("mobile change runs mobile tests", "test:mobile" in mobile and "typecheck:mobile" in mobile)
     expect("mobile change skips web and Go", not {"test:web", "test:engine", "vet:api"} & set(mobile))
     api = plan(["backend/internal/modules/recap/recap.go"])
     expect("backend change vets and contract-tests", {"vet:api", "test:contract"} <= set(api))
     expect("backend change skips web and engine", not {"test:web", "typecheck:mobile", "test:engine"} & set(api))
-    expect("docs change runs only doc checks", plan(["docs/decisions/entries/x.md"]) == ["check:doc-merge"])
+    docs = plan(["docs/decisions/entries/x.md"])
+    expect("docs change runs only doc checks", [l for l in docs if l not in unruled] == ["check:doc-merge"])
     expect("a check's own script triggers it", "check:palette" in plan(["scripts/validate_palette.mjs"]))
     expect("lockfile runs everything", plan(["pnpm-lock.yaml"]) is None)
     expect("workflow runs everything", plan([".github/workflows/ci.yml"]) is None)
     expect("an unknown file runs everything", plan(["something-new.toml"]) is None)
+    dropped = RULES.pop("check:palette")
+    expect("a gate with no rule runs", "check:palette" in plan(["docs/x.md"]))
+    RULES["check:palette"] = dropped
     expect("there are source-scanning tests", len(scanning_tests()) > 10)
 
     for name in failures:

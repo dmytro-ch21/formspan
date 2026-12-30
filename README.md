@@ -3,7 +3,7 @@
 VOLA is a unified training and nutrition platform for BJJ athletes who also strength train and track nutrition — one athlete profile and calendar connecting BJJ, strength training, and nutrition, with deterministic, explainable cross-sport recommendations.
 
 - [docs/decisions/history.md](docs/decisions/history.md) + [docs/decisions/entries/](docs/decisions/entries/) — chronological project history: what's been built, why, and what's still open. Start here if you're new to this repo. The file holds every entry up to 2026-12-29 and is frozen; everything since is one file per entry in the directory (H58). Read both at once with `cat docs/decisions/history.md docs/decisions/entries/*.md`, grep both with `grep -rn 'PATTERN' docs/decisions/history.md docs/decisions/entries/`.
-- [docs/testing/functional-scenarios.md](docs/testing/functional-scenarios.md) — recommended functional test scenarios per feature.
+- [docs/testing/scenarios/](docs/testing/scenarios/) and [docs/testing/functional-scenarios.md](docs/testing/functional-scenarios.md) — recommended functional test scenarios per feature.
 - [docs/architecture/deployment.md](docs/architecture/deployment.md) — dev/staging/production environment setup.
 - [docs/architecture/api-conventions.md](docs/architecture/api-conventions.md) — REST/OpenAPI conventions.
 - [contracts/public.openapi.yaml](contracts/public.openapi.yaml) — the wire contract.
@@ -161,13 +161,14 @@ you, either push the work or put the PR back to draft with
 
 ### Why `pnpm install` touches your git config
 
-Every PR appends an entry to `docs/decisions/history.md` — 17 of 20 commits on
-20 Aug 2026, 9 of 10 on 26 Aug — so any two open PRs used to conflict on it by
-arithmetic, and **a conflicting PR receives zero CI check runs**, which looks
-exactly like nothing failing.
+History entries (`docs/decisions/entries/`) and functional scenarios
+(`docs/testing/scenarios/`) are one file each, so two pull requests adding them
+do not conflict. The two older single files they replaced take no new entries,
+but a branch cut before the freeze may still append to them, and **a conflicting
+PR receives zero CI check runs**, which looks exactly like nothing failing.
 
-`.gitattributes` routes that file and `docs/testing/functional-scenarios.md`
-through `scripts/append-only-merge.py`, and `postinstall` registers the driver
+`.gitattributes` routes `docs/decisions/history.md` and
+`docs/testing/functional-scenarios.md` through `scripts/append-only-merge.py`, and `postinstall` registers the driver
 in `.git/config` (which is not versioned, so it cannot ship in the repo). The
 driver resolves exactly one case — both sides appended at the same anchor and
 neither changed anything — and leaves every other conflict for you, with

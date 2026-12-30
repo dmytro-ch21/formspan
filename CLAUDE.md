@@ -12,7 +12,7 @@ VOLA is a unified training and nutrition platform for BJJ athletes who also stre
 - `apps/admin/` — Next.js admin console, same Clerk instance as `apps/web`, `/content` is the only write surface. Full ownership-model and write-path detail: `docs/architecture/apps.md`.
 - `apps/mobile/lib/__tests__/` — jest (`jest-expo` preset), pure-logic + real-SQLite fixture tests, deliberately not component tests. Full test-execution mechanics (jest worker-count tuning for CI vs. local, the lint ratchet, fixture conventions): the `vola-testing` skill.
 - `tests/functional/` — Playwright functional test suite (user-authored, in progress — evolving, don't assume its current shape without checking).
-- `docs/testing/functional-scenarios.md` — recommended functional test scenarios per feature, meant to be translated into `tests/functional/` (or mobile's equivalent). A living doc, not `tests/functional/` itself — safe to update even when the test suite's own shape is uncertain.
+- `docs/testing/scenarios/` and `docs/testing/functional-scenarios.md` — recommended functional test scenarios per feature, meant to be translated into `tests/functional/` (or mobile's equivalent). New ones are one file each in `scenarios/`; the single file is frozen to additions (H61). Not `tests/functional/` itself — safe to update even when the test suite's own shape is uncertain.
 - `contracts/public.openapi.yaml` — hand-maintained OpenAPI spec (not generated).
 - `railway/*.toml` — per-service Railway config. **Only exists for services with real code behind them** — don't create a config for a service that has no binary/app yet.
 - `docs/architecture/` — current-state docs (deployment, API conventions, per-app architecture in `apps.md`). `docs/decisions/history.md` + `docs/decisions/entries/` — the project narrative, frozen file plus one-file-per-entry directory (H58).
@@ -324,11 +324,12 @@ all tests i need a slim version suite"*). `scripts/bat.py` runs the business
 acceptance tests plus what the diff reaches; the type checks, lint and builds
 are unchanged. Everything runs nightly on `main`
 (`.github/workflows/full-suite.yml`), which opens an issue when it fails. A test
-that guards data, money or privacy belongs in `bat.py`'s lists. A new link in `verify` needs a rule in
-`scripts/verify-affected.py`; `check:verify-affected` fails without one. The
-full `pnpm run verify` below stays for when you want it.
+that guards data, money or privacy belongs in `bat.py`'s lists. A check with no
+rule in `scripts/verify-affected.py` runs on every change; add a rule there only
+to let it be skipped. The full `pnpm run verify` below stays for when you want
+it.
 
-It chains every check with `&&`, which is the point. Running them as separate
+`verify` stops at the first failure, which is the point. Running them as separate
 lines has twice let a **failing typecheck scroll past and the commit happen
 anyway** — once on the test-runner PR, once on PR4a — because a newline is not
 a dependency. If you run individual checks while iterating, still run `verify`
@@ -391,17 +392,25 @@ dies because `CI=1` makes it non-interactive, so grepping the logs for
 script still reproduce it, two of the new one both pass on adjacent
 kernel-assigned ports.
 
-**If you add a check to CI, add it to `verify` too.** It already missed
-`typecheck:admin` once — an admin type error passed locally and failed in CI,
-which is the same "failing typecheck scrolled past" it exists to prevent, just
-relocated to a third app. And note `fmt:api` has to *test* gofmt's output:
-`gofmt -l` prints offenders and still exits 0, so as the chain's first link it
-could never fail.
+**A new check is one `package.json` script, and nothing else** (H61, #1345).
+Name it `check:`, `lint:`, `typecheck:`, `test:`, `fmt:`, `vet:` or `build:`
+and put it **in its alphabetical place** in `scripts`. `verify` is
+`scripts/verify.py`, which runs every script so named; a plain-Python check also
+joins CI's `Scripts (Python)` job without an edit to `ci.yml`
+(`verify.py --python`). A check that needs Node or Go still needs a step in the
+CI job that has that toolchain. **Never hand-list checks in `verify` again**:
+that one line made any two branches adding a check conflict.
+
+`check:verify-chain` fails when a gate stops running: a gate at the merge base
+with `origin/main` that is gone (retire one by naming it in `RETIRED_GATES`
+with the reason), one the runner skips, a `verify` script that is anything but
+the runner, or `scripts` out of order. A gate kept out of `verify` goes in
+`ALLOWED_OUTSIDE` there, with a reason, and CI must run it. And note `fmt:api`
+has to *test* gofmt's output: `gofmt -l` prints offenders and still exits 0.
 
 **What `check:verify-chain` covers, and what it could not see until H46
 (#1276).** It asserts that every gate declared as a `package.json` script is
-reachable from `verify` — which is a real invariant, and it is what notices a
-dropped link. What it read was `ci.yml` **and nothing else**, so three gates
+run by `verify` — which is a real invariant. What it read was `ci.yml` **and nothing else**, so three gates
 that are standalone PR-triggered workflows were structurally invisible to it:
 `Dependency review`, `Secret scan (Gitleaks)` and `Ready PRs contain work`.
 A green local `verify` therefore said less than it read.
@@ -521,11 +530,11 @@ It costs nothing when CI is healthy and it is the fix when it is not. Note the
 trap in the shape of it: a long-lived branch is *fine* until `main` happens to
 touch a line it also touches, and then it goes quiet — so the branches this
 bites are the ones that have been open longest and had the most pushed to them.
-`docs/testing/functional-scenarios.md` and `package.json`'s `verify` line are
-the files every task edits, which is why this recurs. (`docs/decisions/history.md`
-was the worst of them until H58 froze it on 2026-12-29 and moved new entries to
-one file each under `docs/decisions/entries/` — see "Keep the history log
-current". `docs/TASKS.md` was a fourth until 2026-08-20 archived it, and it was
+Files that every task appends to are why this used to recur daily.
+`docs/decisions/history.md` was the worst of them until H58 froze it and moved
+new entries to one file each under `docs/decisions/entries/`; H61 did the same
+for functional scenarios (`docs/testing/scenarios/`) and derived `verify`'s
+chain from the script names. `docs/TASKS.md` was a fourth until 2026-08-20 archived it, and it was
 the one that wedged the branch in #368. Each removal takes away one source of
 this, never the mechanism.)
 
@@ -1046,14 +1055,11 @@ the same day. Git reports it as an add/add conflict, visibly, and the fix is to
 rename one. A merge driver must **not** resolve it by concatenation: two
 entries in one file is itself a finding.
 
-**`docs/testing/functional-scenarios.md` still appends, and still conflicts.**
-It is the other document every user-facing ticket edits, the driver still
-carries it locally, and GitHub still cannot. If it starts costing what
-`history.md` cost, the same move is available; nothing here presumes it will
-not be needed. The driver's live-file self-test case now walks both attributed
-documents rather than `history.md` alone — pointed at a frozen file it would
-have decayed into a permanent silent `skip`, which is the "a watcher whose
-subject ceased to exist" shape from *Verify that a check can fail*.
+**H61 (#1345) made the same move for functional scenarios**, the other document
+every user-facing ticket appended to (30 of 60 commits): new ones are a file
+each in `docs/testing/scenarios/`. `check:doc-merge` fails on a new section in
+the old file. A branch that appended to it before the freeze conflicts once
+more; move its section into a new file.
 
 **Do not swap the driver for `merge=union`.** That is the obvious answer for an
 append-only file and it silently keeps both sides of an edit to the same line,
@@ -1069,13 +1075,14 @@ this one, and the weekly-average half is still honour-system because a local
 log cannot see other sessions' pull requests. H58 removed the dominant term,
 not the counter.
 
-`package.json`'s `verify` chain is the other file every task edits. It is one
-line, so it is not append-shaped and none of this does anything for it —
-`check-verify-chain.py` is still what notices a dropped link.
+`package.json`'s `verify` chain was the other file every task edited. It is
+derived now (H61), so a new check is one line in its alphabetical place; two
+branches conflict only if their new names are neighbours. See "A new check is
+one `package.json` script" above.
 
 ## Keep functional test scenarios current (hard rule)
 
-[docs/testing/functional-scenarios.md](docs/testing/functional-scenarios.md) is a living document, same discipline as `docs/decisions/history.md`. Whenever a new module or user-facing feature lands — a new backend endpoint, a new web route/page, a new mobile screen — **add its recommended scenarios** (happy path, edge cases & errors, and auth/security where relevant) as part of finishing that work. Don't write the actual Playwright/test code yourself unless asked — `tests/functional/` is the user's own in-progress suite; this doc is the reference list they (or a future session) translate into real tests. Skip it only for changes with no user-facing or API-surface behavior (refactors, docs, CI tweaks).
+Whenever a new module or user-facing feature lands — a new backend endpoint, a new web route/page, a new mobile screen — **add its recommended scenarios** (happy path, edge cases & errors, and auth/security where relevant) as part of finishing that work, **as a new file** `docs/testing/scenarios/YYYY-MM-DD-<ticket-id>-<slug>.md` (its README has the shape). Do not append to [docs/testing/functional-scenarios.md](docs/testing/functional-scenarios.md): it takes no new sections (H61). A scenario that no longer matches the app is corrected or deleted where it is, in either place. Don't write the actual Playwright/test code yourself unless asked — `tests/functional/` is the user's own in-progress suite; these are the reference list they (or a future session) translate into real tests. Skip it only for changes with no user-facing or API-surface behavior (refactors, docs, CI tweaks).
 
 ## Review before every PR (hard rule)
 
@@ -1411,7 +1418,7 @@ every spawn. The entries below are the ones general enough to stay here.
 - [docs/architecture/repo-identity.md](docs/architecture/repo-identity.md) — which repository and board the tooling acts on, where those names live (`.vola-agent/policy.json` → `board`), and why each remaining literal stays
 - [docs/architecture/api-conventions.md](docs/architecture/api-conventions.md) — full REST/OpenAPI conventions
 - [contracts/public.openapi.yaml](contracts/public.openapi.yaml) — the wire contract
-- [docs/testing/functional-scenarios.md](docs/testing/functional-scenarios.md) — recommended functional test scenarios per feature
+- [docs/testing/scenarios/](docs/testing/scenarios/) and [docs/testing/functional-scenarios.md](docs/testing/functional-scenarios.md) — recommended functional test scenarios per feature
 - [docs/design/motion-audit-2026-09/](docs/design/motion-audit-2026-09/) — three independent audits of the interface against `apple-design` / `improve-animations` / `find-animation-opportunities`, merged into 16 units of work. Start at `00-merged.md`; its **"Do NOT do these"** list is the part worth reading before adding motion anywhere.
 - [docs/testing/device-checks.md](docs/testing/device-checks.md) — the ranked script for what **no test can reach**: camera, microphone, keyboard, speaker, permission prompts, safe areas, a gym with no signal. Measured, not guessed — 44 of 93 mobile screens/components execute zero statements under the suite, and 0 of 40 web/admin pages have a test that renders them.
 - **The open list — GitHub Issues on the [`VOLA` board](https://github.com/users/dmytro-ch21/projects/2)**: every known gap, fix and queued feature
