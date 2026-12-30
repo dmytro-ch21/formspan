@@ -4,8 +4,8 @@
     pnpm run verify:affected              # changes since origin/main, incl. uncommitted
     pnpm run verify:affected -- --dry-run # print the plan and run nothing
 
-CI still runs everything on every pull request, so this is the fast local pass
-and not the gate. Two rules keep it from skipping something silently:
+CI runs a slim suite on every pull request (scripts/bat.py) and everything
+nightly, so this is the fast local pass and not the gate. Two rules keep it from skipping something silently:
 
 - a changed file no rule knows about runs the full `verify`;
 - `--self-test` fails if a link in `verify` has no rule here.
@@ -78,7 +78,7 @@ RULES = {
     "vet:api": (API,),
     "build:api": (API,),
     "check:govulncheck-api": ("backend/go.mod", "backend/go.sum"),
-    "test:contract": (API, CONTRACTS),
+    "test:contract": (API, CONTRACTS, "docs/design/"),
     "fmt:engine": (ENGINE,),
     "vet:engine": (ENGINE,),
     "build:engine": (ENGINE,),
@@ -90,7 +90,7 @@ RULES = {
     "check:rntl-awaits": (MOBILE,),
     "test:mobile": APPS + (API, CONTRACTS, BRAND),
     # Runs the whole mobile suite again with the clock moved, so only when the
-    # clock shim itself changes. CI runs it on every pull request.
+    # clock shim itself changes. The nightly run does it too.
     "check:test-clock": ("apps/mobile/jest.setup.js", "apps/mobile/lib/__tests__/support/"),
     "typecheck:mobile": (MOBILE,),
     "check:brand-copies": (BRAND, "apps/mobile/assets/", "apps/web/public/", "apps/web/src/app/",
@@ -154,6 +154,16 @@ def scanning_tests():
     return sorted(str(t) for t in tests if re.search(r"readFileSync|readdirSync|globSync", t.read_text()))
 
 
+def mentioning(changed, outside, tests):
+    """Tests that name a changed file from outside their own tree.
+
+    A JSON catalog, a design doc or a contract read by path is invisible to both
+    Jest's import graph and Go's package graph.
+    """
+    names = {pathlib.PurePath(p).name for p in changed if not p.startswith(outside)}
+    return [t for t in tests if names and any(n in t.read_text() for n in names)]
+
+
 def run(cmd, cwd=ROOT, env=None):
     print(f"\n$ {' '.join(cmd) if len(cmd) < 12 else ' '.join(cmd[:11]) + ' …'}", flush=True)
     return subprocess.run(cmd, cwd=cwd, env=env).returncode == 0
@@ -174,9 +184,12 @@ def mobile_tests(changed, always=()):
             print(listed.stderr)
             return False
         related = [l for l in listed.stdout.split("\n") if l.endswith((".ts", ".tsx"))]
-    tests = sorted(set(related) | set(scanning_tests()) | set(always))
+    readers = mentioning(changed, MOBILE, (ROOT / MOBILE / "lib/__tests__").glob("*.test.ts*"))
+    tests = sorted(set(related) | set(scanning_tests()) | {str(t) for t in readers} | set(always))
     print(f"mobile: {len(tests)} test files for {len(mine)} changed files")
-    return run(["npx", "jest", "--maxWorkers=3", "--runTestsByPath", *tests], cwd=ROOT / MOBILE, env=env)
+    # On CI the worker count is jest.config.js's to choose (#409).
+    workers = [] if os.environ.get("CI") else ["--maxWorkers=3"]
+    return run(["npx", "jest", *workers, "--runTestsByPath", *tests], cwd=ROOT / MOBILE, env=env)
 
 
 def affected_packages(changed):
@@ -200,15 +213,18 @@ def affected_packages(changed):
         if not more:
             break
         hit |= more
+    for test in mentioning(changed, API, (ROOT / API).rglob("*_test.go")):
+        if test.parent in dirs:
+            hit.add(dirs[test.parent])
     return hit, len(packages)
 
 
 def backend_tests(changed):
-    if not any(p.startswith(API) for p in changed):
-        return True  # only the contract changed; test:contract covers it
     hit, total = affected_packages(changed)
+    if not hit:
+        return True  # test:contract already ran what there is to run
     if not os.environ.get("TEST_DATABASE_URL"):
-        print("NOTE: TEST_DATABASE_URL is unset, so Postgres tests will SKIP. CI runs them.")
+        print("NOTE: TEST_DATABASE_URL is unset, so Postgres tests will SKIP. CI runs the ones it selects.")
     print(f"backend: {len(hit)} of {total} packages")
     return run(["go", "test", "-p", "1", "-timeout", "3m", *sorted(hit)], cwd=ROOT / API)
 
@@ -264,7 +280,7 @@ def main(argv):
         if not ok:
             failed.append(link)
             break
-    print(f"\nFAILED: {failed[0]}" if failed else "\nAffected checks passed. CI runs the rest.")
+    print(f"\nFAILED: {failed[0]}" if failed else "\nAffected checks passed. CI adds the slim suite; nightly runs the rest.")
     return 1 if failed else 0
 
 

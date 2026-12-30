@@ -91,6 +91,8 @@ jobs:
         # overrides the job default (`backend`) because the script lives at
         # the repo root and cd's into `backend` itself.
         working-directory: .
+        env:
+          BAT_BASE: ${{ github.event.before }}
         run: python3 scripts/bat.py backend
 
       # N166 (#543). REQUIRED, part of this job rather than a separate one —
@@ -130,6 +132,8 @@ jobs:
       # TEST_DATABASE_URL — they SKIP silently if that env ever moves to
       # step level, so keep it on the job.
       - name: Engine (gofmt, vet, build, test)
+        env:
+          BAT_BASE: ${{ github.event.before }}
         working-directory: engine
         run: |
           unformatted=$(gofmt -l .)
@@ -890,4 +894,6 @@ jobs:
           "
 
       - name: Test
+        env:
+          BAT_BASE: ${{ github.event.before }}
         run: python3 scripts/bat.py mobile

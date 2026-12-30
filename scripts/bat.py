@@ -53,7 +53,7 @@ BACKEND = [
 PRIVACY = (r"Other|Another|Stranger|Cross|Owner|Owned|Scoped|Unauthorized|Unauthenticated|RequiresAuth|"
            r"IDOR|Foreign|Leak|SomeoneElse|NotVisible")
 # Fewer matches than this means privacy tests were renamed away.
-MIN_PRIVACY = 100
+MIN_PRIVACY = 116
 
 
 def mobile_files():
@@ -71,7 +71,20 @@ def privacy_count():
     return sum(len(pattern.findall(p.read_text())) for p in (ROOT / "backend").rglob("*_test.go"))
 
 
+# Engine tests read these as well as engine/.
+ENGINE_READS = ("engine/", ".github/workflows/", ".vola-agent/", "package.json", "CLAUDE.md",
+                "docs/architecture/", "docs/decisions/history.md", "docs/TASKS.md",
+                "docs/testing/device-checks.md", "backend/migrations/")
+
+
 def changed():
+    # After a merge, HEAD is origin/main and there is no merge base to diff from,
+    # so a push compares with the commit that was there before.
+    if os.environ.get("GITHUB_EVENT_NAME") == "push":
+        before = os.environ.get("BAT_BASE", "")
+        if not before.strip("0"):
+            sys.exit("bat: a push with no previous commit (BAT_BASE) — cannot tell what changed")
+        return sorted(n for n in selector.git("diff", "--name-only", before, "HEAD").split("\n") if n)
     return selector.changed_files()
 
 
@@ -88,7 +101,7 @@ def backend():
     api.fail_fast_if_no_database()
     diff = changed()
     module = "github.com/dmytro-ch21/vola/backend/"
-    hit, total = selector.affected_packages(diff) if any(p.startswith("backend/") for p in diff) else (set(), None)
+    hit, _ = selector.affected_packages(diff)
     whole = sorted({p.replace("./", module) for p in BACKEND} | hit)
     print(f"BAT: {len(whole)} packages in full ({len(hit)} reached by the diff)", flush=True)
     code = api.run_all(tuple(whole))
@@ -102,10 +115,39 @@ def backend():
 
 
 def engine():
-    if not any(p.startswith(("engine/", ".github/workflows/")) for p in changed()):
+    if not any(p.startswith(ENGINE_READS) for p in changed()):
         print("engine: unchanged, tests skipped (they run nightly)")
         return 0
     return subprocess.call(["go", "test", "-timeout", "3m", "./..."], cwd=ROOT / "engine")
+
+
+def reach_failures():
+    """The ways this suite once ran less than it should have, without failing."""
+    failures = []
+    mapped = set(re.findall(r"docs/[\w./-]+\.md", (ROOT / ".vola-agent/context-map.json").read_text()))
+    failures += [f"engine tests read {p}, but a change to it skips them"
+                 for p in sorted(mapped) if not p.startswith(ENGINE_READS)]
+    before = {k: os.environ.get(k) for k in ("GITHUB_EVENT_NAME", "BAT_BASE")}
+    os.environ.update(GITHUB_EVENT_NAME="push", BAT_BASE="0" * 40)
+    try:
+        changed()
+        failures.append("a push with no previous commit reads as 'nothing changed'")
+    except SystemExit:
+        pass
+    finally:
+        for key, value in before.items():
+            os.environ.pop(key, None)
+            if value is not None:
+                os.environ[key] = value
+    for data, tree, pattern, reader in (
+        ("backend/internal/modules/exercise/exercises.json", selector.MOBILE, "lib/__tests__/*.test.ts*",
+         "swapSuggestions.test.ts"),
+        ("docs/design/bjj-belt-curriculum.md", selector.API, "**/*_test.go", "document_test.go"),
+    ):
+        found = selector.mentioning([data], tree, (ROOT / tree).glob(pattern))
+        if reader not in {t.name for t in found}:
+            failures.append(f"a change to {data} no longer reaches {reader}")
+    return failures
 
 
 def self_test():
@@ -116,8 +158,10 @@ def self_test():
         failures.append(f"only {count} privacy tests match, expected at least {MIN_PRIVACY}")
     workflow = ROOT / ".github/workflows/ci.yml"
     for mode in ("mobile", "backend", "engine"):
-        if f"scripts/bat.py {mode}" not in workflow.read_text():
+        # A commented-out or echoed mention does not run anything.
+        if not re.search(rf"^[^#\n]*scripts/bat\.py {mode}\s*$", workflow.read_text(), re.M):
             failures.append(f"ci.yml does not run `bat.py {mode}`")
+    failures += reach_failures()
     for line in failures:
         print(f"bat self-test FAILED: {line}")
     if not failures:

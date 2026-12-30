@@ -67,7 +67,8 @@ jobs:
   report:
     name: Say so when it fails
     needs: [mobile, backend]
-    if: failure()
+    # A job that hits its timeout ends "cancelled", which failure() ignores.
+    if: always() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))
     runs-on: ubuntu-latest
     permissions:
       issues: write

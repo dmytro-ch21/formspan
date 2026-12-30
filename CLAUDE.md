@@ -339,7 +339,7 @@ Deliberately not included — each is slow or needs setup, and CI covers them:
 ```bash
 pnpm run test:api:unit                                 # skips gracefully without TEST_DATABASE_URL
 pnpm run test:api:integration                          # needs TEST_DATABASE_URL — FAILS (not skips) if unset, see #546
-pnpm run test:api:all                                  # test:api:integration + fails on any unexpected skip; CI runs this one
+pnpm run test:api:all                                  # test:api:integration + fails on any unexpected skip; nightly CI runs this
 pnpm run build:web && pnpm run build:admin             # slow; CI runs both
 docker build -f backend/Dockerfile backend             # if Docker/Colima is available
 ```
