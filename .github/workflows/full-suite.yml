@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   mobile:
-    name: Every mobile test
+    name: Every app test
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -28,6 +28,8 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm run test:mobile
+      - run: pnpm run test:web
+      - run: pnpm run test:admin
       - name: Tests that depend on what day it is (clock shift)
         run: pnpm run check:test-clock
 

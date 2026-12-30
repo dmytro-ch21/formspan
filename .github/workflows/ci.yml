@@ -91,8 +91,6 @@ jobs:
         # overrides the job default (`backend`) because the script lives at
         # the repo root and cd's into `backend` itself.
         working-directory: .
-        env:
-          BAT_BASE: ${{ github.event.before }}
         run: python3 scripts/bat.py backend
 
       # N166 (#543). REQUIRED, part of this job rather than a separate one —
@@ -131,9 +129,8 @@ jobs:
       # runstate tests use this job's Postgres via the job-level
       # TEST_DATABASE_URL — they SKIP silently if that env ever moves to
       # step level, so keep it on the job.
-      - name: Engine (gofmt, vet, build, test)
-        env:
-          BAT_BASE: ${{ github.event.before }}
+      # Its tests run nightly, with the rest of the full suite.
+      - name: Engine (gofmt, vet, build)
         working-directory: engine
         run: |
           unformatted=$(gofmt -l .)
@@ -144,7 +141,6 @@ jobs:
           fi
           go vet ./...
           go build ./...
-          python3 ../scripts/bat.py engine
 
       # Same tool, same pin, same threshold reasoning as the backend's step
       # above — engine/ is a second, separate Go module with its own go.sum
@@ -292,9 +288,6 @@ jobs:
       - name: Typecheck
         run: pnpm run typecheck:web
 
-      - name: Test
-        run: pnpm run test:web
-
       - name: Build
         # N165/#542: apps/web now throws at build time in a non-development
         # environment with no NEXT_PUBLIC_API_URL set (by design — this is
@@ -329,9 +322,6 @@ jobs:
 
       - name: Typecheck
         run: pnpm run typecheck:admin
-
-      - name: Test
-        run: pnpm run test:admin
 
       # apps/web and apps/admin hold deliberate copies of the brand components.
       # A comment saying "change both" held for exactly one commit, so the
@@ -587,6 +577,4 @@ jobs:
           "
 
       - name: Test
-        env:
-          BAT_BASE: ${{ github.event.before }}
         run: python3 scripts/bat.py mobile

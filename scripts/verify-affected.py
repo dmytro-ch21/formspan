@@ -42,7 +42,7 @@ RULES = {
     "check:verify-chain": (),
     "check:verify-affected": (),
     "check:verify-runner": (),
-    "check:bat": ("apps/mobile/lib/__tests__/",),
+    "check:bat": ("apps/mobile/lib/__tests__/", "backend/"),
     "check:ci-detector": (),
     "check:pr-work": (),
     "check:evidence-latch": (),

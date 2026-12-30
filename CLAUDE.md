@@ -319,15 +319,15 @@ reach your files (plus the ones that scan source from disk), and only the Go
 packages that import what you touched. A file it has no rule for, a lockfile or
 a workflow runs the whole chain.
 
-**CI runs a slim suite, not everything** (the same day: *"i dont want ci to run
-all tests i need a slim version suite"*). `scripts/bat.py` runs the business
-acceptance tests plus what the diff reaches; the type checks, lint and builds
-are unchanged. Everything runs nightly on `main`
-(`.github/workflows/full-suite.yml`), which opens an issue when it fails. A test
-that guards data, money or privacy belongs in `bat.py`'s lists. A check with no
-rule in `scripts/verify-affected.py` runs on every change; add a rule there only
-to let it be skipped. The full `pnpm run verify` below stays for when you want
-it.
+**A pull request runs at most 100 tests** (2026-12-30, the user: *"lets drill
+down to 100 max most important"*). `scripts/bat.py` lists them by name and fails
+if one is renamed, removed or skipped, or if the list passes 100; type checks,
+lint and builds are unchanged. Everything else, including web, admin and engine
+tests, runs nightly on `main` (`.github/workflows/full-suite.yml`), which opens
+an issue when it fails. So a break outside the list merges and shows up the next
+morning. A check with no rule in `scripts/verify-affected.py` runs on every
+change; add a rule there only to let it be skipped. The full `pnpm run verify`
+below stays for when you want it.
 
 `verify` stops at the first failure, which is the point. Running them as separate
 lines has twice let a **failing typecheck scroll past and the commit happen
