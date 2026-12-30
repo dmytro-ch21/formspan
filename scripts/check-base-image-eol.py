@@ -412,15 +412,25 @@ def self_test() -> int:
     # gates that cannot fail.
     if os.environ.get("_EOL_SELFTEST_CHILD") != "1":
         env = {**os.environ, "_EOL_SELFTEST_CHILD": "1"}
-        me = str(Path(__file__).resolve())
 
         def exit_code(args: list[str], body: str | None = None) -> int:
             with tempfile.TemporaryDirectory() as d:
+                # A COPY of this script beside a table of its own. The process
+                # judges against today's real date, so the vendored table would
+                # age the "supported" case into a failure (3.24: April 2028)
+                # with no commit anywhere near it, and keep failing after the
+                # base had been bumped. These two dates do not age.
+                me = Path(d) / "scripts" / Path(__file__).name
+                me.parent.mkdir()
+                me.write_bytes(Path(__file__).read_bytes())
+                (me.parent / TABLE_PATH.name).write_text(
+                    json.dumps({"branches": {"3.20": "2000-01-01", "3.24": "9999-01-01"}}),
+                    encoding="utf-8")
                 target = Path(d) / "report.json"
                 if body is not None:
                     target.write_text(body, encoding="utf-8")
                 argv = [a.replace("@REPORT@", str(target)) for a in args]
-                return subprocess.run([sys.executable, me, *argv], env=env,
+                return subprocess.run([sys.executable, str(me), *argv], env=env,
                                       capture_output=True, text=True, timeout=120).returncode
 
         live = json.dumps(_report(name="3.24.4"))
