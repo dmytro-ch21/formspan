@@ -1,176 +1,370 @@
 #!/usr/bin/env python3
-"""BAT: the business acceptance tests CI runs on every pull request.
+"""The tests a pull request runs: the hundred that matter most, and no others (H62).
 
-    python3 scripts/bat.py mobile      # these files, plus what the diff reaches
+    python3 scripts/bat.py mobile
     python3 scripts/bat.py backend     # needs TEST_DATABASE_URL
-    python3 scripts/bat.py engine      # engine tests, only if engine/ changed
     python3 scripts/bat.py --self-test
 
-Real code against real SQLite on the phone and real Postgres on the server, no
-screen driving. What is not here runs when the diff reaches it, and everything
-runs nightly (.github/workflows/full-suite.yml). Add a test here when it guards
-something an athlete would lose data, money or privacy over.
+They guard sign-in while offline, a workout logged offline reaching the server
+once, history and volume, suggested reps, food and sharing, heart rate, one
+athlete never reading another's data, and the API matching its contract.
 
-A test listed here that no longer exists fails `--self-test`, so the suite
-cannot shrink without anyone noticing.
+Everything else — the rest of the phone and server tests, web, admin and engine
+— runs nightly (.github/workflows/full-suite.yml). To add a test here, take one
+out or stay under CAP.
 """
 
-import importlib.util
+import json
 import os
 import pathlib
 import re
 import subprocess
 import sys
+import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+CAP = 100
+MODULE = "github.com/dmytro-ch21/vola/backend/internal/"
 
-
-def load(name):
-    spec = importlib.util.spec_from_file_location(name.replace("-", "_"), ROOT / "scripts" / f"{name}.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-selector = load("verify-affected")
-
-# What each group protects, in the words of the athlete.
 MOBILE = {
-    "offline never signs you out": ["session", "authResume", "useAuthToken"],
-    "a workout logged offline syncs once": ["sync", "sessionsPendingPartition", "blockedRows", "cacheRace", "schema"],
-    "a finished session is right": ["sessionSummary", "sessionBodyweight", "startSession", "historyBackfill"],
-    "food: add, scan, portions, sharing": ["foodLog", "barcodeApi", "foodQuantity", "shareAcceptAll", "shareInbox"],
-    "heart rate from the watch": ["biometricSync", "healthkit", "healthkitSync"],
-    "the year recap and navigation": ["recapStore", "recapStory", "routes", "tabBar"],
+    'session': [
+        'keeps serving a token that is expiring but still valid',
+        'also survives Clerk throwing rather than returning null',
+        'reports OfflineError when there is no usable token at all',
+        'never claims the athlete is signed out',
+        "refuses athlete A's cached token for athlete B",
+        'uses a stored token without asking Clerk at all',
+    ],
+    'authResume': [
+        'a momentary false right after resume is held, not confirmed, and clears if it self-corrects',
+        'a false reading that outlasts the resume window IS confirmed — a genuine sign-out discovered on resume still redirects',
+    ],
+    'sync': [
+        'coalesces a burst into the run in flight plus one',
+        'reports offline only when the sync could not reach the server',
+        'retries a transient failure',
+        'does NOT retry a permanent rejection, which would grind forever',
+    ],
+    'blockedRows': [
+        'records a permanent refusal against the row, with what the server said',
+        'does NOT record a transient failure',
+        'survives a relaunch — the message is on the row, not in memory',
+        'keeps one athlete off another athlete repair list',
+    ],
+    'sessionsPendingPartition': [
+        'pending + blocked equals every owed session — nothing counted twice or dropped',
+        'never counts another athlete’s blocked rows',
+    ],
+    'workoutPush': [
+        'creates it under the LOCAL id, then stops being owed',
+        'does not create it a SECOND time when edited after its first push',
+        'leaves the row dirty when an edit lands mid-push',
+    ],
+    'gripPush': [
+        'carries the repair into the sets push that follows',
+        'does not mark the row clean when an edit landed during a SUCCESSFUL push',
+    ],
+    'historyBackfill': [
+        'pages through the server in bounded requests rather than one pull',
+        'another user’s local rows do not disguise a fresh install as an established one',
+    ],
+    'foodBackfill': [
+        'pulls the server window into the local store',
+        'a window that fails stops the loop rather than silently skipping to the next one',
+    ],
+    'schema': [
+        'a fresh install ends up at the current schema version',
+        're-running migrate on the SAME database is idempotent',
+        'upgrades a v7-shaped database by adding the ownership columns',
+    ],
+    'bjjPush': [
+        'finishes the session BEFORE pushing the reflection',
+    ],
+    'tombstonePush': [
+        'deletes on the server, then locally, for a synced session',
+    ],
+    'pullClobber': [
+        "REFUSES the server's copy over an unsent edit",
+    ],
+    'sessionSummary': [
+        'a lift reads duration, sets and tonnage',
+        'a drop still adds its work to the tonnage',
+        'a run reads distance and pace, never sets or tonnage',
+    ],
+    'foodLog': [
+        'writes locally and owes a push, without touching the network',
+        'reads back the day with no network at all',
+        'a pushed, unedited entry is shareable',
+    ],
+    'barcodeApi': [
+        'returns the food and its source on a hit',
+        'rethrows an offline failure rather than calling it a miss',
+    ],
+    'foodQuantity': [
+        'grams scale the macros, they do not round to whole servings',
+        'a null serving_grams never produces NaN macros',
+    ],
+    'shareAcceptAll': [
+        'is SEQUENTIAL: the second accept does not start until the first has landed',
+        'keeps going past a failure, and reports the failure by id with its own message',
+    ],
+    'biometricSync': [
+        'does nothing while the shared HealthKit toggle is off',
+        'a session with real HR samples: uploads them, computes with hr_source window, and marks the ledger',
+        'scopes the ledger per user',
+    ],
+    'healthkitSync': [
+        'creates a session for a new workout, tagged with source and uuid',
+        're-running import does not duplicate an already-imported run',
+    ],
+    'recapStore': [
+        'keeps the recap for when there is no signal',
+    ],
+    'routes': [
+        'never points at a route that does not exist',
+    ],
 }
-# Whole packages: sessions (with suggested reps), food, sharing, recap, sign-in,
-# the API contract and the server's wiring.
-BACKEND = [
-    "./internal/modules/session", "./internal/modules/food", "./internal/modules/share",
-    "./internal/modules/recap", "./internal/platform/auth", "./internal/contract", "./cmd/api",
-]
-# One athlete never reads another's data: every test named for it, in every package.
-PRIVACY = (r"Other|Another|Stranger|Cross|Owner|Owned|Scoped|Unauthorized|Unauthenticated|RequiresAuth|"
-           r"IDOR|Foreign|Leak|SomeoneElse|NotVisible")
-# Fewer matches than this means privacy tests were renamed away.
-MIN_PRIVACY = 116
+
+BACKEND = {
+    'modules/session': [
+        'TestCreateAndGet_RecordsEveryMeasure',
+        'TestSummarise_ExcludesWarmups',
+        'TestCreate_RejectsAnotherUsersID',
+        'TestOtherUsersSession_IsIndistinguishableFromMissing',
+        'TestReplaceSets_AndFinish',
+        'TestHistory_IsUserScopedAndComparesLikeForLike',
+        'TestHistory_BucketsDaysInTheCallersTimezone',
+        'TestRecords_DerivesBestsAndIgnoresWhatDoesNotCount',
+        'TestGetDetail_NeverReadsAnotherAthletesCheckIns',
+        'TestProgressV1_GoldenSquat_NeverInventsASetThatWasNeverPerformed',
+        'TestProgressV2_GoldenSquat_NeverInventsASetThatWasNeverPerformed',
+        'TestProgress_UnknownEffortNeverAddsLoad',
+    ],
+    'modules/feed': [
+        'TestAFriendWhoNeverOptedInIsInvisible',
+    ],
+    'modules/workout': [
+        'TestCreate_IsIdempotentForSameOwner',
+        'TestWrites_AreOwnerOnly',
+    ],
+    'modules/nutrition': [
+        'TestTheGuardsEachBlockOnTheirOwn',
+        'TestSaveEntryIsAnUpsertOnTheClientID',
+        'TestOneAthletesEvidenceIsNeverAnothers',
+        'TestReorderingAnotherAthletesEntryIsNotFound',
+        'TestProvenanceCannotNameAnotherAthletesFood',
+        'TestListFoodsIsScopedAndSearchable',
+    ],
+    'modules/food': [
+        'TestBarcodeCacheRoundTrips',
+        'TestBarcodeFoodCannotClaimToBeOurContent',
+    ],
+    'modules/share': [
+        'TestShareAcceptProducesAnIndependentCopy',
+        'TestShareOnlyReachesFriends',
+        'TestCannotShareWhatYouCannotSee',
+        'TestOnlyTheRecipientAcceptsAndOnlyOnce',
+        'TestInboxIsScopedAndTheHandleIsLive',
+    ],
+    'modules/biometric': [
+        'TestListSamples_CrossUserIsolation',
+        'TestComputeSessionMetrics_CannotBeComputedForAnotherUsersSession',
+    ],
+    'modules/running': [
+        'TestGetDetailIsNotFoundForAnotherUser',
+    ],
+    'modules/bjj': [
+        'TestGetPromotion_ScopedToTheOwner',
+    ],
+    'modules/body': [
+        'TestListCheckins_IsScopedToTheCallerAndTheWindow',
+    ],
+    'modules/plan': [
+        'TestGetUpdateDeleteCannotCrossUsers',
+    ],
+    'modules/recap': [
+        'TestReleaseChoiceReachesTheAthlete',
+        'TestGet',
+        'TestGetNamesOnlyEarnedBadges',
+    ],
+    'platform/auth': [
+        'TestRequireAdminRefusesASignedInAthlete',
+        'TestRequireAuthRejectsDisallowedAzpWithoutLeakingTheAllowlist',
+        'TestExhaustedBudgetRejectsBeforeTheHandler',
+    ],
+    'contract': [
+        'TestProfileGet_MatchesSpec',
+        'TestActivitiesList_MatchesSpec',
+        'TestWorkoutGet_MatchesSpec',
+        'TestSessionGet_MatchesSpec',
+        'TestSessionGet_WithBodyweight_MatchesSpec',
+        'TestTrackersList_MatchesSpec',
+    ],
+}
+
+def total():
+    return sum(map(len, MOBILE.values())) + sum(map(len, BACKEND.values()))
 
 
-def mobile_files():
-    base = ROOT / "apps/mobile/lib/__tests__"
-    out = []
-    for names in MOBILE.values():
-        for name in names:
-            found = [p for p in (base / f"{name}.test.ts", base / f"{name}.test.tsx") if p.exists()]
-            out.append(str(found[0] if found else base / f"{name}.test.ts"))
-    return out
+def pattern(titles):
+    """A regex matching exactly these names at the end of a test's full name."""
+    return "(" + "|".join(re.sub(r"([.*+?^${}()|\[\]\\])", r"\\\1", t) for t in titles) + ")$"
 
 
-def privacy_count():
-    pattern = re.compile(rf"^func Test\w*(?:{PRIVACY})\w*\(", re.M)
-    return sum(len(pattern.findall(p.read_text())) for p in (ROOT / "backend").rglob("*_test.go"))
-
-
-# Engine tests read these as well as engine/.
-ENGINE_READS = ("engine/", ".github/workflows/", ".vola-agent/", "package.json", "CLAUDE.md",
-                "docs/architecture/", "docs/decisions/history.md", "docs/TASKS.md",
-                "docs/testing/device-checks.md", "backend/migrations/")
-
-
-def changed():
-    # After a merge, HEAD is origin/main and there is no merge base to diff from,
-    # so a push compares with the commit that was there before.
-    if os.environ.get("GITHUB_EVENT_NAME") == "push":
-        before = os.environ.get("BAT_BASE", "")
-        if not before.strip("0"):
-            sys.exit("bat: a push with no previous commit (BAT_BASE) — cannot tell what changed")
-        return sorted(n for n in selector.git("diff", "--name-only", before, "HEAD").split("\n") if n)
-    return selector.changed_files()
+def mobile_missing(report):
+    """The listed phone tests a Jest JSON report does not show as passed."""
+    passed = {(pathlib.Path(suite["name"]).name, a["title"])
+              for suite in report["testResults"] for a in suite["assertionResults"]
+              if a["status"] == "passed"}
+    return [f"{name}: {title}" for name, titles in MOBILE.items() for title in titles
+            if (f"{name}.test.ts", title) not in passed]
 
 
 def mobile():
-    diff = changed()
-    # A dependency change moves every test.
-    if any(p in ("pnpm-lock.yaml", "pnpm-workspace.yaml") for p in diff):
-        return subprocess.call(["pnpm", "run", "test:mobile"], cwd=ROOT)
-    return 0 if selector.mobile_tests(diff, always=mobile_files()) else 1
+    with tempfile.TemporaryDirectory() as tmp:
+        out = pathlib.Path(tmp) / "jest.json"
+        code = subprocess.call(
+            ["npx", "jest", "--json", f"--outputFile={out}", "-t", pattern(sum(MOBILE.values(), [])),
+             "--runTestsByPath", *[f"lib/__tests__/{name}.test.ts" for name in MOBILE]],
+            cwd=ROOT / "apps/mobile", env={**os.environ, "TZ": "America/Los_Angeles"})
+        if not out.exists():
+            print("bat: jest wrote no report")
+            return code or 1
+        report = json.loads(out.read_text())
+    ran, listed = report["numPassedTests"], sum(map(len, MOBILE.values()))
+    # `-t` matches the end of a name, so another test can match a listed one.
+    if ran > listed:
+        print(f"bat: {ran} tests ran for {listed} listed; a new test's name ends like a listed one")
+        code = code or 1
+    return verdict("phone", code, mobile_missing(report), ran)
+
+
+def backend_results(lines):
+    """(passed top-level tests, output of the failed ones) from `go test -json`."""
+    passed, failed, output = set(), set(), {}
+    for line in lines:
+        try:
+            event = json.loads(line)
+        except ValueError:
+            print(line, end="")  # a build error, which is not JSON
+            continue
+        test = event.get("Test", "")
+        key = (event.get("Package", "").removeprefix(MODULE), test.split("/")[0])
+        if event.get("Action") == "output":
+            output.setdefault(key, []).append(event.get("Output", ""))
+        elif event.get("Action") == "fail":
+            failed.add(key)
+        elif event.get("Action") == "pass" and test and "/" not in test:
+            passed.add(key)
+    return passed, "".join("".join(output.get(key, [])[-40:]) for key in sorted(failed))
 
 
 def backend():
-    api = load("check-api-tests")
-    api.fail_fast_if_no_database()
-    diff = changed()
-    module = "github.com/dmytro-ch21/vola/backend/"
-    hit, _ = selector.affected_packages(diff)
-    whole = sorted({p.replace("./", module) for p in BACKEND} | hit)
-    print(f"BAT: {len(whole)} packages in full ({len(hit)} reached by the diff)", flush=True)
-    code = api.run_all(tuple(whole))
-    if code:
-        return code
-    listed = subprocess.run(["go", "list", "./internal/...", "./cmd/..."], cwd=ROOT / "backend",
-                            check=True, capture_output=True, text=True).stdout.split()
-    rest = [p for p in listed if p not in whole]
-    print(f"BAT: privacy tests in the other {len(rest)} packages", flush=True)
-    return api.run_all(("-run", PRIVACY, *rest)) if rest else 0
+    if not os.environ.get("TEST_DATABASE_URL"):
+        print("bat: TEST_DATABASE_URL is not set; these tests would skip and read as green")
+        return 1
+    lines, code, errors = [], 0, ""
+    # One run per package, each with only its own names: the same name in two
+    # packages would otherwise run twice and count past the cap.
+    for pkg, tests in BACKEND.items():
+        run = subprocess.run(
+            # -count=1: a cached result ignores the database and the API spec.
+            ["go", "test", "-count=1", "-p", "1", "-timeout", "3m", "-json", "-run", f"^({'|'.join(tests)})$", f"./internal/{pkg}"],
+            cwd=ROOT / "backend", capture_output=True, text=True,
+            env={**os.environ, "REQUIRE_TEST_DATABASE": "1"})
+        lines += run.stdout.splitlines(keepends=True)
+        code, errors = code or run.returncode, errors + run.stderr
+    passed, failures = backend_results(lines)
+    print(failures + errors, end="")
+    missing = [f"{pkg}: {n}" for pkg, tests in BACKEND.items() for n in tests if (pkg, n) not in passed]
+    return verdict("server", code, missing, len(passed))
 
 
-def engine():
-    if not any(p.startswith(ENGINE_READS) for p in changed()):
-        print("engine: unchanged, tests skipped (they run nightly)")
-        return 0
-    return subprocess.call(["go", "test", "-timeout", "3m", "./..."], cwd=ROOT / "engine")
+def verdict(side, code, missing, ran):
+    # A renamed, deleted or skipped test is not a failing one to the runner that
+    # ran it, so the list is checked against what passed.
+    for line in missing:
+        print(f"bat: listed test did not pass: {line}")
+    print(f"BAT {side}: {ran} passed, {len(missing)} of the listed ones did not")
+    return 1 if code or missing else 0
 
 
-def reach_failures():
-    """The ways this suite once ran less than it should have, without failing."""
-    failures = []
-    mapped = set(re.findall(r"docs/[\w./-]+\.md", (ROOT / ".vola-agent/context-map.json").read_text()))
-    failures += [f"engine tests read {p}, but a change to it skips them"
-                 for p in sorted(mapped) if not p.startswith(ENGINE_READS)]
-    before = {k: os.environ.get(k) for k in ("GITHUB_EVENT_NAME", "BAT_BASE")}
-    os.environ.update(GITHUB_EVENT_NAME="push", BAT_BASE="0" * 40)
-    try:
-        changed()
-        failures.append("a push with no previous commit reads as 'nothing changed'")
-    except SystemExit:
-        pass
-    finally:
-        for key, value in before.items():
-            os.environ.pop(key, None)
-            if value is not None:
-                os.environ[key] = value
-    for data, tree, pattern, reader in (
-        ("backend/internal/modules/exercise/exercises.json", selector.MOBILE, "lib/__tests__/*.test.ts*",
-         "swapSuggestions.test.ts"),
-        ("docs/design/bjj-belt-curriculum.md", selector.API, "**/*_test.go", "document_test.go"),
-    ):
-        found = selector.mentioning([data], tree, (ROOT / tree).glob(pattern))
-        if reader not in {t.name for t in found}:
-            failures.append(f"a change to {data} no longer reaches {reader}")
-    return failures
+def list_problems():
+    problems = []
+    if total() > CAP:
+        problems.append(f"{total()} tests are listed; the cap is {CAP}")
+    title = re.compile(r"""^\s*(?:it|test)\(\s*(['"`])((?:\\.|(?!\1).)*)\1""", re.M)
+    for name, listed in MOBILE.items():
+        path = ROOT / f"apps/mobile/lib/__tests__/{name}.test.ts"
+        found = [t.replace("\\'", "'").replace('\\"', '"') for _, t in title.findall(path.read_text())] if path.exists() else []
+        problems += [f"{name}: `{t}` is in the file {found.count(t)} times, not once"
+                     for t in listed if found.count(t) != 1]
+    for pkg, listed in BACKEND.items():
+        source = "".join(f.read_text() for f in (ROOT / "backend/internal" / pkg).glob("*_test.go"))
+        problems += [f"{pkg}: no test `{n}`" for n in listed
+                     if not re.search(rf"^func {n}\(t \*testing\.T\)", source, re.M)]
+    return problems
+
+
+def uncommented(text):
+    return "\n".join(line for line in text.split("\n") if not line.lstrip().startswith("#"))
+
+
+# What the nightly run has to run, since pull requests no longer do.
+NIGHTLY_RUNS = ("pnpm run test:mobile", "pnpm run test:web", "pnpm run test:admin",
+                "pnpm run check:test-clock", "python3 scripts/check-api-tests.py --mode all",
+                "go test -count=1 -timeout 3m ./...", "docker build -f Dockerfile -t vola-api:ci .",
+                "python3 scripts/check-base-image-eol.py --from-scan trivy-image.json")
+OTHER_SUITES = (r"go test|test:(?:web|admin|mobile|engine|contract|api[\w:]*)|check-api-tests\.py --mode \w+"
+                r"|(?:npx|exec) (?:jest|vitest)|pnpm (?:--filter \S+|--dir \S+) test|pnpm(?: run)? verify(?![\w:])")
+
+
+def nightly_problems(text):
+    code = uncommented(text)
+    problems = [f"the nightly run no longer runs `{cmd}`" for cmd in NIGHTLY_RUNS
+                if not re.search(rf"^\s*(?:- )?run:\s*{re.escape(cmd)}\s*$", code, re.M)]
+    if 'exit-code: "1"' not in code:
+        problems.append("the nightly image scan no longer fails on a vulnerability")
+    return problems
+
+
+def workflow_problems(text):
+    """ci.yml must run both halves, and no other test suite."""
+    code = uncommented(text)
+    problems = [f"ci.yml does not run `bat.py {mode}`" for mode in ("mobile", "backend")
+                if not re.search(rf"^\s*(?:- )?run:\s*python3 scripts/bat\.py {mode}\s*$", code, re.M)]
+    problems += [f"ci.yml runs another test suite on pull requests: `{m}`"
+                 for m in re.findall(rf"(?<![\w-])(?:{OTHER_SUITES})", code)]
+    return problems
 
 
 def self_test():
-    failures = [f"listed test does not exist: {f}" for f in mobile_files() if not os.path.exists(f)]
-    failures += [f"listed package does not exist: {p}" for p in BACKEND if not (ROOT / "backend" / p).is_dir()]
-    count = privacy_count()
-    if count < MIN_PRIVACY:
-        failures.append(f"only {count} privacy tests match, expected at least {MIN_PRIVACY}")
-    workflow = ROOT / ".github/workflows/ci.yml"
-    for mode in ("mobile", "backend", "engine"):
-        # A commented-out or echoed mention does not run anything.
-        if not re.search(rf"^[^#\n]*scripts/bat\.py {mode}\s*$", workflow.read_text(), re.M):
-            failures.append(f"ci.yml does not run `bat.py {mode}`")
-    failures += reach_failures()
+    workflows = ROOT / ".github/workflows"
+    failures = (list_problems() + workflow_problems((workflows / "ci.yml").read_text())
+                + nightly_problems((workflows / "full-suite.yml").read_text()))
+    good = "run: python3 scripts/bat.py mobile\nrun: python3 scripts/bat.py backend\n"
+    for label, ok in (
+        ("a complete workflow passes", not workflow_problems(good)),
+        ("an echoed mention is not a run", workflow_problems(good.replace("run: python3", "run: echo # python3", 1))),
+        ("an extra suite is noticed", all(workflow_problems(good + f"run: {cmd}\n") for cmd in (
+            "pnpm run test:web", "pnpm run test:engine", "npx jest", "pnpm --filter web test", "pnpm run verify"))),
+        ("an emptied nightly is noticed", len(nightly_problems("run: true\n")) == len(NIGHTLY_RUNS) + 1),
+        ("a test that did not run is missing", len(mobile_missing({"testResults": []})) == sum(map(len, MOBILE.values()))),
+        ("a skipped Go test is not a pass", not backend_results(
+            ['{"Action":"skip","Package":"' + MODULE + 'contract","Test":"TestX"}\n'])[0]),
+        ("parentheses are matched literally", re.search(pattern(["a (b)"]), "x a (b)")),
+    ):
+        if not ok:
+            failures.append(label)
     for line in failures:
         print(f"bat self-test FAILED: {line}")
     if not failures:
-        print(f"bat self-test ok: {len(mobile_files())} mobile files, {len(BACKEND)} packages, {count} privacy tests")
+        print(f"bat self-test ok: {total()} tests, cap {CAP}")
     return 1 if failures else 0
 
 
 if __name__ == "__main__":
-    modes = {"mobile": mobile, "backend": backend, "engine": engine, "--self-test": self_test}
+    modes = {"mobile": mobile, "backend": backend, "--self-test": self_test}
     if len(sys.argv) != 2 or sys.argv[1] not in modes:
         sys.exit(__doc__)
     sys.exit(modes[sys.argv[1]]())

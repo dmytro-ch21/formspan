@@ -95,7 +95,9 @@ REQUIRE_ENV = "REQUIRE_TEST_DATABASE"
 # rather than loosening the check that finds one.
 ALLOWED_SKIP_TESTS = {"TestLiveComplete"}
 
-GO_TEST_ARGS = ["go", "test", "-p", "1", "-timeout", "3m"]
+# -count=1: Go's cache does not see the database or files outside the module, so
+# a broken migration or API spec would replay yesterday's pass.
+GO_TEST_ARGS = ["go", "test", "-count=1", "-p", "1", "-timeout", "3m"]
 
 
 def fail_fast_if_no_database() -> None:
