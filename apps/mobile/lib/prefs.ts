@@ -365,6 +365,15 @@ export const PREF_TARGETS_FETCHED_AT = 'targets_fetched_at';
 export const PREF_FOOD_BACKFILL_DONE_AT = 'food_backfill_done_at';
 
 /**
+ * When the saved-food list was last pulled WHOLE from the server (N587/#1304).
+ * Absent means this phone's copy may be missing rows, so an empty "Shared with
+ * you" list is "not checked yet", never "nothing has been shared".
+ *
+ * Local-only, like {@link PREF_FOOD_BACKFILL_DONE_AT}.
+ */
+export const PREF_FOODS_PULLED_AT = 'foods_pulled_at';
+
+/**
  * Carry pre-v10 OWED flags onto the `dirty` column.
  *
  * The companion-key scheme worked; it just did not generalise. Migrating

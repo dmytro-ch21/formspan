@@ -39,7 +39,9 @@ jest.mock('@/lib/foodLog', () => ({
 // value is enough here, since nothing in this file exercises a re-fetch on a
 // sync tick (that behaviour is covered directly in foodLog.test.ts's own
 // sync-state tests, not through this screen).
-jest.mock('@/lib/sync', () => ({ request: jest.fn(), useSyncState: () => ({ lastSyncAt: null }) }));
+// Mutable, so the one test about a food arriving by pull (N587) can move it.
+let mockSync = { lastSyncAt: null as number | null, syncing: false };
+jest.mock('@/lib/sync', () => ({ request: jest.fn(), useSyncState: () => mockSync }));
 
 const mockBack = jest.fn();
 const mockReplace = jest.fn();
@@ -284,4 +286,43 @@ it('says so plainly when the food is not on this device', async () => {
   mockLocalFood.mockResolvedValue(null);
   await render(<EditSavedFoodScreen />);
   await waitFor(() => expect(screen.getByTestId('saved-missing')).toBeTruthy());
+});
+
+// N587 (#1304): accepting a share lands here before the pull that brings the
+// copy down has finished.
+it('shows a food that arrives after the screen opened, and does not reload over typing', async () => {
+  mockSync = { lastSyncAt: null, syncing: true };
+  mockLocalFood.mockResolvedValue(null);
+  const view = await render(<EditSavedFoodScreen />);
+  await waitFor(() => expect(screen.getByText('Fetching this food…')).toBeTruthy());
+
+  mockLocalFood.mockResolvedValue(saved());
+  mockSync = { lastSyncAt: 1, syncing: false };
+  await view.rerender(<EditSavedFoodScreen />);
+  await waitFor(() => expect(screen.getByTestId('saved-name')).toBeTruthy());
+
+  await fireEvent.changeText(screen.getByTestId('saved-name'), 'Typed by me');
+  mockSync = { lastSyncAt: 2, syncing: false };
+  await view.rerender(<EditSavedFoodScreen />);
+  await act(async () => {});
+  expect(screen.getByTestId('saved-name').props.value).toBe('Typed by me');
+  mockSync = { lastSyncAt: null, syncing: false };
+});
+
+// A run with a failure elsewhere never moves `lastSyncAt`; the food it brought
+// still has to be asked about, or Share stays on "Loading…".
+it('asks about sharing again for a food that arrived without a clean sync', async () => {
+  mockSync = { lastSyncAt: null, syncing: true };
+  mockLocalFood.mockResolvedValue(null);
+  mockSyncState.mockResolvedValue(null);
+  const view = await render(<EditSavedFoodScreen />);
+  await waitFor(() => expect(screen.getByText('Fetching this food…')).toBeTruthy());
+
+  mockSyncState.mockClear();
+  mockLocalFood.mockResolvedValue(saved());
+  mockSync = { lastSyncAt: null, syncing: false };
+  await view.rerender(<EditSavedFoodScreen />);
+  await waitFor(() => expect(screen.getByTestId('saved-name')).toBeTruthy());
+  await waitFor(() => expect(mockSyncState).toHaveBeenCalled());
+  mockSync = { lastSyncAt: null, syncing: false };
 });

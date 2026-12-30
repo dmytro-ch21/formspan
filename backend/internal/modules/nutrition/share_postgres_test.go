@@ -389,7 +389,7 @@ func TestEveryCopierRecordsWhoSharedItAndWhen(t *testing.T) {
 			t.Fatalf("%s: receiver cannot read the copy: %v", k.name, err)
 		}
 		assertSharedBy(t, got, "alice_shares", started)
-		listed, err := r.ListFoods(ctx, "sh_pvb", got.Name, 10)
+		listed, _, err := r.ListFoods(ctx, "sh_pvb", got.Name, nil, 10)
 		if err != nil || len(listed) == 0 {
 			t.Fatalf("%s: list: %v %v", k.name, listed, err)
 		}
@@ -406,7 +406,7 @@ func TestEveryCopierRecordsWhoSharedItAndWhen(t *testing.T) {
 	// The handle is resolved LIVE: rename the sharer and every copy follows,
 	// which is the whole reason the user id is stored and not the handle.
 	handle(t, pool, "sh_pva", "alice_renamed")
-	after, err := r.ListFoods(ctx, "sh_pvb", "", 10)
+	after, _, err := r.ListFoods(ctx, "sh_pvb", "", nil, 10)
 	if err != nil || len(after) != 4 {
 		t.Fatalf("receiver's list after rename: %d foods, %v", len(after), err)
 	}

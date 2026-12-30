@@ -14081,6 +14081,13 @@ paths:
       description: >
         `q` matches on name, case-insensitively. Recipes carry their `items`;
         a plain food's `items` is an empty array.
+
+
+        Ordered by name, one page at a time (N587). `next_cursor` is null on
+        the last page; otherwise send it back as `cursor` for the next one. A
+        client that needs EVERY saved food (the phone's offline cache, which
+        holds what has been shared with the athlete) must follow it to the
+        end.
       tags: [Nutrition]
       parameters:
         - name: q
@@ -14091,18 +14098,27 @@ paths:
           in: query
           required: false
           schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+        - name: cursor
+          in: query
+          required: false
+          description: The `next_cursor` of the previous page. Opaque.
+          schema: { type: string, maxLength: 2048 }
       responses:
         "200":
-          description: The matching foods.
+          description: One page of the matching foods.
           content:
             application/json:
               schema:
                 type: object
-                required: [foods]
+                required: [foods, next_cursor]
                 properties:
                   foods:
                     type: array
                     items: { $ref: "#/components/schemas/NutritionFood" }
+                  next_cursor:
+                    type: string
+                    nullable: true
+                    description: Null when this is the last page.
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
 

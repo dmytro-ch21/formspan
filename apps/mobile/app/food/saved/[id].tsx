@@ -91,8 +91,15 @@ export default function EditSavedFoodScreen() {
   /** The refusal already announced, so an unrelated sync tick does not repeat it. */
   const announcedRef = useRef<string | null>(null);
 
+  // **A food accepted a moment ago is not here yet (N587/#1304).** The copy is
+  // made on the server and accepting lands straight on this screen, so the pull
+  // is usually still running. Read again each time a sync moves, but only while
+  // there is nothing to show: a reload under a form would undo the typing in it.
+  const { lastSyncAt, syncing } = useSyncState();
+  const loadedRef = useRef<string | null>(null);
+
   useEffect(() => {
-    if (!userId || !id) return;
+    if (!userId || !id || loadedRef.current === id) return;
     let live = true;
     localFood(userId, id)
       .then((f) => {
@@ -101,6 +108,8 @@ export default function EditSavedFoodScreen() {
           setMissing(true);
           return;
         }
+        loadedRef.current = id;
+        setMissing(false);
         // **A RECIPE MUST NOT BE EDITED HERE (N87), and the guard belongs on
         // this screen rather than on each caller.**
         //
@@ -142,14 +151,13 @@ export default function EditSavedFoodScreen() {
     return () => {
       live = false;
     };
-  }, [userId, id]);
+  }, [userId, id, lastSyncAt, syncing]);
 
   // N116/#505 — same reasoning as the entry screen's own copy of this
   // effect: sync flags can change (a background push landing) without any
   // of `food`'s own fields changing. `lastSyncAt` IN THE DEPS — see
   // `workout/[id].tsx`'s own copy of this effect for why: without it, Share
   // stays stuck on "Not synced yet" long after the push actually landed.
-  const { lastSyncAt } = useSyncState();
   useEffect(() => {
     if (!userId || !id) return;
     let live = true;
@@ -177,7 +185,10 @@ export default function EditSavedFoodScreen() {
     return () => {
       live = false;
     };
-  }, [userId, id, lastSyncAt]);
+    // `food?.id`: a food that arrived after the screen opened has to be asked
+    // about again, or Share stays on "Loading…" when the run that brought it
+    // had a failure elsewhere and so never moved `lastSyncAt`.
+  }, [userId, id, lastSyncAt, food?.id]);
 
   const save = useCallback(async () => {
     if (!userId || !food || saving) return;
@@ -262,7 +273,9 @@ export default function EditSavedFoodScreen() {
       <View style={styles.gone}>
         <Stack.Screen options={{ title: 'Saved food' }} />
         <Text style={styles.goneText} testID="saved-missing">
-          This food is not saved on this device.
+          {syncing
+            ? 'Fetching this food…'
+            : 'This food is not on this phone yet. If you just accepted it, it appears here once the phone has connected.'}
         </Text>
       </View>
     );

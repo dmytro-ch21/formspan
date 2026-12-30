@@ -1,3 +1,4 @@
+import { useAuth } from '@clerk/clerk-expo';
 import { Stack, useRouter, type Href } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, RefreshControl, StyleSheet } from 'react-native';
@@ -6,6 +7,7 @@ import { KeyboardAwareScrollView } from '@/components/KeyboardAwareScroll';
 import { Text, View } from '@/components/Themed';
 import { vola } from '@/constants/Colors';
 import { useAccent } from '@/lib/AccentProvider';
+import { forgetSavedFoodsPulled } from '@/lib/foodLog';
 import { request as requestSync } from '@/lib/sync';
 import { acceptAllShares, acceptAllSummary } from '@/lib/shareAcceptAll';
 import { publishShareInboxCount } from '@/lib/shareInbox';
@@ -113,6 +115,7 @@ const KIND_LABEL: Record<string, string> = {
 
 export default function SharedScreen() {
   const getToken = useAuthToken();
+  const { userId } = useAuth();
   const accent = useAccent();
   const router = useRouter();
 
@@ -182,6 +185,13 @@ export default function SharedScreen() {
 
   const reload = useCallback(() => (mounted.current ? load() : undefined), [load]);
 
+  // N587: accepted food exists on the server and not yet here, so until the
+  // next whole pull "Shared with you" must not call its list complete. Never
+  // allowed to turn an accept that worked into an error.
+  const foodNotPulledYet = useCallback(async () => {
+    if (userId) await forgetSavedFoodsPulled(userId).catch(() => {});
+  }, [userId]);
+
   const accept = useCallback(
     async (card: ShareCard) => {
       setBusy(card.id);
@@ -202,6 +212,7 @@ export default function SharedScreen() {
         // Without a pull the new plan is missing from the Workouts tab until
         // something else happens to refresh, which reads as the accept having
         // silently failed.
+        if (card.resource_type.startsWith('nutrition_')) await foodNotPulledYet();
         requestSync('share-accepted');
         const to = DESTINATION[copy.resource_type];
         // Navigate to the RECIPIENT'S copy — never the sender's id, which they
@@ -224,7 +235,7 @@ export default function SharedScreen() {
         setBusy(null);
       }
     },
-    [getToken, router, reload],
+    [getToken, router, reload, foodNotPulledYet],
   );
 
   /**
@@ -257,6 +268,10 @@ export default function SharedScreen() {
       );
       if (accepted.length > 0) {
         playSound('success');
+        const food = accepted.some(({ id }) =>
+          inbox.find((c) => c.id === id)?.resource_type.startsWith('nutrition_'),
+        );
+        if (food) await foodNotPulledYet();
         requestSync('share-accepted');
       }
       if (failed.length > 0) {
@@ -268,7 +283,7 @@ export default function SharedScreen() {
     } finally {
       setBusy(null);
     }
-  }, [inbox, getToken]);
+  }, [inbox, getToken, foodNotPulledYet]);
 
   // One verb for declining and for the sender taking it back — DELETE
   // /v1/shares/{id} covers both, because both are "this, gone".
@@ -307,6 +322,17 @@ export default function SharedScreen() {
         <Text style={styles.lede}>
           Accepting makes your own copy. What they change afterwards is theirs, not yours.
         </Text>
+
+        {/* N587: where accepted food can be found again. "Accept all" stays on
+            this screen, and the accepted card is gone from it. */}
+        <PressableScale
+          onPress={() => router.push('/food/saved/shared')}
+          style={styles.foodLink}
+          accessibilityRole="link"
+          testID="shared-food-link"
+        >
+          <Text style={[styles.acceptText, { color: accent.ink }]}>Food shared with you ›</Text>
+        </PressableScale>
 
         {actionError && (
           <Text style={styles.error} accessibilityLiveRegion="polite" testID="shared-action-error">
@@ -477,6 +503,7 @@ export default function SharedScreen() {
 }
 
 const styles = StyleSheet.create({
+  foodLink: { minHeight: 44, justifyContent: 'center' },
   scroll: { padding: 20, gap: 10, paddingBottom: 40 },
   lede: { fontSize: 13, color: vola.textMuted },
   error: { fontSize: 13, color: vola.danger },

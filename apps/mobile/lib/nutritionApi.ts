@@ -133,12 +133,50 @@ export function deleteEntry(getToken: TokenGetter, id: string): Promise<void> {
   return apiRequest<void>(getToken, `/nutrition/entries/${id}`, { method: 'DELETE' });
 }
 
-export function listFoods(getToken: TokenGetter, q = ''): Promise<Food[]> {
-  const query = new URLSearchParams(q ? { q } : {});
-  const suffix = query.toString() ? `?${query}` : '';
-  return apiRequest<{ foods: Food[] }>(getToken, `/nutrition/foods${suffix}`).then(
-    (b) => b.foods ?? [],
-  );
+/** The largest page `GET /nutrition/foods` will give (`maxFoodLimit`). */
+const FOODS_PULL_PAGE = 200;
+/** A stop for a cursor that never ends: 20,000 saved foods. */
+const FOODS_PULL_MAX_PAGES = 100;
+
+/**
+ * EVERY saved food the server holds, walked page by page (N587/#1304).
+ *
+ * The pull used to ask once, with no limit, and the server's default is 50 —
+ * ordered by name. So the phone held the first fifty alphabetically, and its
+ * cache then DELETED every other synced row. A food a friend sent whose name
+ * sorted past the fiftieth could be accepted and never appear on the phone.
+ *
+ * `complete` is the permission to delete: only a caller that knows it has seen
+ * everything may treat "not in this answer" as "gone from the server". A server
+ * that paginates says so by sending `next_cursor` (null on the last page). One
+ * from before N587 sends no such key, and then a short page is the only
+ * evidence of having reached the end.
+ */
+export async function listAllFoods(
+  getToken: TokenGetter,
+): Promise<{ foods: Food[]; complete: boolean }> {
+  // By id, so a row renamed mid-pull and returned on two pages is one row. The
+  // other direction is not covered: one renamed from a later page to before the
+  // cursor is returned by neither, so this pull drops it from the cache and the
+  // next brings it back.
+  const byId = new Map<string, Food>();
+  let cursor: string | null = null;
+  for (let page = 0; page < FOODS_PULL_MAX_PAGES; page++) {
+    const query = new URLSearchParams({ limit: String(FOODS_PULL_PAGE) });
+    if (cursor) query.set('cursor', cursor);
+    const body: { foods?: Food[]; next_cursor?: string | null } = await apiRequest(
+      getToken,
+      `/nutrition/foods?${query}`,
+    );
+    const foods = body.foods ?? [];
+    for (const f of foods) byId.set(f.id, f);
+    if (!body.next_cursor) {
+      const paginates = body.next_cursor !== undefined;
+      return { foods: [...byId.values()], complete: paginates || foods.length < FOODS_PULL_PAGE };
+    }
+    cursor = body.next_cursor;
+  }
+  return { foods: [...byId.values()], complete: false };
 }
 
 export function saveFood(getToken: TokenGetter, id: string, input: FoodInput): Promise<Food> {

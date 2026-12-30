@@ -25685,3 +25685,26 @@ and an iPad run will pass them vacuously.
 - **Edge** — assisted pull-up and dip machines, warm-ups, unticked and assisted
   reps never make a peak. A trailhead recap still has its badges.
 - **Auth** — another athlete's sessions, tags and belt never add or remove one.
+
+## Food shared with you (`app/food/saved/shared.tsx`, `GET /v1/nutrition/foods?cursor=`, N587)
+
+- **Happy path** — accept a shared food, then open it from Sharing ("Food shared
+  with you") or from Saved foods ("All food shared with you"). It is first, with
+  `from @handle · date`. With more than 20 shares, "Show more" adds 20 and the
+  end line reads "That is all N foods shared with you."
+- **Accept, then land** — accepting a single food opens its editor. While the
+  pull runs it says "Fetching this food…", then shows the food without leaving
+  the screen.
+- **A large list** — an athlete with more than 200 saved foods, one of them
+  shared and named to sort last: after a sync it is on the phone, and so is
+  every other saved food.
+- **Edge** — exactly 20 shares: no "Show more". A share older than 30 days is
+  listed. A deleted one is not. A recipe or a meal opens the recipe editor.
+- **Offline** — airplane mode after a sync: the list opens and pages. Fresh
+  install that has never completed a pull: it says it cannot tell yet, not that
+  nothing has been shared.
+- **Errors** — a pull that fails part way deletes nothing from the phone. A
+  junk `cursor` answers 400 `invalid_input`.
+- **Auth** — a second account on the same phone sees none of the first's; a
+  cursor taken from another account only repositions within the caller's own
+  list.
