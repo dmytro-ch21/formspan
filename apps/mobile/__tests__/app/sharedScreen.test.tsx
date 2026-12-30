@@ -2,7 +2,15 @@ import { useEffect } from 'react';
 import { configure, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 
 import SharedScreen from '../../app/shared/index';
+import {
+  cachedWorkouts,
+  cacheWorkouts,
+  renameLocalWorkout,
+  saveLocalWorkoutItems,
+} from '@/lib/sessionStore';
 import { shareInboxCount } from '@/lib/shareInbox';
+import type { Workout } from '@/lib/workouts';
+import { migratedFixture, type FixtureDb } from '../../lib/__tests__/support/sqlite';
 
 /**
  * The share inbox, which is what makes the Share button a whole feature.
@@ -64,6 +72,20 @@ jest.mock('@/lib/foodLog', () => ({
   forgetSavedFoodsPulled: (...a: unknown[]) => mockForgetPulled(...a),
 }));
 
+// The workout cache is the real one, on a real database (W31): the bug was a
+// row that never reached it, which a mocked `cacheWorkouts` cannot show.
+let mockDb: FixtureDb;
+jest.mock('@/lib/db', () => ({
+  ...jest.requireActual('@/lib/db'),
+  getDb: async () => mockDb,
+}));
+
+const mockListWorkouts = jest.fn((..._a: unknown[]): Promise<unknown> => Promise.resolve([]));
+jest.mock('@/lib/workouts', () => ({
+  ...jest.requireActual('@/lib/workouts'),
+  listWorkouts: (...a: unknown[]) => mockListWorkouts(...a),
+}));
+
 const mockPush = jest.fn();
 // `useFocusEffect` is needed even though this screen never calls it —
 // `KeyboardAwareScrollView` does, and without a stub every test here dies at
@@ -91,7 +113,24 @@ const card = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
-beforeEach(() => {
+const workout = (id: string): Workout => ({
+  id,
+  owner_user_id: 'u1',
+  name: `Plan ${id}`,
+  sport: 'strength',
+  goal: null,
+  notes: '',
+  visibility: 'private',
+  items: [],
+  created_at: '',
+  updated_at: '',
+});
+
+const cachedIDs = async () => (await cachedWorkouts('u1')).map((w) => w.id).sort();
+
+beforeEach(async () => {
+  mockDb = await migratedFixture();
+  mockListWorkouts.mockReset().mockResolvedValue([workout('new-copy')]);
   mockInbox.mockReset().mockResolvedValue([]);
   mockSent.mockReset().mockResolvedValue([]);
   mockAccept.mockReset().mockResolvedValue({ resource_type: 'workout', resource_id: 'new-copy' });
@@ -427,4 +466,110 @@ it('marks the saved list as behind after Accept all takes in food', async () => 
   await render(<SharedScreen />);
   await fireEvent.press(await screen.findByTestId('share-accept-all'));
   await waitFor(() => expect(mockForgetPulled).toHaveBeenCalledTimes(1));
+});
+
+// W31 (#1372): the copy is made on the server. Until it is in `workout_cache`
+// the screen it opens cannot save, rename or delete it, or show it offline.
+describe('an accepted workout reaches this phone (W31)', () => {
+  it('is in the cache BEFORE it is opened, and can then be edited', async () => {
+    await cacheWorkouts('u1', [workout('old')]);
+    mockListWorkouts.mockResolvedValue([workout('old'), workout('new-copy')]);
+    // Read synchronously at the moment of the navigation, not afterwards.
+    let rowsAtPush: unknown[] = [];
+    mockPush.mockImplementation(() => {
+      rowsAtPush = mockDb.raw.prepare("SELECT id FROM workout_cache WHERE id = 'new-copy'").all();
+    });
+    mockInbox.mockResolvedValue([card({ id: 's1' })]);
+
+    await render(<SharedScreen />);
+    await fireEvent.press(await screen.findByTestId('share-accept-s1'));
+
+    await waitFor(() => expect(mockPush).toHaveBeenCalledWith('/workout/new-copy'));
+    // The two writes that used to say "This workout no longer exists".
+    await saveLocalWorkoutItems('u1', 'new-copy', []);
+    await expect(renameLocalWorkout('u1', 'new-copy', 'Mine now')).resolves.toBe(true);
+    expect(rowsAtPush).toHaveLength(1);
+    expect(mockListWorkouts.mock.calls[0][1]).toBe('mine');
+    // The whole list, so the reconcile does not drop what was already there.
+    expect(await cachedIDs()).toEqual(['new-copy', 'old']);
+  });
+
+  it('does not open a copy it could not fetch, and still says the accept worked', async () => {
+    mockListWorkouts.mockRejectedValue(new Error('Network request failed'));
+    mockInbox.mockResolvedValue([card({ id: 's1' })]);
+
+    await render(<SharedScreen />);
+    await fireEvent.press(await screen.findByTestId('share-accept-s1'));
+
+    expect(await screen.findByTestId('shared-landed')).toHaveTextContent(
+      'Accepted — the copy is yours now. It isn’t on this phone yet: open Workouts when you’re online.',
+    );
+    expect(mockPush).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('shared-action-error')).toBeNull();
+    expect(screen.queryByTestId('share-card-s1')).toBeNull();
+  });
+
+  it('does not navigate if the athlete left while the copy was on its way', async () => {
+    let arrive: (() => void) | undefined;
+    mockListWorkouts.mockImplementation(
+      () => new Promise((res) => (arrive = () => res([workout('new-copy')]))),
+    );
+    mockInbox.mockResolvedValue([card({ id: 's1' })]);
+
+    const view = await render(<SharedScreen />);
+    await fireEvent.press(await screen.findByTestId('share-accept-s1'));
+    await waitFor(() => expect(arrive).toBeDefined());
+    // Said while waiting, so the row vanishing is not the only signal.
+    expect(screen.getByTestId('shared-landed')).toBeTruthy();
+    await view.unmount();
+    arrive!();
+
+    // `requestSync` is the line before the mounted check, with no await between.
+    await waitFor(() => expect(mockRequestSync).toHaveBeenCalledWith('share-accepted'));
+    expect(mockPush).not.toHaveBeenCalled();
+    expect(await cachedIDs()).toEqual(['new-copy']);
+  });
+
+  it('asks for no workouts when what was accepted is not one', async () => {
+    mockInbox.mockResolvedValue([card({ id: 's8', resource_type: 'sequence' })]);
+    mockAccept.mockResolvedValue({ resource_type: 'sequence', resource_id: 'seq-copy' });
+
+    await render(<SharedScreen />);
+    await fireEvent.press(await screen.findByTestId('share-accept-s8'));
+
+    await waitFor(() => expect(mockPush).toHaveBeenCalled());
+    expect(mockListWorkouts).not.toHaveBeenCalled();
+  });
+
+  const acceptTwo = async () => {
+    mockAccept.mockImplementation((_t: unknown, id: unknown) =>
+      Promise.resolve({ resource_type: 'workout', resource_id: `copy-${String(id)}` }),
+    );
+    mockInbox.mockResolvedValue([card({ id: 's1' }), card({ id: 's2' })]);
+    await render(<SharedScreen />);
+    await fireEvent.press(await screen.findByTestId('share-accept-all'));
+  };
+
+  it('Accept all caches every copy, with one request', async () => {
+    mockListWorkouts.mockResolvedValue([workout('copy-s1'), workout('copy-s2')]);
+
+    await acceptTwo();
+
+    expect(await screen.findByTestId('shared-landed')).toHaveTextContent(
+      'Accepted 2 — the copies are yours now.',
+    );
+    expect(await cachedIDs()).toEqual(['copy-s1', 'copy-s2']);
+    expect(mockListWorkouts).toHaveBeenCalledTimes(1);
+  });
+
+  it('Accept all says so when the copies did not reach this phone', async () => {
+    mockListWorkouts.mockRejectedValue(new Error('Network request failed'));
+
+    await acceptTwo();
+
+    expect(await screen.findByTestId('shared-landed')).toHaveTextContent(
+      'Accepted 2 — the copies are yours now. Your workouts aren’t on this phone yet: open Workouts when you’re online.',
+    );
+    expect(screen.queryByTestId('shared-action-error')).toBeNull();
+  });
 });
