@@ -12,6 +12,7 @@ import { Pressable, StyleSheet, View } from 'react-native';
 import { Text } from '@/components/Themed';
 import { Icon } from '@/components/ui/Icon';
 import { vola } from '@/constants/Colors';
+import { PRESS_OPACITY } from '@/constants/Motion';
 import { Radius, Spacing } from '@/constants/Spacing';
 import { Typography } from '@/constants/Typography';
 import { useAccent } from '@/lib/AccentProvider';
@@ -99,6 +100,6 @@ const styles = StyleSheet.create({
   open: { flex: 1, padding: Spacing.lg, gap: Spacing.xs },
   title: { ...Typography.title, color: vola.text },
   action: { ...Typography.emphasis },
-  pressed: { opacity: 0.6 },
+  pressed: { opacity: PRESS_OPACITY },
   dismiss: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
 });

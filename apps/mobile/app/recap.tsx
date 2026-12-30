@@ -15,6 +15,7 @@ import { RidgeArt } from '@/components/recap/RidgeArt';
 import { Text } from '@/components/Themed';
 import { Icon } from '@/components/ui/Icon';
 import { vola } from '@/constants/Colors';
+import { PRESS_OPACITY } from '@/constants/Motion';
 import { Radius, Spacing } from '@/constants/Spacing';
 import { Typography } from '@/constants/Typography';
 import { useAccent } from '@/lib/AccentProvider';
@@ -231,7 +232,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     borderRadius: Radius.md,
   },
-  pressed: { opacity: 0.6 },
+  pressed: { opacity: PRESS_OPACITY },
   buttonText: { ...Typography.emphasis, color: vola.text },
   empty: { flex: 1, alignItems: 'center', justifyContent: 'center' },
 });
