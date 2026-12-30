@@ -42,7 +42,7 @@
  */
 
 import * as Haptics from 'expo-haptics';
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import type { Meal } from '@/lib/nutrition';
 
@@ -171,6 +171,16 @@ export function useEntryDrag({
    */
   const feltAt = useRef<string | null>(null);
 
+  // Held in a ref so `end` keeps one identity for the life of the screen. The
+  // row builds its `PanResponder` from these callbacks, and a new one mid-drag
+  // starts with an empty `gestureState`: `dy` restarts at zero and the lifted
+  // row snaps back under its own slot. The day view hands down a new `onDrop`
+  // on every render, and a drag re-renders it at every slot crossing.
+  const onDropRef = useRef(onDrop);
+  useEffect(() => {
+    onDropRef.current = onDrop;
+  }, [onDrop]);
+
   const clear = useCallback(() => {
     activeRef.current = null;
     feltAt.current = null;
@@ -261,7 +271,7 @@ export function useEntryDrag({
       // a measure round trip) — then `to` is null and this is a cancel,
       // which is the right answer for a gesture that never really began.
       if (to) {
-        onDrop(a.id, a.meal, to, slotFor(pageY, to, framesRef.current.rows, a.id));
+        onDropRef.current(a.id, a.meal, to, slotFor(pageY, to, framesRef.current.rows, a.id));
         // The commit, and ONLY the commit. A release with no `to` is a cancel
         // — the frames never arrived — and a cancel must feel like nothing,
         // because confirming a move that did not happen is worse than silence.
@@ -269,7 +279,7 @@ export function useEntryDrag({
       }
       clear();
     },
-    [onDrop, clear],
+    [clear],
   );
 
   return { active, target, slot, start, move, end, cancel: clear };
