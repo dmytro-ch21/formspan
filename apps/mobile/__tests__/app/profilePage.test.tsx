@@ -362,6 +362,20 @@ describe('programs and recipes', () => {
     expect(mockPush).toHaveBeenCalledWith('/food/saved');
   });
 
+  it.each([
+    ['a kind that climbs', { kind: '../../account/deletion', id: 'w1' }, 'sam'],
+    ['an id that climbs', { kind: 'program', id: '..' }, 'sam'],
+    ['a name that climbs', { kind: 'program', id: 'w1' }, '..'],
+  ])('sends nothing for %s', async (_name, params, username) => {
+    mockUsername = username;
+    mockParams = params;
+    answer();
+    await render(<ProfileItemScreen />);
+    await act(async () => {});
+    expect(mockApi).not.toHaveBeenCalled();
+    expect(screen.queryByText('Save a copy')).toBeNull();
+  });
+
   it('offers no copy of your own', async () => {
     mockParams = { kind: 'program', id: 'w1', mine: '1' };
     answer();

@@ -63,6 +63,17 @@ export type RecipeDetail = FriendRecipe & {
 };
 export type ItemKind = 'program' | 'recipe';
 
+/** These arrive from a link, so none of them is trusted to shape a path. */
+export function isItemKind(kind: unknown): kind is ItemKind {
+  return kind === 'program' || kind === 'recipe';
+}
+
+// encodeURIComponent leaves "." and ".." alone, and both climb the path.
+function segment(value: string): string {
+  if (!value || value === '.' || value === '..') throw new Error('Not a name.');
+  return encodeURIComponent(value);
+}
+
 export const SECTION_KEYS = [
   'belt',
   'badges',
@@ -84,7 +95,7 @@ export function fetchProfilePage(
   username: string,
   signal?: AbortSignal,
 ): Promise<ProfilePage> {
-  return apiRequest<ProfilePage>(getToken, `/users/${encodeURIComponent(username)}/page`, {
+  return apiRequest<ProfilePage>(getToken, `/users/${segment(username)}/page`, {
     signal,
   });
 }
@@ -112,7 +123,9 @@ export function pageDate(day: string): string {
 }
 
 function itemPath(username: string, kind: ItemKind, id: string): string {
-  return `/users/${encodeURIComponent(username)}/${kind}s/${encodeURIComponent(id)}`;
+  if (!isItemKind(kind)) throw new Error('Not a kind.');
+  const list = kind === 'program' ? 'programs' : 'recipes';
+  return `/users/${segment(username)}/${list}/${segment(id)}`;
 }
 
 export function fetchFriendItem<T extends ProgramDetail | RecipeDetail>(

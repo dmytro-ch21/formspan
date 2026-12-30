@@ -12,6 +12,7 @@ import { forgetSavedFoodsPulled } from '@/lib/foodLog';
 import {
   copyFriendItem,
   fetchFriendItem,
+  isItemKind,
   type ItemKind,
   type ProgramDetail,
   type RecipeDetail,
@@ -34,6 +35,13 @@ export default function ProfileItemScreen() {
     kind: ItemKind;
     id: string;
   }>();
+  if (!isItemKind(kind)) {
+    return (
+      <View style={styles.scroll}>
+        <Text style={styles.muted}>There is nothing here.</Text>
+      </View>
+    );
+  }
   // Remounted per item and account, so nothing carries over between them.
   return <ItemView key={`${userId}/${username}/${kind}/${id}`} />;
 }
