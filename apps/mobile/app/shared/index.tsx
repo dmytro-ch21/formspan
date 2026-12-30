@@ -1,5 +1,5 @@
 import { useAuth } from '@clerk/clerk-expo';
-import { Stack, useRouter, type Href } from 'expo-router';
+import { Stack, useNavigation, useRouter, type Href } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, RefreshControl, StyleSheet } from 'react-native';
 
@@ -123,6 +123,7 @@ export default function SharedScreen() {
   const { userId } = useAuth();
   const accent = useAccent();
   const router = useRouter();
+  const navigation = useNavigation();
 
   const [inbox, setInbox] = useState<ShareCard[] | null>(null);
   const [sent, setSent] = useState<SentShareCard[] | null>(null);
@@ -231,23 +232,25 @@ export default function SharedScreen() {
         let onPhone = true;
         if (copy.resource_type === 'workout') {
           // The row is already gone and the fetch can be slow on gym wifi.
-          setLanded(LANDED_MESSAGE);
+          setLanded(`${LANDED_MESSAGE} Opening it…`);
           onPhone = await bringWorkoutsOver();
         }
         // After the fetch: a push landing between its response and the cache
         // write would have that write delete the plan just pushed.
         requestSync('share-accepted');
-        // The athlete may have left while the plan was on its way.
-        if (!mounted.current) return;
         const to = DESTINATION[copy.resource_type];
         if (!onPhone) {
           // Opened now it could be read but not edited, so it is not opened.
           setLanded(`${LANDED_MESSAGE} It isn’t on this phone yet: ${OPEN_WORKOUTS}`);
         } else if (to) {
-          setLanded(null);
-          // Navigate to the RECIPIENT'S copy — never the sender's id, which
-          // they have no permission to open.
-          router.push(to(copy.resource_id));
+          // The athlete may have gone somewhere else while the plan was on its
+          // way, and is not pulled back.
+          if (mounted.current && navigation.isFocused()) {
+            setLanded(null);
+            // Navigate to the RECIPIENT'S copy — never the sender's id, which
+            // they have no permission to open.
+            router.push(to(copy.resource_id));
+          } else setLanded(LANDED_MESSAGE);
         } else {
           // No route for this kind. The accept WORKED, so say so — otherwise
           // the row just disappears and the only signal is its absence, which
@@ -265,7 +268,7 @@ export default function SharedScreen() {
         setBusy(null);
       }
     },
-    [getToken, router, reload, foodNotPulledYet, bringWorkoutsOver],
+    [getToken, router, navigation, reload, foodNotPulledYet, bringWorkoutsOver],
   );
 
   /**
@@ -296,28 +299,25 @@ export default function SharedScreen() {
         (id) => acceptShare(getToken, id),
         { onAccepted: (id) => setInbox((prev) => prev?.filter((s) => s.id !== id) ?? prev) },
       );
-      let plansOnPhone = true;
+      if (failed.length > 0) {
+        setCardErrors(Object.fromEntries(failed.map((f) => [f.id, f.error])));
+      }
+      // Said before the fetch below, which can be slow with every card gone.
+      const summary = acceptAllSummary(accepted.length, failed.length);
+      setLanded(summary.landed);
+      setActionError(summary.error);
       if (accepted.length > 0) {
         playSound('success');
         const food = accepted.some(({ id }) =>
           inbox.find((c) => c.id === id)?.resource_type.startsWith('nutrition_'),
         );
         if (food) await foodNotPulledYet();
-        if (accepted.some(({ result }) => result.resource_type === 'workout')) {
-          plansOnPhone = await bringWorkoutsOver();
+        const plans = accepted.some(({ result }) => result.resource_type === 'workout');
+        if (plans && !(await bringWorkoutsOver())) {
+          setLanded(`${summary.landed} Your workouts aren’t on this phone yet: ${OPEN_WORKOUTS}`);
         }
         requestSync('share-accepted');
       }
-      if (failed.length > 0) {
-        setCardErrors(Object.fromEntries(failed.map((f) => [f.id, f.error])));
-      }
-      const summary = acceptAllSummary(accepted.length, failed.length);
-      setLanded(
-        plansOnPhone
-          ? summary.landed
-          : `${summary.landed} Your workouts aren’t on this phone yet: ${OPEN_WORKOUTS}`,
-      );
-      setActionError(summary.error);
     } finally {
       setBusy(null);
     }

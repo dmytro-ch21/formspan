@@ -87,6 +87,8 @@ jest.mock('@/lib/workouts', () => ({
 }));
 
 const mockPush = jest.fn();
+let mockFocused = true;
+const mockNavigation = { isFocused: () => mockFocused };
 // `useFocusEffect` is needed even though this screen never calls it —
 // `KeyboardAwareScrollView` does, and without a stub every test here dies at
 // render with "useFocusEffect is not a function". Dropping it to avoid the
@@ -101,6 +103,7 @@ const mockUseEffect = useEffect;
 jest.mock('expo-router', () => ({
   useRouter: () => ({ push: mockPush, back: jest.fn(), replace: jest.fn() }),
   Stack: { Screen: () => null },
+  useNavigation: () => mockNavigation,
   useFocusEffect: (cb: () => void) => mockUseEffect(() => cb(), [cb]),
 }));
 
@@ -138,6 +141,7 @@ beforeEach(async () => {
   mockPush.mockReset();
   mockRequestSync.mockReset();
   mockPlay.mockReset();
+  mockFocused = true;
 });
 
 it('opens the RECIPIENT’S copy after accepting, never the sender’s', async () => {
@@ -473,18 +477,24 @@ it('marks the saved list as behind after Accept all takes in food', async () => 
 describe('an accepted workout reaches this phone (W31)', () => {
   it('is in the cache BEFORE it is opened, and can then be edited', async () => {
     await cacheWorkouts('u1', [workout('old')]);
-    mockListWorkouts.mockResolvedValue([workout('old'), workout('new-copy')]);
     // Read synchronously at the moment of the navigation, not afterwards.
     let rowsAtPush: unknown[] = [];
     mockPush.mockImplementation(() => {
       rowsAtPush = mockDb.raw.prepare("SELECT id FROM workout_cache WHERE id = 'new-copy'").all();
     });
     mockInbox.mockResolvedValue([card({ id: 's1' })]);
+    // A push started before the list lands could get the new plan deleted.
+    let syncsAtPull = -1;
+    mockListWorkouts.mockImplementation(async () => {
+      syncsAtPull = mockRequestSync.mock.calls.length;
+      return [workout('old'), workout('new-copy')];
+    });
 
     await render(<SharedScreen />);
     await fireEvent.press(await screen.findByTestId('share-accept-s1'));
 
     await waitFor(() => expect(mockPush).toHaveBeenCalledWith('/workout/new-copy'));
+    expect(syncsAtPull).toBe(0);
     // The two writes that used to say "This workout no longer exists".
     await saveLocalWorkoutItems('u1', 'new-copy', []);
     await expect(renameLocalWorkout('u1', 'new-copy', 'Mine now')).resolves.toBe(true);
@@ -509,7 +519,10 @@ describe('an accepted workout reaches this phone (W31)', () => {
     expect(screen.queryByTestId('share-card-s1')).toBeNull();
   });
 
-  it('does not navigate if the athlete left while the copy was on its way', async () => {
+  it.each([
+    ['closed', async (view: { unmount: () => unknown }) => void (await view.unmount())],
+    ['covered', async () => void (mockFocused = false)],
+  ])('does not navigate if the screen was %s while the copy was on its way', async (_how, leave) => {
     let arrive: (() => void) | undefined;
     mockListWorkouts.mockImplementation(
       () => new Promise((res) => (arrive = () => res([workout('new-copy')]))),
@@ -520,11 +533,11 @@ describe('an accepted workout reaches this phone (W31)', () => {
     await fireEvent.press(await screen.findByTestId('share-accept-s1'));
     await waitFor(() => expect(arrive).toBeDefined());
     // Said while waiting, so the row vanishing is not the only signal.
-    expect(screen.getByTestId('shared-landed')).toBeTruthy();
-    await view.unmount();
+    expect(screen.getByTestId('shared-landed')).toHaveTextContent(/Opening it…/);
+    await leave(view);
     arrive!();
 
-    // `requestSync` is the line before the mounted check, with no await between.
+    // `requestSync` is the line before that check, with no await between.
     await waitFor(() => expect(mockRequestSync).toHaveBeenCalledWith('share-accepted'));
     expect(mockPush).not.toHaveBeenCalled();
     expect(await cachedIDs()).toEqual(['new-copy']);
@@ -551,24 +564,46 @@ describe('an accepted workout reaches this phone (W31)', () => {
   };
 
   it('Accept all caches every copy, with one request', async () => {
-    mockListWorkouts.mockResolvedValue([workout('copy-s1'), workout('copy-s2')]);
+    let syncsAtPull = -1;
+    mockListWorkouts.mockImplementation(async () => {
+      syncsAtPull = mockRequestSync.mock.calls.length;
+      return [workout('copy-s1'), workout('copy-s2')];
+    });
 
     await acceptTwo();
 
-    expect(await screen.findByTestId('shared-landed')).toHaveTextContent(
+    await waitFor(() => expect(mockRequestSync).toHaveBeenCalledWith('share-accepted'));
+    expect(screen.getByTestId('shared-landed')).toHaveTextContent(
       'Accepted 2 — the copies are yours now.',
     );
-    expect(await cachedIDs()).toEqual(['copy-s1', 'copy-s2']);
+    expect(syncsAtPull).toBe(0);
     expect(mockListWorkouts).toHaveBeenCalledTimes(1);
+    expect(await cachedIDs()).toEqual(['copy-s1', 'copy-s2']);
+    for (const id of ['copy-s1', 'copy-s2']) {
+      await saveLocalWorkoutItems('u1', id, []);
+      await expect(renameLocalWorkout('u1', id, 'Mine now')).resolves.toBe(true);
+    }
   });
 
   it('Accept all says so when the copies did not reach this phone', async () => {
-    mockListWorkouts.mockRejectedValue(new Error('Network request failed'));
+    let fail: (() => void) | undefined;
+    mockListWorkouts.mockImplementation(
+      () => new Promise((_res, rej) => (fail = () => rej(new Error('Network request failed')))),
+    );
 
     await acceptTwo();
 
+    // Every card is gone, so this is the only thing saying it worked so far.
     expect(await screen.findByTestId('shared-landed')).toHaveTextContent(
-      'Accepted 2 — the copies are yours now. Your workouts aren’t on this phone yet: open Workouts when you’re online.',
+      'Accepted 2 — the copies are yours now.',
+    );
+    await waitFor(() => expect(fail).toBeDefined());
+    fail!();
+
+    await waitFor(() =>
+      expect(screen.getByTestId('shared-landed')).toHaveTextContent(
+        'Accepted 2 — the copies are yours now. Your workouts aren’t on this phone yet: open Workouts when you’re online.',
+      ),
     );
     expect(screen.queryByTestId('shared-action-error')).toBeNull();
   });

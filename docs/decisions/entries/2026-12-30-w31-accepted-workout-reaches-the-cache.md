@@ -25,9 +25,14 @@ Three choices worth knowing:
 - **A failed pull does not open the plan.** The accept is reported as worked,
   and the screen says to open Workouts online, which fills the cache. Opening
   it would show a plan that cannot be saved.
-- **No navigation if the screen was left** while the list was on its way.
+- **No navigation if the athlete moved on** while the list was on its way,
+  whether the screen was closed or another one was opened over it.
 
-**Left open.** `app/workout/[id].tsx` still shows a fetched plan without caching
-it, so a plan that reaches that screen without being cached first would fail the
-same way; the share paths now cache before opening. The window where a push
-already running races a `cacheWorkouts` from another screen is unchanged.
+**Left open.** Calling `requestSync` after the pull only stops this screen
+starting a push. A sync already running, or started by the foreground or backoff
+timer, can still be acknowledged between the list response and the cache write:
+`cacheWorkouts` then overwrites that edit with the older copy, or drops a
+just-created plan until the next pull. It needs an owed plan change and an
+overlapping sync, and the same window is in `workouts.tsx`, `session/start.tsx`
+and `seed.ts`, so it belongs in `cacheWorkouts`, not here. And
+`app/workout/[id].tsx` still shows a fetched plan without caching it.
