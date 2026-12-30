@@ -73,6 +73,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 PKG = ROOT / "package.json"
 CI = ROOT / ".github/workflows/ci.yml"
+NIGHTLY = CI.parent / "full-suite.yml"
 
 # What counts as a gate. Deliberately broad: the finding was about ANY gate
 # silently disappearing, and `lint:web` vanishing is exactly as bad as
@@ -305,6 +306,10 @@ def main() -> int:
 
     covered = reachable_from("verify", scripts)
     ci_text = strip_comments(CI.read_text()) if CI.exists() else ""
+    # Pull requests run the slim suite, so the full backend run lives in the
+    # nightly workflow; a gate run there still runs.
+    if ci_text and NIGHTLY.exists():
+        ci_text += strip_comments(NIGHTLY.read_text())
     if not ci_text:
         print(f"{CI} is missing or empty; cannot check CI coverage.", file=sys.stderr)
         return 1

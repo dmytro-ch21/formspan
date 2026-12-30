@@ -1,0 +1,88 @@
+name: Full suite
+
+# Pull requests run the slim suite (scripts/bat.py). Everything runs here, once a
+# night on main, and a failure opens an issue.
+on:
+  schedule:
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: full-suite
+  cancel-in-progress: false
+
+jobs:
+  mobile:
+    name: Every mobile test
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run test:mobile
+      - name: Tests that depend on what day it is (clock shift)
+        run: pnpm run check:test-clock
+
+  backend:
+    name: Every backend and engine test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: vola
+          POSTGRES_PASSWORD: vola_test
+          POSTGRES_DB: vola_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U vola"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgres://vola:vola_test@localhost:5432/vola_test?sslmode=disable
+      TEST_DATABASE_URL: postgres://vola:vola_test@localhost:5432/vola_test?sslmode=disable
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - run: go run ./cmd/migrate up
+        working-directory: backend
+      - run: python3 scripts/check-api-tests.py --mode all
+      - run: go test -timeout 3m ./...
+        working-directory: engine
+
+  report:
+    name: Say so when it fails
+    needs: [mobile, backend]
+    # A job that hits its timeout ends "cancelled", which failure() ignores.
+    if: always() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Open an issue, or add to the open one
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="Nightly full suite is failing"
+          n=$(gh issue list --state open --search "\"$title\" in:title" --json number -q '.[0].number')
+          if [ -n "$n" ]; then
+            gh issue comment "$n" --body "Failed again: $RUN"
+          else
+            gh issue create --title "$title" --body "A test outside the slim suite fails on main: $RUN"
+          fi
