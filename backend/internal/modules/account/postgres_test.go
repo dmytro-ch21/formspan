@@ -317,7 +317,9 @@ func TestEraseRemovesEverythingOfTheirsAndNothingElse(t *testing.T) {
 	if err != nil || !slices.Contains(due, DueAccount{a, true}) {
 		t.Fatalf("due = %v, %v; want the sign-in recorded as removed", due, err)
 	}
-	exec(t, pool, `UPDATE account_deletions SET signin_removed_at = now() - interval '1 hour' WHERE user_id = 'acct_it_a'`)
+	exec(t, pool, `UPDATE account_deletions SET signin_removed_at = now() - interval '23 hours' WHERE user_id = 'acct_it_a'`)
+	forget(false, "inside a day")
+	exec(t, pool, `UPDATE account_deletions SET signin_removed_at = now() - interval '25 hours' WHERE user_id = 'acct_it_a'`)
 	forget(true, "afterwards")
 	if st, _ = repo.Status(ctx, a); st.Pending {
 		t.Fatalf("status after forget = %+v", st)

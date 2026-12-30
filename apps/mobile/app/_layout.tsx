@@ -1,4 +1,6 @@
 import { ClerkProvider, useAuth, useSignUp } from '@clerk/clerk-expo';
+import { DeletionPendingScreen } from '@/components/account/DeletionPendingScreen';
+import { useAccountDeletion, useDeletionAthlete } from '@/lib/accountDeletion';
 import { useAuthToken } from '@/lib/useAuthToken';
 import { clearTelemetryForSignOut, installTelemetry } from '@/lib/telemetryClient';
 import { initSounds } from '@/lib/sounds';
@@ -152,6 +154,11 @@ function RootLayoutNav() {
   // — `isSignedIn` itself is untouched everywhere else (the "signed in on an
   // auth screen" branch still reacts instantly, as it always has).
   const signedOutConfirmed = useResumeSignOutGuard(isLoaded, isSignedIn, clerkGetToken);
+
+  // N600.
+  const athlete = useDeletionAthlete(isSignedIn, userId, signedOutConfirmed);
+  const deletion = useAccountDeletion(athlete, getToken);
+  const locked = deletion?.pending ? deletion : null;
 
   // A sign-up that got as far as "account created, email not yet verified" and
   // was then interrupted — a killed app, a lost connection. Clerk keeps it on
@@ -340,7 +347,10 @@ function RootLayoutNav() {
   // is what keeps the splash from lifting off one.
   return (
     <View style={styles.root}>
-      {isLoaded ? <RootStack /> : null}
+      {/* N600. In place of the app, not over it: a sheet, a modal, a deep link
+          or Android's Back would all get past something drawn on top. */}
+      {isLoaded && !locked ? <RootStack /> : null}
+      {athlete && locked ? <DeletionPendingScreen userId={athlete} deletion={locked} /> : null}
       {splashDone ? null : (
         <AnimatedSplash ready={isLoaded} onFinish={() => setSplashDone(true)} />
       )}
@@ -428,6 +438,7 @@ function RootStack() {
         {/* A sheet, so swiping down closes the story. */}
         <Stack.Screen name="recap" options={{ presentation: 'modal', headerShown: false }} />
         <Stack.Screen name="settings/units" options={{ title: 'Units' }} />
+        <Stack.Screen name="account/delete" options={{ title: 'Delete account' }} />
         <Stack.Screen name="profile/edit" options={{ title: 'Edit profile' }} />
         {/* The check-in for one day. Titled here so the back button from it
             reads sensibly rather than "[date]". */}

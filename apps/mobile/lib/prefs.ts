@@ -534,3 +534,6 @@ export const PREF_REST_LOCK_ALERT = 'rest_lock_alert';
 
 /** `'0'` hides the numbers on the year recap's poster and its shared image. */
 export const PREF_RECAP_NUMBERS = 'recap_numbers';
+
+/** The last answer about a pending account deletion (N600). */
+export const PREF_ACCOUNT_DELETION = 'account_deletion';
