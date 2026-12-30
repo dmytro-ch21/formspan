@@ -32,7 +32,7 @@ export const SECTION_COPY: Record<SectionKey, { label: string; hint: string }> =
   weight: { label: 'Body weight', hint: 'Your latest weigh-in. Off unless you turn it on.' },
   programs: {
     label: 'Programs',
-    hint: 'Workouts you made. Friends can save a copy. Your notes are not included.',
+    hint: 'Your workouts, including copies of VOLA or public ones. Not ones a friend sent you. Notes stay private.',
   },
   recipes: {
     label: 'Recipes',

@@ -69,8 +69,12 @@ export function isItemKind(kind: unknown): kind is ItemKind {
 }
 
 // encodeURIComponent leaves "." and ".." alone, and both climb the path.
+export function isPathValue(value: unknown): value is string {
+  return typeof value === 'string' && value !== '' && value !== '.' && value !== '..';
+}
+
 function segment(value: string): string {
-  if (!value || value === '.' || value === '..') throw new Error('Not a name.');
+  if (!isPathValue(value)) throw new Error('Not a name.');
   return encodeURIComponent(value);
 }
 

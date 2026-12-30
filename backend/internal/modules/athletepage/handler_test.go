@@ -468,3 +468,24 @@ func TestAReceivedProgramIsNotPublished(t *testing.T) {
 		}
 	}
 }
+
+// Each switch hides its own section's items and nothing else.
+func TestEachItemSwitchGatesOnlyItsOwnKind(t *testing.T) {
+	x := newHarness(t)
+	x.befriend(t)
+	for hidden, set := range map[int]string{0: "programs = FALSE, recipes = TRUE", 1: "programs = TRUE, recipes = FALSE"} {
+		x.exec(t, `UPDATE profile_page_settings SET `+set+` WHERE user_id = $1`, owner)
+		for i, path := range opened {
+			want, copied := http.StatusOK, http.StatusCreated
+			if i == hidden {
+				want, copied = http.StatusNotFound, http.StatusNotFound
+			}
+			if code, body := x.call(t, pal, "GET", path, ""); code != want {
+				t.Errorf("%s: open %s = %d, want %d %s", set, path, code, want, body)
+			}
+			if code, body := x.call(t, pal, "POST", path+"/copy", ""); code != copied {
+				t.Errorf("%s: copy %s = %d, want %d %s", set, path, code, copied, body)
+			}
+		}
+	}
+}

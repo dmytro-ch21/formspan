@@ -42,7 +42,11 @@ jest.mock('@/lib/prefs', () => ({
 }));
 
 const mockRequestSync = jest.fn();
-jest.mock('@/lib/sync', () => ({ request: (...a: unknown[]) => mockRequestSync(...a) }));
+const mockSynced = { at: 0 };
+jest.mock('@/lib/sync', () => ({
+  request: (...a: unknown[]) => mockRequestSync(...a),
+  useSyncState: () => ({ syncing: false, lastSyncAt: mockSynced.at }),
+}));
 
 // The swipe gesture has its own suite (`swipeToDelete.test.tsx`); this stands
 // in a plain button that fires `onDelete` on press — the same substitution the
@@ -529,4 +533,14 @@ it('offers to add every saved food to a meal, once each', async () => {
   expect(screen.getByTestId(`saved-foods-add-${food().id}`)).toBeTruthy();
   expect(screen.getByTestId('recent-saved-foods-add-s9')).toBeTruthy();
   expect(screen.queryByTestId('saved-foods-add-s9')).toBeNull();
+});
+
+it('reads again when a sync finishes, so a copy made elsewhere appears', async () => {
+  const view = await render(<SavedFoodsScreen />);
+  await act(async () => {});
+  const before = mockLocalFoods.mock.calls.length;
+  mockSynced.at++;
+  await view.rerender(<SavedFoodsScreen />);
+  await act(async () => {});
+  expect(mockLocalFoods.mock.calls.length).toBeGreaterThan(before);
 });

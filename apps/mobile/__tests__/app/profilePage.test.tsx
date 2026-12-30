@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { ApiError } from '@/lib/apiError';
 
 import AthleteScreen from '../../app/athlete/[username]';
 import ProfileItemScreen from '../../app/profile-item';
@@ -23,6 +24,12 @@ const mockRefocus = { current: 0 };
 jest.mock('@/lib/profile', () => ({ getProfile: () => mockProfile() }));
 jest.mock('@/lib/foodLog', () => ({ forgetSavedFoodsPulled: (u: string) => mockForget(u) }));
 jest.mock('@/lib/sync', () => ({ request: (r: string) => mockSync(r) }));
+const mockList = jest.fn(async () => [{ id: 'mine-1' }]);
+const mockCache = jest.fn(async (_u: string, _list: object[]) => {});
+jest.mock('@/lib/workouts', () => ({ listWorkouts: () => mockList() }));
+jest.mock('@/lib/sessionStore', () => ({
+  cacheWorkouts: (u: string, list: object[]) => mockCache(u, list),
+}));
 jest.mock('@/lib/apiError', () => ({
   ApiError: class extends Error {},
   isNotFound: (e: { status?: number }) => e?.status === 404,
@@ -105,6 +112,8 @@ beforeEach(() => {
   mockParams = {};
   mockForget.mockClear();
   mockSync.mockClear();
+  mockList.mockClear();
+  mockCache.mockClear();
 });
 
 describe('an athlete’s page', () => {
@@ -302,6 +311,10 @@ describe('the one-time notice', () => {
   });
 });
 
+/** What `apiRequest` throws for an answer from the server. */
+const refusal = (status: number) =>
+  Object.assign(Object.create(ApiError.prototype) as Error, { status });
+
 describe('programs and recipes', () => {
   const program = {
     id: 'w1',
@@ -336,7 +349,7 @@ describe('programs and recipes', () => {
     });
   });
 
-  it('saves a copy of a program and opens your own', async () => {
+  it('puts a copied program on this phone before offering to open it', async () => {
     mockParams = { kind: 'program', id: 'w1' };
     answer();
     await render(<ProfileItemScreen />);
@@ -344,11 +357,22 @@ describe('programs and recipes', () => {
     expect(screen.getByText('3 × 5 · 80kg')).toBeTruthy();
     await tap('Save a copy');
     expect(mockApi).toHaveBeenCalledWith('POST', '/users/sam/programs/w1/copy', undefined);
-    expect(mockSync).toHaveBeenCalled();
-    expect(mockForget).not.toHaveBeenCalled();
+    expect(mockCache).toHaveBeenCalledWith('me', [{ id: 'mine-1' }]);
     expect(screen.queryByText('Save a copy')).toBeNull();
     await tap('Open your copy');
     expect(mockPush).toHaveBeenCalledWith({ pathname: '/workout/[id]', params: { id: 'mine-1' } });
+  });
+
+  it('does not offer to open a program this phone could not fetch', async () => {
+    mockParams = { kind: 'program', id: 'w1' };
+    answer();
+    mockList.mockRejectedValueOnce(new Error('offline'));
+    await render(<ProfileItemScreen />);
+    await waitFor(() => screen.getByText('Bench Press'));
+    await tap('Save a copy');
+    expect(screen.getByText(/isn’t on this phone yet/)).toBeTruthy();
+    expect(screen.queryByText('Open your copy')).toBeNull();
+    expect(screen.queryByText('Save a copy')).toBeNull();
   });
 
   it('makes the phone pull its foods after saving a recipe', async () => {
@@ -358,8 +382,54 @@ describe('programs and recipes', () => {
     await waitFor(() => screen.getByText('Rolled oats'));
     await tap('Save a copy');
     expect(mockForget).toHaveBeenCalledWith('me');
+    expect(mockSync).toHaveBeenCalled();
     await tap('Go to your foods');
     expect(mockPush).toHaveBeenCalledWith('/food/saved');
+  });
+
+  it('takes a withdrawn item off the screen when the save finds it gone', async () => {
+    mockParams = { kind: 'program', id: 'w1' };
+    answer(() => {
+      throw refusal(404);
+    });
+    await render(<ProfileItemScreen />);
+    await waitFor(() => screen.getByText('Bench Press'));
+    await tap('Save a copy');
+    expect(screen.queryByText('Bench Press')).toBeNull();
+    expect(screen.queryByText('Save a copy')).toBeNull();
+    expect(screen.getByText('This program isn’t shared any more.')).toBeTruthy();
+  });
+
+  it.each([
+    ['refused', 400, 'Couldn’t save a copy. Try again.', 0],
+    ['a gateway error', 502, /Check your own list/, 1],
+    ['lost', 0, /Check your own list/, 1],
+  ])('says what is known when the save is %s', async (_name, status, words, looked) => {
+    mockParams = { kind: 'recipe', id: 'r1' };
+    answer(() => {
+      throw status ? refusal(status) : new Error('offline');
+    });
+    await render(<ProfileItemScreen />);
+    await waitFor(() => screen.getByText('Rolled oats'));
+    await tap('Save a copy');
+    expect(screen.getByText(words)).toBeTruthy();
+    expect(mockSync).toHaveBeenCalledTimes(looked);
+  });
+
+  it('offers no copy of your own', async () => {
+    mockParams = { kind: 'program', id: 'w1', mine: '1' };
+    answer();
+    await render(<ProfileItemScreen />);
+    await waitFor(() => screen.getByText('Bench Press'));
+    expect(screen.queryByText('Save a copy')).toBeNull();
+  });
+
+  it('says so when it is no longer shared', async () => {
+    mockParams = { kind: 'program', id: 'w1' };
+    mockApi.mockRejectedValue(Object.assign(new Error('nf'), { status: 404 }));
+    await render(<ProfileItemScreen />);
+    await waitFor(() => screen.getByText('This program isn’t shared any more.'));
+    expect(screen.queryByText('Try again')).toBeNull();
   });
 
   it.each([

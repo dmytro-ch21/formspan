@@ -98,7 +98,7 @@ import {
   sharedFromLine,
   type SavedFoodsSort,
 } from '@/lib/savedFoodsSort';
-import { request as requestSync } from '@/lib/sync';
+import { request as requestSync, useSyncState } from '@/lib/sync';
 import { PressableScale } from '@/components/ui/PressableScale';
 
 const DELETE_ACTIONS = [{ name: 'delete', label: 'Delete' }] as const;
@@ -214,6 +214,18 @@ export default function SavedFoodsScreen() {
       void load(qRef.current, sortRef.current);
     }, [load]),
   );
+
+  // Read again when a sync starts or finishes: a copy made on the server can
+  // land after this screen is already open.
+  const { syncing, lastSyncAt } = useSyncState();
+  // Only on a change: the focus effect above already did the first read.
+  const syncMark = `${syncing}/${lastSyncAt}`;
+  const seenMark = useRef(syncMark);
+  useEffect(() => {
+    if (seenMark.current === syncMark) return;
+    seenMark.current = syncMark;
+    void load(qRef.current, sortRef.current);
+  }, [syncMark, load]);
 
   /**
    * The sort is remembered; the search box is not — the Library's split, for

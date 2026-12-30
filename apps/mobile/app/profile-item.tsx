@@ -9,10 +9,13 @@ import { Typography } from '@/constants/Typography';
 import { vola } from '@/constants/Colors';
 import { ApiError, isNotFound } from '@/lib/apiError';
 import { forgetSavedFoodsPulled } from '@/lib/foodLog';
+import { cacheWorkouts } from '@/lib/sessionStore';
+import { listWorkouts } from '@/lib/workouts';
 import {
   copyFriendItem,
   fetchFriendItem,
   isItemKind,
+  isPathValue,
   type ItemKind,
   type ProgramDetail,
   type RecipeDetail,
@@ -35,7 +38,7 @@ export default function ProfileItemScreen() {
     kind: ItemKind;
     id: string;
   }>();
-  if (!isItemKind(kind)) {
+  if (!isItemKind(kind) || !isPathValue(username) || !isPathValue(id)) {
     return (
       <View style={styles.scroll}>
         <Text style={styles.muted}>There is nothing here.</Text>
@@ -59,7 +62,8 @@ function ItemView() {
   const { units, unitsReady } = useUnits();
   const [item, setItem] = useState<Item | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [copy, setCopy] = useState<string | null>(null);
+  // `onPhone`: a program can only be edited once it is in this phone's cache.
+  const [copy, setCopy] = useState<{ id: string; onPhone: boolean } | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
 
@@ -88,23 +92,41 @@ function ItemView() {
     }, [load]),
   );
 
+  // A copy is made on the server, so this phone has not heard of it yet.
+  // True when it is here and can be opened.
+  const bringOver = async (): Promise<boolean> => {
+    if (!userId) return false;
+    try {
+      if (kind === 'recipe') {
+        await forgetSavedFoodsPulled(userId);
+        request('profile-item-copied');
+      } else {
+        // The whole list: the cache drops whatever is missing from it.
+        await cacheWorkouts(userId, await listWorkouts(getToken, 'mine'));
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
   const save = async () => {
     setSaving(true);
     setSaveError(null);
     try {
       const made = await copyFriendItem(getToken, username, kind, id);
-      // Made on the server, so this phone has not heard of it yet.
-      if (kind === 'recipe' && userId) await forgetSavedFoodsPulled(userId);
-      request('profile-item-copied');
-      setCopy(made.id);
+      setCopy({ id: made.id, onPhone: await bringOver() });
     } catch (err) {
-      setSaveError(
-        isNotFound(err)
-          ? gone
-          : err instanceof ApiError
-            ? 'Couldn’t save a copy. Try again.'
-            : 'Couldn’t confirm the copy. Check your own list before trying again.',
-      );
+      if (isNotFound(err)) {
+        setItem(null);
+        setError(gone);
+      } else if (err instanceof ApiError && err.status >= 400 && err.status < 500) {
+        setSaveError('Couldn’t save a copy. Try again.');
+      } else {
+        // It may have been saved and the reply lost.
+        void bringOver();
+        setSaveError('Couldn’t confirm the copy. Check your own list before trying again.');
+      }
     } finally {
       setSaving(false);
     }
@@ -112,7 +134,7 @@ function ItemView() {
 
   const openCopy = () => {
     if (!copy) return;
-    if (kind === 'program') router.push({ pathname: '/workout/[id]', params: { id: copy } });
+    if (kind === 'program') router.push({ pathname: '/workout/[id]', params: { id: copy.id } });
     else router.push('/food/saved');
   };
 
@@ -156,14 +178,16 @@ function ItemView() {
             (copy ? (
               <View style={styles.saved}>
                 <Text style={styles.muted} accessibilityLiveRegion="polite">
-                  {kind === 'program' ? 'Saved to your workouts.' : 'Saved to your foods.'}
+                  {savedCopy(kind, copy.onPhone)}
                 </Text>
-                <Button
-                  label={kind === 'program' ? 'Open your copy' : 'Go to your foods'}
-                  variant="secondary"
-                  onPress={openCopy}
-                  testID="profile-item-open"
-                />
+                {(kind === 'recipe' || copy.onPhone) && (
+                  <Button
+                    label={kind === 'program' ? 'Open your copy' : 'Go to your foods'}
+                    variant="secondary"
+                    onPress={openCopy}
+                    testID="profile-item-open"
+                  />
+                )}
               </View>
             ) : (
               <Button
@@ -183,6 +207,13 @@ function ItemView() {
       )}
     </ScrollView>
   );
+}
+
+function savedCopy(kind: ItemKind, onPhone: boolean): string {
+  if (kind === 'recipe') return 'Saved to your foods. It appears once your phone syncs.';
+  return onPhone
+    ? 'Saved to your workouts.'
+    : 'Saved to your workouts. It isn’t on this phone yet: open your workouts with a connection.';
 }
 
 function targets(i: ProgramDetail['items'][number], u: UnitSystem): string {
