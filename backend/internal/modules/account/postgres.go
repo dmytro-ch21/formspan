@@ -79,6 +79,8 @@ var erasures = []erasure{
 	// A friend keeps the food they were sent, without the sender.
 	{[]string{"nutrition_foods.shared_by_user_id"},
 		`UPDATE nutrition_foods SET shared_by_user_id = '` + DeletedUser + `' WHERE shared_by_user_id = $1`},
+	{[]string{"workouts.shared_by_user_id"},
+		`UPDATE workouts SET shared_by_user_id = '` + DeletedUser + `' WHERE shared_by_user_id = $1`},
 	deleteBy("biometric_samples", "user_id"),
 	deleteBy("body_checkins", "user_id"),
 	deleteBy("body_phases", "user_id"),

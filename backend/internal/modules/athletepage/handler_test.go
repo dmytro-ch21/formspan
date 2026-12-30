@@ -430,3 +430,41 @@ func TestAnOlderClientDoesNotDecideTheNewSwitches(t *testing.T) {
 		t.Errorf("a later save turned them off: %s", body)
 	}
 }
+
+// A workout somebody sent them, and their own duplicate of it, are not theirs
+// to publish.
+func TestAReceivedProgramIsNotPublished(t *testing.T) {
+	x := newHarness(t)
+	x.befriend(t)
+	repo := workout.NewPostgresRepository(x.pool)
+	ctx := context.Background()
+	x.exec(t, `INSERT INTO workouts (id, owner_user_id, name, sport, visibility)
+		VALUES ('page_it_sent', $1, 'Somebody elses plan', 'strength', 'private')`, stranger)
+	tx, err := x.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	received, ok, err := repo.CopyTo(ctx, tx, "page_it_sent", stranger, owner)
+	if err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	duplicate, err := repo.Copy(ctx, owner, received)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, page := x.page(t, pal); strings.Contains(page, "Somebody elses plan") {
+		t.Errorf("the page lists a received program: %s", page)
+	}
+	for _, id := range []string{received, duplicate.ID} {
+		path := "/v1/users/pageowner/programs/" + id
+		if code, body := x.call(t, pal, "GET", path, ""); code != http.StatusNotFound {
+			t.Errorf("opened it: %d %s", code, body)
+		}
+		if code, body := x.call(t, pal, "POST", path+"/copy", ""); code != http.StatusNotFound {
+			t.Errorf("copied it: %d %s", code, body)
+		}
+	}
+}

@@ -72,6 +72,7 @@ var seedBetween = []string{
 	`INSERT INTO shares (resource_type, resource_id, resource_label, from_user_id, to_user_id) VALUES ('workout', '{u}_w', 'w', '{u}', '{o}')`,
 	`INSERT INTO shares (resource_type, resource_id, resource_label, from_user_id, to_user_id) VALUES ('workout', '{o}_w_{u}', 'w', '{o}', '{u}')`,
 	`INSERT INTO nutrition_foods (id, user_id, kind, name, serving_label, kcal, protein_g, carb_g, fat_g, shared_by_user_id, shared_at) VALUES (gen_random_uuid(), '{o}', 'food', 'from {u}', '1', 1, 1, 1, 1, '{u}', now())`,
+	`INSERT INTO workouts (id, owner_user_id, name, sport, visibility, shared_by_user_id, shared_at) VALUES ('{o}_got_{u}', '{o}', 'from {u}', 'strength', 'private', '{u}', now())`,
 }
 
 func openDB(t *testing.T) (*PostgresRepository, *pgxpool.Pool) {
@@ -264,6 +265,10 @@ func TestEraseRemovesEverythingOfTheirsAndNothingElse(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT shared_by_user_id FROM nutrition_foods WHERE user_id = $1 AND name = $2`,
 		b, "from "+a).Scan(&sender); err != nil || sender != DeletedUser {
 		t.Errorf("friend's copy: sender %q, err %v; want it kept and anonymous", sender, err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT shared_by_user_id FROM workouts WHERE id = $1`, b+"_got_"+a).
+		Scan(&sender); err != nil || sender != DeletedUser {
+		t.Errorf("friend's workout: sender %q, err %v; want it kept and anonymous", sender, err)
 	}
 	var workout *string
 	if err := pool.QueryRow(ctx, `SELECT workout_id FROM plans WHERE id = 'acct_it_b_p2'`).Scan(&workout); err != nil || workout != nil {

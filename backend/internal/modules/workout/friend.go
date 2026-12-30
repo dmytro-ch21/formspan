@@ -39,12 +39,16 @@ type ProgramDetail struct {
 
 const maxProgramsShown = 30
 
+// theirProgram is the rule for the list, the detail and the copy alike: the
+// athlete's own, not one somebody sent them.
+const theirProgram = `owner_user_id = $1 AND shared_by_user_id IS NULL`
+
 func (r *PostgresRepository) ProgramsOf(ctx context.Context, ownerID string) ([]Program, error) {
 	rows, err := r.pool.Query(ctx, `
 		SELECT w.id, w.name, w.sport,
 		       (SELECT count(*) FROM workout_items i WHERE i.workout_id = w.id)
 		FROM workouts w
-		WHERE w.owner_user_id = $1
+		WHERE `+theirProgram+`
 		ORDER BY w.updated_at DESC, w.id
 		LIMIT $2`, ownerID, maxProgramsShown)
 	if err != nil {
@@ -67,7 +71,7 @@ func (r *PostgresRepository) ProgramsOf(ctx context.Context, ownerID string) ([]
 func (r *PostgresRepository) ProgramOf(ctx context.Context, ownerID, id string) (ProgramDetail, error) {
 	d := ProgramDetail{Items: []ProgramItem{}}
 	err := r.pool.QueryRow(ctx,
-		`SELECT id, name, sport FROM workouts WHERE id = $1 AND owner_user_id = $2`, id, ownerID).
+		`SELECT id, name, sport FROM workouts WHERE `+theirProgram+` AND id = $2`, ownerID, id).
 		Scan(&d.ID, &d.Name, &d.Sport)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return d, ErrNotFound
@@ -107,7 +111,7 @@ func (r *PostgresRepository) CopyProgram(ctx context.Context, ownerID, id, newOw
 	// CopyTo would also copy a public workout the athlete merely sees.
 	var one int
 	err = tx.QueryRow(ctx,
-		`SELECT 1 FROM workouts WHERE id = $1 AND owner_user_id = $2 FOR SHARE`, id, ownerID).Scan(&one)
+		`SELECT 1 FROM workouts WHERE `+theirProgram+` AND id = $2 FOR SHARE`, ownerID, id).Scan(&one)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", ErrNotFound
 	}
