@@ -17,6 +17,8 @@ function mealLabel(m: Meal): string {
   return m === 'snack' ? 'Snacks' : m[0].toUpperCase() + m.slice(1);
 }
 
+const count = (n: number) => `${n} ${n === 1 ? 'portion' : 'portions'}`;
+
 /**
  * "Add" on a saved or shared food: which meal today, how many portions.
  *
@@ -50,6 +52,12 @@ export function AddToMeal({
     setPortions(1);
     setError(null);
     setOpen(true);
+  };
+
+  const step = (by: number) => {
+    const next = Math.max(STEP, portions + by);
+    setPortions(next);
+    AccessibilityInfo.announceForAccessibility(count(next));
   };
 
   const add = async () => {
@@ -121,7 +129,7 @@ export function AddToMeal({
 
               <View style={styles.portions}>
                 <PressableScale
-                  onPress={() => setPortions((p) => Math.max(STEP, p - STEP))}
+                  onPress={() => step(-STEP)}
                   style={styles.step}
                   accessibilityRole="button"
                   accessibilityLabel="Fewer portions"
@@ -131,14 +139,14 @@ export function AddToMeal({
                 </PressableScale>
                 <View style={styles.count}>
                   <Text style={styles.countText}>
-                    {portions} {portions === 1 ? 'portion' : 'portions'}
+                    {count(portions)}
                   </Text>
                   {food.serving_label ? (
                     <Text style={styles.muted}>1 portion = {food.serving_label}</Text>
                   ) : null}
                 </View>
                 <PressableScale
-                  onPress={() => setPortions((p) => p + STEP)}
+                  onPress={() => step(STEP)}
                   style={styles.step}
                   accessibilityRole="button"
                   accessibilityLabel="More portions"
@@ -186,6 +194,7 @@ export function AddToMeal({
                 style={[styles.confirm, { backgroundColor: accent.accent }]}
                 accessibilityRole="button"
                 accessibilityState={{ disabled: busy }}
+                accessibilityLabel={`Add ${count(portions)} to ${mealLabel(meal)} today`}
                 testID="add-to-meal-confirm"
               >
                 <Text style={[styles.confirmText, { color: accent.on }]}>

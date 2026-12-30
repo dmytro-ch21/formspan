@@ -248,9 +248,6 @@ export default function RecipeScreen() {
   if (picking && userId) {
     return (
       <KeyboardAwareScrollView contentContainerStyle={styles.scroll}>
-      {load.status === 'editing' && !touched ? (
-        <AddToMeal food={load.food} label="Add to a meal" wide testID="recipe-add-to-meal" />
-      ) : null}
         <Stack.Screen options={{ title: 'Add an ingredient' }} />
         <IngredientPicker
           userId={userId}
@@ -272,6 +269,9 @@ export default function RecipeScreen() {
         options={{ title: load.status === 'fresh' ? 'New recipe' : 'Edit recipe' }}
       />
 
+      {load.status === 'editing' && !touched ? (
+        <AddToMeal food={load.food} label="Add to a meal" wide testID="recipe-add-to-meal" />
+      ) : null}
       {shareSync?.rejected ? (
         <Text style={styles.problem} accessibilityLiveRegion="polite" testID="recipe-rejected">
           {savedFoodProblemCopy({ reason: shareSync.rejected, onServer: !shareSync.unsynced })}

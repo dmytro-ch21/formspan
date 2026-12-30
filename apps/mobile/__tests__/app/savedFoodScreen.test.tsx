@@ -335,3 +335,11 @@ jest.mock('@/components/food/AddToMeal', () => {
     ),
   };
 });
+
+it('offers to add a saved food to a meal, until an edit is unsaved', async () => {
+  await open();
+  await act(async () => {});
+  expect(screen.getByTestId('saved-add-to-meal')).toBeTruthy();
+  await act(async () => fireEvent.changeText(screen.getByTestId('saved-name'), 'Renamed'));
+  expect(screen.queryByTestId('saved-add-to-meal')).toBeNull();
+});

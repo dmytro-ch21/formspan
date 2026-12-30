@@ -402,6 +402,8 @@ export default function SavedFoodsScreen() {
         {/* The sort chips double as the full list's heading. `accessibilityRole`
             "button" with `selected`, not "tab": these reorder one list, they
             do not switch between views. */}
+        {/* Nothing to sort when everything is in the spotlight above. */}
+        {rest === null || rest.length > 0 || !foods?.length ? (
         <RNView style={styles.chipRow} accessibilityRole="radiogroup" accessibilityLabel="Sort saved foods">
           <Text style={styles.chipRowLabel}>Sort</Text>
           {SAVED_FOODS_SORTS.map((s) => {
@@ -424,6 +426,7 @@ export default function SavedFoodsScreen() {
             );
           })}
         </RNView>
+        ) : null}
 
         {foods === null && !error ? (
           <ActivityIndicator style={styles.loading} accessibilityLabel="Loading your saved foods" />

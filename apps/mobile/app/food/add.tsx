@@ -647,11 +647,14 @@ export default function AddFoodScreen() {
         })}
       </View>
 
-      <SectionHeader
-        label={
-          q.trim() ? 'Matches' : scope === 'all' ? 'Recent' : scope === 'mine' ? 'My foods' : 'Recipes'
-        }
-      />
+      {/* No empty "Recent" heading sitting above the saved list. */}
+      {shown.length > 0 || savedRest.length === 0 ? (
+        <SectionHeader
+          label={
+            q.trim() ? 'Matches' : scope === 'all' ? 'Recent' : scope === 'mine' ? 'My foods' : 'Recipes'
+          }
+        />
+      ) : null}
 
       {shown.map(savedRow)}
 
