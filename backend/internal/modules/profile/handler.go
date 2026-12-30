@@ -322,7 +322,7 @@ func (h *Handler) Lookup(w http.ResponseWriter, r *http.Request) {
 	// GET /v1/users/Dmytro failing to find dmytro would read as broken to
 	// every human who typed it.
 	u := strings.ToLower(strings.TrimSpace(r.PathValue("username")))
-	if !usernamePattern.MatchString(u) || reservedUsernames[u] || impersonates(u) {
+	if !CouldBeSomeone(u) {
 		apihttp.WriteError(w, http.StatusNotFound, apihttp.CodeNotFound, "no such user")
 		return
 	}
@@ -337,4 +337,9 @@ func (h *Handler) Lookup(w http.ResponseWriter, r *http.Request) {
 	}
 	h.presentPublic(r, p)
 	apihttp.WriteJSON(w, http.StatusOK, p)
+}
+
+// CouldBeSomeone reports whether a lowercased handle can belong to a person.
+func CouldBeSomeone(u string) bool {
+	return usernamePattern.MatchString(u) && !reservedUsernames[u] && !impersonates(u)
 }
