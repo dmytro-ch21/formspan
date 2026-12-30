@@ -46,9 +46,9 @@ func (r *PostgresRepository) Leaving(ctx context.Context, userID string) (bool, 
 func (r *PostgresRepository) Settings(ctx context.Context, userID string) (Settings, bool, error) {
 	var s Settings
 	err := r.pool.QueryRow(ctx, `
-		SELECT belt, badges, records, training, weight
+		SELECT belt, badges, records, training, weight, programs, recipes
 		FROM profile_page_settings WHERE user_id = $1`, userID).
-		Scan(&s.Belt, &s.Badges, &s.Records, &s.Training, &s.Weight)
+		Scan(&s.Belt, &s.Badges, &s.Records, &s.Training, &s.Weight, &s.Programs, &s.Recipes)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return DefaultSettings, false, nil
 	}
@@ -60,11 +60,11 @@ func (r *PostgresRepository) Settings(ctx context.Context, userID string) (Setti
 
 func (r *PostgresRepository) SaveSettings(ctx context.Context, userID string, s Settings) error {
 	_, err := r.pool.Exec(ctx, `
-		INSERT INTO profile_page_settings (user_id, belt, badges, records, training, weight)
-		VALUES ($1, $2, $3, $4, $5, $6)
+		INSERT INTO profile_page_settings (user_id, belt, badges, records, training, weight, programs, recipes)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 		ON CONFLICT (user_id) DO UPDATE SET belt = $2, badges = $3, records = $4,
-			training = $5, weight = $6, updated_at = now()`,
-		userID, s.Belt, s.Badges, s.Records, s.Training, s.Weight)
+			training = $5, weight = $6, programs = $7, recipes = $8, updated_at = now()`,
+		userID, s.Belt, s.Badges, s.Records, s.Training, s.Weight, s.Programs, s.Recipes)
 	if err != nil {
 		return fmt.Errorf("athletepage: save settings: %w", err)
 	}

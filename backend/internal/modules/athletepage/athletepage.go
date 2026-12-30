@@ -13,7 +13,9 @@ import (
 	"github.com/dmytro-ch21/vola/backend/internal/modules/accomplishment"
 	"github.com/dmytro-ch21/vola/backend/internal/modules/bjj"
 	"github.com/dmytro-ch21/vola/backend/internal/modules/feed"
+	"github.com/dmytro-ch21/vola/backend/internal/modules/nutrition"
 	"github.com/dmytro-ch21/vola/backend/internal/modules/session"
+	"github.com/dmytro-ch21/vola/backend/internal/modules/workout"
 )
 
 // Flag turns the sections on for everyone.
@@ -28,11 +30,15 @@ type Settings struct {
 	Records  bool `json:"records"`
 	Training bool `json:"training"`
 	Weight   bool `json:"weight"`
+	Programs bool `json:"programs"`
+	Recipes  bool `json:"recipes"`
 }
 
 // DefaultSettings is what the athlete is offered, and what their own preview
 // shows. Friends see NOTHING until the athlete has saved their switches once.
-var DefaultSettings = Settings{Belt: true, Badges: true, Records: true, Training: true}
+var DefaultSettings = Settings{
+	Belt: true, Badges: true, Records: true, Training: true, Programs: true, Recipes: true,
+}
 
 // Owner is the athlete whose page is asked for. ID never leaves the server.
 type Owner struct {
@@ -85,6 +91,9 @@ type Page struct {
 	Records  *[]ExerciseRecords `json:"records,omitempty"`
 	Training *[]feed.Recent     `json:"training,omitempty"`
 	Weight   *Weight            `json:"weight,omitempty"`
+
+	Programs *[]workout.Program        `json:"programs,omitempty"`
+	Recipes  *[]nutrition.SharedRecipe `json:"recipes,omitempty"`
 }
 
 type Repository interface {

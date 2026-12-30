@@ -16,7 +16,9 @@ import (
 	"github.com/dmytro-ch21/vola/backend/internal/modules/featureflag"
 	"github.com/dmytro-ch21/vola/backend/internal/modules/feed"
 	"github.com/dmytro-ch21/vola/backend/internal/modules/friend"
+	"github.com/dmytro-ch21/vola/backend/internal/modules/nutrition"
 	"github.com/dmytro-ch21/vola/backend/internal/modules/session"
+	"github.com/dmytro-ch21/vola/backend/internal/modules/workout"
 	"github.com/dmytro-ch21/vola/backend/internal/platform/auth"
 )
 
@@ -25,6 +27,9 @@ const (
 	pal      = "page_it_friend"
 	stranger = "page_it_stranger"
 	exercise = "page_it_press"
+
+	recipeID   = "11111111-1111-4111-8111-111111111111"
+	receivedID = "22222222-2222-4222-8222-222222222222"
 )
 
 type harness struct {
@@ -54,6 +59,8 @@ func newHarness(t *testing.T) *harness {
 			`DELETE FROM bjj_promotions WHERE user_id LIKE 'page_it_%'`,
 			`DELETE FROM account_deletions WHERE user_id LIKE 'page_it_%'`,
 			`DELETE FROM profiles WHERE user_id LIKE 'page_it_%'`,
+			`DELETE FROM workouts WHERE owner_user_id LIKE 'page_it_%'`,
+			`DELETE FROM nutrition_foods WHERE user_id LIKE 'page_it_%'`,
 			`DELETE FROM exercises WHERE id = 'page_it_press'`,
 			`UPDATE feature_flags SET enabled = FALSE WHERE key = 'profile_pages'`,
 		} {
@@ -73,9 +80,15 @@ func newHarness(t *testing.T) *harness {
 		Accomplishments: accomplishment.NewPostgresRepository(pool),
 		Training:        feed.NewPostgresRepository(pool, friends),
 		Lifts:           session.NewPostgresRepository(pool),
+		Programs:        workout.NewPostgresRepository(pool),
+		Recipes:         nutrition.NewPostgresRepository(pool),
 	}, nil)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/users/{username}/page", h.Get)
+	mux.HandleFunc("GET /v1/users/{username}/programs/{id}", h.Program)
+	mux.HandleFunc("POST /v1/users/{username}/programs/{id}/copy", h.CopyProgram)
+	mux.HandleFunc("GET /v1/users/{username}/recipes/{id}", h.Recipe)
+	mux.HandleFunc("POST /v1/users/{username}/recipes/{id}/copy", h.CopyRecipe)
 	mux.HandleFunc("GET /v1/profile/page-settings", h.GetSettings)
 	mux.HandleFunc("PUT /v1/profile/page-settings", h.PutSettings)
 
@@ -97,7 +110,23 @@ func newHarness(t *testing.T) *harness {
 		VALUES ('page_it_live', $1, 'strength', 'Still lifting', now() - interval '5 minutes')`, owner)
 	x.exec(t, `INSERT INTO session_sets (session_id, user_id, exercise_id, position, reps, weight_kg, completed)
 		VALUES ('page_it_live', $1, $2, 1, 1, 140, true)`, owner, exercise)
-	x.exec(t, `INSERT INTO profile_page_settings (user_id) VALUES ($1)`, owner)
+	x.exec(t, `INSERT INTO workouts (id, owner_user_id, name, sport, visibility, notes)
+		VALUES ('page_it_prog', $1, 'My push plan', 'strength', 'private', 'secret plan note')`, owner)
+	x.exec(t, `INSERT INTO workout_items (workout_id, exercise_id, position, target_sets, target_reps, notes)
+		VALUES ('page_it_prog', $1, 0, 3, 5, 'secret item note')`, exercise)
+	x.exec(t, `INSERT INTO workouts (id, owner_user_id, name, sport, visibility)
+		VALUES ('page_it_other', $1, 'Not theirs', 'strength', 'public')`, stranger)
+	for _, f := range []struct{ id, name, from string }{
+		{recipeID, "Overnight oats", ""}, {receivedID, "Someone else's soup", "page_it_stranger"},
+	} {
+		x.exec(t, `INSERT INTO nutrition_foods (id, user_id, kind, name, serving_label, kcal, protein_g, carb_g, fat_g,
+			yield_servings, shared_by_user_id, shared_at)
+			VALUES ($1, $2, 'recipe', $3, '1 bowl', 400, 30, 40, 10, 2, NULLIF($4, ''),
+				CASE WHEN $4 = '' THEN NULL ELSE now() END)`, f.id, owner, f.name, f.from)
+	}
+	x.exec(t, `INSERT INTO nutrition_recipe_items (food_id, position, name, quantity, serving_label, kcal, protein_g, carb_g, fat_g)
+		VALUES ($1, 0, 'Oats', 1, '50 g', 190, 6, 30, 4)`, recipeID)
+	x.exec(t, `INSERT INTO profile_page_settings (user_id, programs, recipes) VALUES ($1, TRUE, TRUE)`, owner)
 	x.exec(t, `UPDATE feature_flags SET enabled = TRUE WHERE key = 'profile_pages'`)
 	return x
 }
@@ -144,7 +173,7 @@ func (x *harness) page(t *testing.T, as string) (map[string]json.RawMessage, str
 	return out, body
 }
 
-var sections = []string{"belt", "badges", "records", "training", "weight"}
+var sections = []string{"belt", "badges", "records", "training", "weight", "programs", "recipes"}
 
 func onlyHeader(t *testing.T, got map[string]json.RawMessage, who string) {
 	t.Helper()
@@ -171,7 +200,7 @@ func TestOnlyAFriendSeesSections(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, body := x.page(t, pal)
-	for _, s := range []string{"belt", "badges", "records", "training"} {
+	for _, s := range []string{"belt", "badges", "records", "training", "programs", "recipes"} {
 		if _, there := got[s]; !there {
 			t.Errorf("a friend was not shown %s: %s", s, body)
 		}
@@ -202,7 +231,8 @@ func TestEverySwitchRemovesItsSection(t *testing.T) {
 	x := newHarness(t)
 	x.befriend(t)
 	for _, off := range sections {
-		settings := map[string]bool{"belt": true, "badges": true, "records": true, "training": true, "weight": true}
+		settings := map[string]bool{"belt": true, "badges": true, "records": true, "training": true, "weight": true,
+			"programs": true, "recipes": true}
 		settings[off] = false
 		body, _ := json.Marshal(settings)
 		if code, out := x.call(t, owner, "PUT", "/v1/profile/page-settings", string(body)); code != http.StatusOK {
@@ -225,11 +255,11 @@ func TestEverySwitchRemovesItsSection(t *testing.T) {
 func TestSettingsNeedEverySwitch(t *testing.T) {
 	x := newHarness(t)
 	_, fresh := x.call(t, stranger, "GET", "/v1/profile/page-settings", "")
-	if strings.TrimSpace(fresh) != `{"belt":true,"badges":true,"records":true,"training":true,"weight":false,"confirmed":false}` {
+	if strings.TrimSpace(fresh) != `{"belt":true,"badges":true,"records":true,"training":true,"weight":false,"programs":true,"recipes":true,"confirmed":false}` {
 		t.Errorf("defaults: %s", fresh)
 	}
 	_, body := x.call(t, owner, "GET", "/v1/profile/page-settings", "")
-	if strings.TrimSpace(body) != `{"belt":true,"badges":true,"records":true,"training":true,"weight":false,"confirmed":true}` {
+	if strings.TrimSpace(body) != `{"belt":true,"badges":true,"records":true,"training":true,"weight":false,"programs":true,"recipes":true,"confirmed":true}` {
 		t.Errorf("saved: %s", body)
 	}
 	code, _ := x.call(t, owner, "PUT", "/v1/profile/page-settings", `{"belt":true,"badges":true,"records":true,"training":true}`)
@@ -294,5 +324,109 @@ func TestAnAccountWaitingToBeDeletedHasNoPage(t *testing.T) {
 	x.exec(t, `INSERT INTO account_deletions (user_id, due_at) VALUES ($1, now() + interval '30 days')`, owner)
 	if code, body := x.call(t, pal, "GET", "/v1/users/pageowner/page", ""); code != http.StatusNotFound {
 		t.Errorf("status %d: %s", code, body)
+	}
+}
+
+var opened = []string{
+	"/v1/users/pageowner/programs/page_it_prog",
+	"/v1/users/pageowner/recipes/" + recipeID,
+}
+
+// Opening and copying are under the page's own rule, and every refusal is the
+// same 404.
+func TestOnlyAShownFriendOpensOrCopies(t *testing.T) {
+	x := newHarness(t)
+	refused := func(why, as string) {
+		t.Helper()
+		for _, path := range opened {
+			if code, body := x.call(t, as, "GET", path, ""); code != http.StatusNotFound {
+				t.Errorf("%s opened %s: %d %s", why, path, code, body)
+			}
+			if code, body := x.call(t, as, "POST", path+"/copy", ""); code != http.StatusNotFound {
+				t.Errorf("%s copied %s: %d %s", why, path, code, body)
+			}
+		}
+	}
+	refused("a stranger", stranger)
+	x.befriend(t)
+	x.exec(t, `UPDATE profile_page_settings SET programs = FALSE, recipes = FALSE WHERE user_id = $1`, owner)
+	refused("a friend with the switches off", pal)
+	x.exec(t, `DELETE FROM profile_page_settings WHERE user_id = $1`, owner)
+	refused("a friend before the athlete saved", pal)
+	x.exec(t, `INSERT INTO profile_page_settings (user_id, programs, recipes) VALUES ($1, TRUE, TRUE)`, owner)
+	x.exec(t, `UPDATE feature_flags SET enabled = FALSE WHERE key = 'profile_pages'`)
+	refused("a friend with the flag off", pal)
+}
+
+func TestAFriendOpensAndSavesACopyWithoutTheNotes(t *testing.T) {
+	x := newHarness(t)
+	x.befriend(t)
+	_, page := x.page(t, pal)
+	for _, wanted := range []string{"My push plan", "Overnight oats"} {
+		if !strings.Contains(page, wanted) {
+			t.Errorf("the page lacks %q: %s", wanted, page)
+		}
+	}
+	for _, private := range []string{"Not theirs", "Someone else", "secret"} {
+		if strings.Contains(page, private) {
+			t.Errorf("the page carries %q: %s", private, page)
+		}
+	}
+	for _, path := range opened {
+		code, body := x.call(t, pal, "GET", path, "")
+		if code != http.StatusOK || strings.Contains(body, "secret") {
+			t.Errorf("open %s: %d %s", path, code, body)
+		}
+		if code, body := x.call(t, pal, "POST", path+"/copy", ""); code != http.StatusCreated {
+			t.Errorf("copy %s: %d %s", path, code, body)
+		}
+		if code, _ := x.call(t, owner, "POST", path+"/copy", ""); code != http.StatusBadRequest {
+			t.Errorf("copying your own %s: %d", path, code)
+		}
+	}
+	var workouts, noted, foods, items int
+	if err := x.pool.QueryRow(context.Background(), `SELECT
+		(SELECT count(*) FROM workouts WHERE owner_user_id = $1 AND name = 'My push plan' AND visibility = 'private'),
+		(SELECT count(*) FROM workouts w JOIN workout_items i ON i.workout_id = w.id
+		  WHERE w.owner_user_id = $1 AND (w.notes <> '' OR i.notes <> '')),
+		(SELECT count(*) FROM nutrition_foods WHERE user_id = $1 AND name = 'Overnight oats' AND shared_by_user_id = $2),
+		(SELECT count(*) FROM nutrition_recipe_items i JOIN nutrition_foods f ON f.id = i.food_id WHERE f.user_id = $1)`,
+		pal, owner).Scan(&workouts, &noted, &foods, &items); err != nil {
+		t.Fatal(err)
+	}
+	if workouts != 1 || noted != 0 || foods != 1 || items != 1 {
+		t.Errorf("copies: workouts %d, with notes %d, recipes %d, ingredients %d", workouts, noted, foods, items)
+	}
+}
+
+// An id that is not theirs to publish opens nothing, however it was found.
+func TestOnlyTheirOwnCanBeOpened(t *testing.T) {
+	x := newHarness(t)
+	x.befriend(t)
+	for _, path := range []string{
+		"/v1/users/pageowner/programs/page_it_other",
+		"/v1/users/pageowner/recipes/" + receivedID,
+		"/v1/users/pageowner/recipes/not-a-uuid",
+	} {
+		for _, call := range [][2]string{{"GET", path}, {"POST", path + "/copy"}} {
+			if code, body := x.call(t, pal, call[0], call[1], ""); code != http.StatusNotFound {
+				t.Errorf("%s %s: %d %s", call[0], call[1], code, body)
+			}
+		}
+	}
+}
+
+// A build from before these switches saves five; that must not turn the new
+// ones on, and must not turn them off once chosen.
+func TestAnOlderClientDoesNotDecideTheNewSwitches(t *testing.T) {
+	x := newHarness(t)
+	old := `{"belt":true,"badges":true,"records":true,"training":true,"weight":false}`
+	_, body := x.call(t, stranger, "PUT", "/v1/profile/page-settings", old)
+	if !strings.Contains(body, `"programs":false,"recipes":false`) {
+		t.Errorf("a first save turned them on: %s", body)
+	}
+	_, body = x.call(t, owner, "PUT", "/v1/profile/page-settings", old)
+	if !strings.Contains(body, `"programs":true,"recipes":true`) {
+		t.Errorf("a later save turned them off: %s", body)
 	}
 }

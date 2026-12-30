@@ -29,6 +29,8 @@ type Sources struct {
 	Accomplishments Accomplishments
 	Training        Training
 	Lifts           Lifts
+	Programs        Programs
+	Recipes         Recipes
 }
 
 type Handler struct {
@@ -46,13 +48,7 @@ func NewHandler(repo Repository, from Sources, store *objectstore.Store) *Handle
 // already gives them.
 func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	claims, _ := auth.ClaimsFromContext(ctx)
-	username := strings.ToLower(strings.TrimSpace(r.PathValue("username")))
-
-	owner, err := Owner{}, ErrNotFound
-	if profile.CouldBeSomeone(username) {
-		owner, err = h.repo.Owner(ctx, username)
-	}
+	owner, page, err := h.visitor(r)
 	if errors.Is(err, ErrNotFound) {
 		apihttp.WriteError(w, http.StatusNotFound, apihttp.CodeNotFound, "no such user")
 		return
@@ -60,6 +56,33 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		fail(w, r, err)
 		return
+	}
+	show, allowed, err := h.sections(ctx, owner.ID, page.Relation)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	if allowed {
+		if err := h.fill(ctx, owner.ID, show, &page); err != nil {
+			fail(w, r, err)
+			return
+		}
+	}
+	apihttp.WriteJSON(w, http.StatusOK, page)
+}
+
+// visitor is the athlete asked for and what the caller is to them.
+func (h *Handler) visitor(r *http.Request) (Owner, Page, error) {
+	ctx := r.Context()
+	claims, _ := auth.ClaimsFromContext(ctx)
+	username := strings.ToLower(strings.TrimSpace(r.PathValue("username")))
+
+	if !profile.CouldBeSomeone(username) {
+		return Owner{}, Page{}, ErrNotFound
+	}
+	owner, err := h.repo.Owner(ctx, username)
+	if err != nil {
+		return Owner{}, Page{}, err
 	}
 	page := Page{Username: owner.Username, DisplayName: owner.DisplayName, Relation: "none"}
 	if owner.HasAvatar && h.store != nil {
@@ -73,50 +96,46 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 
 	if owner.ID == claims.UserID {
 		page.Relation = "self"
-	} else {
-		id, friends, err := h.from.Friends.FriendID(ctx, claims.UserID, username)
-		if err != nil {
-			fail(w, r, err)
-			return
-		}
-		leaving, err := h.repo.Leaving(ctx, claims.UserID)
-		if err != nil {
-			fail(w, r, err)
-			return
-		}
-		if friends && id == owner.ID && !leaving {
-			page.Relation = "friend"
-		}
+		return owner, page, nil
 	}
-	if page.Relation == "none" {
-		apihttp.WriteJSON(w, http.StatusOK, page)
-		return
+	id, friends, err := h.from.Friends.FriendID(ctx, claims.UserID, username)
+	if err != nil {
+		return Owner{}, Page{}, err
+	}
+	leaving, err := h.repo.Leaving(ctx, claims.UserID)
+	if err != nil {
+		return Owner{}, Page{}, err
+	}
+	if friends && id == owner.ID && !leaving {
+		page.Relation = "friend"
+	}
+	return owner, page, nil
+}
+
+// sections is THE access rule past the name and photo: the owner or an
+// accepted friend, the flag on, and for a friend switches the owner has saved.
+func (h *Handler) sections(ctx context.Context, ownerID, relation string) (Settings, bool, error) {
+	if relation == "none" {
+		return Settings{}, false, nil
 	}
 	on, err := h.from.Flags.Enabled(ctx, Flag)
+	if err != nil || !on {
+		return Settings{}, false, err
+	}
+	show, confirmed, err := h.repo.Settings(ctx, ownerID)
 	if err != nil {
-		fail(w, r, err)
-		return
+		return Settings{}, false, err
 	}
-	if on {
-		if err := h.fill(ctx, owner.ID, &page); err != nil {
-			fail(w, r, err)
-			return
-		}
+	// Nothing reaches a friend before the athlete has confirmed their switches.
+	if !confirmed && relation != "self" {
+		return Settings{}, false, nil
 	}
-	apihttp.WriteJSON(w, http.StatusOK, page)
+	return show, true, nil
 }
 
 // fill reads each section the owner shows. A section switched off is not read
 // at all.
-func (h *Handler) fill(ctx context.Context, ownerID string, page *Page) error {
-	show, confirmed, err := h.repo.Settings(ctx, ownerID)
-	if err != nil {
-		return err
-	}
-	// Nothing reaches a friend before the athlete has confirmed their switches.
-	if !confirmed && page.Relation != "self" {
-		return nil
-	}
+func (h *Handler) fill(ctx context.Context, ownerID string, show Settings, page *Page) error {
 	if show.Belt {
 		promotions, err := h.from.Promotions.ListPromotions(ctx, ownerID)
 		if err != nil {
@@ -150,9 +169,25 @@ func (h *Handler) fill(ctx context.Context, ownerID string, page *Page) error {
 		page.Training = &recent
 	}
 	if show.Weight {
-		if page.Weight, err = h.repo.LatestWeight(ctx, ownerID); err != nil {
+		weight, err := h.repo.LatestWeight(ctx, ownerID)
+		if err != nil {
 			return err
 		}
+		page.Weight = weight
+	}
+	if show.Programs {
+		list, err := h.from.Programs.ProgramsOf(ctx, ownerID)
+		if err != nil {
+			return err
+		}
+		page.Programs = &list
+	}
+	if show.Recipes {
+		list, err := h.from.Recipes.RecipesOf(ctx, ownerID)
+		if err != nil {
+			return err
+		}
+		page.Recipes = &list
 	}
 	return nil
 }
@@ -228,6 +263,10 @@ func (h *Handler) PutSettings(w http.ResponseWriter, r *http.Request) {
 		Records  *bool `json:"records"`
 		Training *bool `json:"training"`
 		Weight   *bool `json:"weight"`
+		// Optional, so a build from before them can still save. It never saw
+		// them, so it does not turn them on.
+		Programs *bool `json:"programs"`
+		Recipes  *bool `json:"recipes"`
 	}
 	if err := apihttp.DecodeJSON(w, r, 1<<10, &req); err != nil {
 		return
@@ -237,7 +276,19 @@ func (h *Handler) PutSettings(w http.ResponseWriter, r *http.Request) {
 			"belt, badges, records, training and weight are all required")
 		return
 	}
+	stored, confirmed, err := h.repo.Settings(r.Context(), claims.UserID)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
 	s := Settings{Belt: *req.Belt, Badges: *req.Badges, Records: *req.Records, Training: *req.Training, Weight: *req.Weight}
+	s.Programs, s.Recipes = confirmed && stored.Programs, confirmed && stored.Recipes
+	if req.Programs != nil {
+		s.Programs = *req.Programs
+	}
+	if req.Recipes != nil {
+		s.Recipes = *req.Recipes
+	}
 	if err := h.repo.SaveSettings(r.Context(), claims.UserID, s); err != nil {
 		fail(w, r, err)
 		return
