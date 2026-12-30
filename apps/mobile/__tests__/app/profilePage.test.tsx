@@ -209,6 +209,28 @@ describe('the switches', () => {
     expect(on('records')).toBe(false);
   });
 
+  it('ignores a read started during a save, however late it answers', async () => {
+    let finishSave: () => void = () => {};
+    let answerLate: (v: object) => void = () => {};
+    let reads = 0;
+    mockApi.mockImplementation((method: string, _path: string, body?: string) => {
+      if (method === 'PUT') {
+        return new Promise(
+          (r) => (finishSave = () => r({ ...JSON.parse(body!), confirmed: true })),
+        );
+      }
+      return ++reads === 1 ? Promise.resolve(settings(true)) : new Promise((r) => (answerLate = r));
+    });
+    const view = await render(<ProfileSharingScreen />);
+    await waitFor(() => screen.getByTestId('profile-section-records'));
+    await press('profile-section-records');
+    mockRefocus.current++;
+    await view.rerender(<ProfileSharingScreen />);
+    await act(async () => finishSave());
+    await act(async () => answerLate(settings(true)));
+    expect(on('records')).toBe(false);
+  });
+
   it('keeps unsaved choices when the screen is shown again', async () => {
     answer(false);
     const view = await render(<ProfileSharingScreen />);

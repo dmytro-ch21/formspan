@@ -104,6 +104,8 @@ function Sharing() {
         );
       }
     } finally {
+      // Again: a read started while this was in flight is out of date too.
+      version.current++;
       setBusy(false);
     }
   };
