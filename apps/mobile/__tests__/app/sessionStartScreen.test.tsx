@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 
 import StartSessionScreen from '../../app/session/start';
 import type { Workout } from '@/lib/workouts';
@@ -216,4 +216,21 @@ it('falls through to the generic chooser when the plan points at a template that
   expect(screen.getByTestId('start-workout-w6')).toBeTruthy();
   expect(screen.queryByText("Today's plan")).toBeNull();
   expect(mockStartLocalSession).not.toHaveBeenCalled();
+});
+
+// F74: the answer may predate an upload; what the cache kept is what to show.
+it('shows what the cache kept, not the downloaded list', async () => {
+  mockCachedWorkouts
+    .mockResolvedValueOnce([])
+    .mockResolvedValue([workout({ id: 'w1', sport: 'strength', name: 'Renamed Here' })]);
+  mockListWorkouts.mockResolvedValue([
+    workout({ id: 'w1', sport: 'strength', name: 'Old Server Name' }),
+  ]);
+  mockParams = { sport: 'strength' };
+
+  await render(<StartSessionScreen />);
+  await act(async () => {});
+
+  await waitFor(() => expect(screen.getByText('Renamed Here')).toBeTruthy());
+  expect(screen.queryByText('Old Server Name')).toBeNull();
 });

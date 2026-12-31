@@ -15,6 +15,7 @@ import { getDb, withTransaction } from './db';
 import type { Exercise } from './exercises';
 import { parseCollapsed } from './sessionCollapse';
 import type { Workout, WorkoutItem } from './workouts';
+import { idsPushedSince, notePushed, pushedSince } from './workoutFreshness';
 import {
   createWorkout,
   deleteWorkout,
@@ -2081,7 +2082,9 @@ export async function cacheWorkouts(userID: string, list: Workout[]): Promise<vo
     //
     // Safe because both callers pass the COMPLETE `mine` list: anything of
     // this athlete's not in it no longer exists.
-    const keep = list.map((w) => w.id);
+    //
+    // Nor is absence evidence for one uploaded after the list was asked for.
+    const keep = [...list.map((w) => w.id), ...idsPushedSince(list)];
     await db.runAsync(
       `DELETE FROM workout_cache
        WHERE user_id = ?
@@ -2097,6 +2100,10 @@ export async function cacheWorkouts(userID: string, list: Workout[]): Promise<vo
     );
 
     for (const w of list) {
+      // Older than what this phone has uploaded since: writing it would undo an
+      // edit, or bring back a delete. The next list has it. Asked here, right
+      // before the write, because a push can land while this loop runs.
+      if (pushedSince(list, w.id)) continue;
       await db.runAsync(
         `INSERT INTO workout_cache
            (id, user_id, sport, name, goal, items_json, owner_user_id, visibility, cached_at)
@@ -2556,6 +2563,7 @@ async function pushWorkoutRow(
         throw err;
       }
     }
+    notePushed(row.id);
     await db.runAsync(`DELETE FROM workout_cache WHERE id = ? AND user_id = ?`, row.id, userID);
     return;
   }
@@ -2613,6 +2621,7 @@ async function pushWorkoutRow(
     await renameWorkout(getToken, row.id, row.name);
   }
 
+  notePushed(row.id);
   await db.runAsync(
     `UPDATE workout_cache SET dirty = 0, name_dirty = 0 WHERE id = ? AND user_id = ?
      -- Only if nothing changed underneath us mid-push, or we would mark a
