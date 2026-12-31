@@ -63,6 +63,9 @@ Hence the remedy this script prints when it finds zero:
    pull request that is now CONFLICTING describes a merge commit that no longer
    exists — `5`, `EXIT_STALE`. Nothing else in any GitHub surface flags that
    state, and every one of them calls it ready to merge.
+5. It was actually ASKED something. A bad invocation makes no claim about CI at
+   all, so it exits `64` (`EXIT_USAGE`, BSD's `EX_USAGE`) and not argparse's
+   default `2` — which this script publishes as "a check went red" (T12, #1382).
 
 Expected checks are derived from the workflow files rather than hardcoded, and
 cross-checked against `EXPECTED_CHECK_RUNS`, a literal somebody measured: if the
@@ -128,6 +131,8 @@ Still REST, still through `gh_rest`, and a closed pull request is never waited o
 """
 
 import argparse
+import contextlib
+import io
 import json
 import os
 import re
@@ -180,6 +185,104 @@ EXIT_ERROR = 4  # we could not ask GitHub at all — deliberately NOT 1
 # CONFLICTING. Its own code, because it is the one state a human reads as
 # "ready to merge" while it is not: see `diagnose`.
 EXIT_STALE = 5
+
+# I was called wrong — nothing was checked, and no claim is made about CI.
+#
+# 64 is BSD's `EX_USAGE` (`sysexits.h`), chosen because it collides with none
+# of 0-5 above. It has to be stated as a constant and asserted, because the
+# default is a COLLISION: `argparse.ArgumentParser.error` exits **2**, which
+# this script publishes as EXIT_FAILED, "the checks ran and something is red"
+# (T12, #1382).
+#
+# Measured 2026-09-11 while merging #1115, and again on 2026-12-31:
+#
+#     $ pnpm run ci:checks -- --pr 1115
+#     check-ci-checks.py: error: unrecognized arguments: -- --pr 1115
+#     $ echo $?
+#     2
+#
+# pnpm forwards the `--` separator literally to this script, so that typo is
+# the one a caller reaches for out of habit. Two readings, both wrong, and the
+# second is the worse: a caller that branches on 2 goes and hunts a red check
+# that never existed, and a wrapper treating only 0 as pass records the run as
+# checked-and-not-green when NOTHING WAS EVER CHECKED. That is this file's own
+# subject — absence read as an answer — arriving in its exit code.
+#
+# Same reasoning as EXIT_ERROR's comment in `main`, one step further out: "I
+# could not ask GitHub" and "GitHub says nothing ran" must not share a code,
+# and neither may "you did not ask me anything I understand".
+EXIT_USAGE = 64
+
+# Every exit code this script can produce, and what each means to a caller
+# that branches on it. `self_test` asserts they are pairwise distinct, so a
+# future code cannot be added on top of an existing one.
+EXIT_MEANINGS = {
+    EXIT_OK: "every declared check ran and passed",
+    EXIT_NOT_CHECKED: "nothing ran, a declared check is missing, or one was skipped",
+    EXIT_FAILED: "the checks ran and something is red",
+    EXIT_PENDING: "the checks ran and have not finished",
+    EXIT_ERROR: "could not ask GitHub at all",
+    EXIT_STALE: "green, but the pull request is CONFLICTING",
+    EXIT_USAGE: "bad arguments — nothing was checked and nothing is claimed",
+}
+
+
+class UsageExitParser(argparse.ArgumentParser):
+    """An `ArgumentParser` whose usage errors do not land on EXIT_FAILED.
+
+    `error()` is argparse's single funnel for every usage failure — an
+    unrecognized argument, a missing value, a mutually-exclusive pair — and
+    stock argparse ends it with `self.exit(2, ...)`. See EXIT_USAGE above for
+    what 2 means here.
+    """
+
+    def error(self, message: str):  # noqa: D102 — argparse's own contract
+        # Usage first, then the message, both on stderr, exactly as argparse
+        # does it: the point is to change the CODE, not to take away the
+        # diagnosis somebody needs in order to fix the call.
+        self.print_usage(sys.stderr)
+        self.exit(EXIT_USAGE, f"{self.prog}: error: {message}\n")
+
+    def exit(self, status: int = 0, message: str | None = None):  # noqa: D102
+        # Defense in depth, for a path `error()` does not funnel. No such path
+        # exists in CPython's argparse today — every usage failure routes
+        # through `error()`, which is why the override above is the fix — but a
+        # future argparse calling `self.exit(2, ...)` directly would restore
+        # the exact collision this class exists to remove, silently and with a
+        # green self-test. `--help` and `--version` exit 0 and are untouched.
+        if status == EXIT_FAILED:
+            status = EXIT_USAGE
+        super().exit(status, message)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """The parser `main` uses — a function so `self_test` exercises THAT one.
+
+    A vector that built its own `UsageExitParser` would prove the class and
+    nothing about this script: `main` reverting to a plain `ArgumentParser`
+    would leave it green. Same wiring lesson as the `pr_facts`/`resolve_pull`
+    check in `self_test` (H29), which was added for exactly that reason.
+    """
+    parser = UsageExitParser(
+        description="Assert a pull request's head commit really was checked."
+    )
+    # Mutually exclusive: with both, `--sha` used to win silently and answer a
+    # question nobody asked — and it skips the conflict diagnosis, so the answer
+    # was quieter as well as wrong. Found in review.
+    target = parser.add_mutually_exclusive_group()
+    target.add_argument("--pr", help="pull request number (default: the current branch's)")
+    target.add_argument(
+        "--sha",
+        help="check a raw commit instead of a pull request — no headRefOid "
+        "resolution and no conflict diagnosis",
+    )
+    parser.add_argument(
+        "--self-test",
+        action="store_true",
+        help="exercise the decision logic offline; this is what `verify` runs",
+    )
+    return parser
+
 
 # --------------------------------------------------------------------------
 # H18's revisit trigger, counted rather than remembered (L17, #1091)
@@ -1277,6 +1380,89 @@ def self_test() -> int:
         if log.read_text().count("\n") != 5:
             failures.append(f"  cycles: expected 5 recorded lines, found {log.read_text().count(chr(10))}")
 
+    # T12 (#1382): a usage error must not land on EXIT_FAILED.
+    #
+    # argparse exits 2 on every usage failure and this script publishes 2 as
+    # "a check went red", so `pnpm run ci:checks -- --pr 1115` reported a red
+    # CI run for a typo. These vectors drive the REAL parser — `build_parser`,
+    # the one `main` calls — through its `error()` path in-process and read the
+    # code off the `SystemExit` it raises.
+    #
+    # Mutation-tested 2026-12-31 and transcribed in this change's history
+    # entry: with `UsageExitParser` reverted to `argparse.ArgumentParser`, the
+    # three usage vectors fail by name ("exits 2 (EXIT_FAILED) ...") rather
+    # than crashing, and the whole self-test exits 1.
+    usage_checks = 0
+
+    def _parse(argv: list[str]) -> tuple[int | None, str, object]:
+        """Parse `argv` offline; return (exit code or None, stderr, namespace)."""
+        err = io.StringIO()
+        try:
+            with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+                parsed = build_parser().parse_args(argv)
+        except SystemExit as exc:
+            return (exc.code if isinstance(exc.code, int) else 1), err.getvalue(), None
+        return None, err.getvalue(), parsed
+
+    for label, argv in [
+        # The measured case: pnpm forwards `--` literally.
+        ("pnpm's `--` separator", ["--", "--pr", "1115"]),
+        ("an unknown flag", ["--prr", "1115"]),
+        ("--pr with no value", ["--pr"]),
+        # argparse funnels this through the same `error()`, so the fix covers
+        # it — but only a vector says so.
+        ("--pr and --sha together", ["--pr", "1", "--sha", "abc"]),
+    ]:
+        usage_checks += 1
+        try:
+            code, err, _ = _parse(argv)
+        except Exception as exc:  # noqa: BLE001 — a crash here must be a reported failure, not a traceback
+            failures.append(f"  usage/{label}: raised {type(exc).__name__}: {exc}")
+            continue
+        if code == EXIT_FAILED:
+            failures.append(
+                f"  usage/{label}: exits {EXIT_FAILED} (EXIT_FAILED, "
+                f"{EXIT_MEANINGS[EXIT_FAILED]!r}) — argparse's default, which is "
+                f"the T12 collision; expected {EXIT_USAGE} (EXIT_USAGE)"
+            )
+        elif code != EXIT_USAGE:
+            failures.append(f"  usage/{label}: exits {code!r}, expected {EXIT_USAGE} (EXIT_USAGE)")
+        elif "usage:" not in err:
+            # Changing the code must not cost the diagnosis: a bare exit leaves
+            # the caller a number and no way to fix the call.
+            failures.append(f"  usage/{label}: printed no usage line, only {err!r}")
+
+    # Positive control. Without it every vector above is satisfied by a parser
+    # that refuses EVERYTHING, which is the apparatus trap this repo keeps
+    # finding: the vectors would be green and the script unusable.
+    usage_checks += 1
+    try:
+        code, err, parsed = _parse(["--pr", "1115"])
+    except Exception as exc:  # noqa: BLE001
+        failures.append(f"  usage/valid parse: raised {type(exc).__name__}: {exc}")
+    else:
+        if code is not None or getattr(parsed, "pr", None) != "1115":
+            failures.append(
+                f"  usage/valid parse: `--pr 1115` must parse, got exit {code!r} / {parsed!r} "
+                "— the usage vectors above prove nothing against a parser that refuses everything"
+            )
+
+    # `--help` is not an error. argparse exits 0 for it through `parser.exit`,
+    # which `UsageExitParser` also overrides, so this is the vector that would
+    # catch an over-broad remap there.
+    usage_checks += 1
+    help_code, _, _ = _parse(["--help"])
+    if help_code != EXIT_OK:
+        failures.append(f"  usage/--help: exits {help_code!r}, expected {EXIT_OK}")
+
+    # And that no two codes share a number. EXIT_USAGE exists only because 2
+    # was taken; a second constant landing on a first would be the same bug.
+    usage_checks += 1
+    if len(set(EXIT_MEANINGS)) != len(EXIT_MEANINGS) or EXIT_USAGE in {
+        EXIT_OK, EXIT_NOT_CHECKED, EXIT_FAILED, EXIT_PENDING, EXIT_ERROR, EXIT_STALE
+    }:
+        failures.append(f"  usage: exit codes are not pairwise distinct: {sorted(EXIT_MEANINGS)}")
+
     if failures:
         print("check-ci-checks self-test FAILED:", file=sys.stderr)
         print("\n".join(failures), file=sys.stderr)
@@ -1288,6 +1474,7 @@ def self_test() -> int:
         f"{rest_checks} REST-only checks (H27), "
         f"{null_window_checks} null-window checks (H29), "
         f"{cycle_checks} rebase-cycle checks (L17), "
+        f"{usage_checks} usage-exit checks (T12), "
         f"{len(names)} check(s) declared by the workflows ({', '.join(names)})"
     )
     return EXIT_OK
@@ -1297,25 +1484,9 @@ def self_test() -> int:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(
-        description="Assert a pull request's head commit really was checked."
-    )
-    # Mutually exclusive: with both, `--sha` used to win silently and answer a
-    # question nobody asked — and it skips the conflict diagnosis, so the answer
-    # was quieter as well as wrong. Found in review.
-    target = parser.add_mutually_exclusive_group()
-    target.add_argument("--pr", help="pull request number (default: the current branch's)")
-    target.add_argument(
-        "--sha",
-        help="check a raw commit instead of a pull request — no headRefOid "
-        "resolution and no conflict diagnosis",
-    )
-    parser.add_argument(
-        "--self-test",
-        action="store_true",
-        help="exercise the decision logic offline; this is what `verify` runs",
-    )
-    args = parser.parse_args()
+    # Usage errors exit EXIT_USAGE (64), not argparse's 2 — see `build_parser`
+    # and EXIT_USAGE above.
+    args = build_parser().parse_args()
 
     if args.self_test:
         return self_test()

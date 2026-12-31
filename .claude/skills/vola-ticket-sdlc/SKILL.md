@@ -84,6 +84,14 @@ authority; this skill is the ordered checklist those sections add up to.
     `docs/testing/functional-scenarios.md` still does, and a conflict there
     resolves by keeping both entries.
 
+    **Extra arguments go straight after the script name — `pnpm run ci:checks
+    --pr <n>`, never `pnpm run ci:checks -- --pr <n>`.** pnpm forwards the `--`
+    separator to the script here, so the habitual form reaches it as a literal
+    argument and the invocation fails. It now exits **64** (`EX_USAGE`) rather
+    than 2, so a caller that branches on the code can tell a typo from a red
+    check — but it still checked nothing, so fix the call and run it again
+    (T12, #1382).
+
     **Wait over REST, then run `ci:checks` once — do not poll it (H27,
     #1099).** Every session authenticates as one account, so the fleet
     shares ONE GraphQL budget of 5,000 points an hour. On 2026-09-11 it ran
