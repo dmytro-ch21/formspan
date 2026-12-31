@@ -38,11 +38,12 @@ jest.mock('@/lib/catalogApi', () => {
 
 const mockPush = jest.fn();
 const mockLocalFoods = jest.fn();
+const mockRecents = jest.fn();
 const mockLogFood = jest.fn();
 jest.mock('@/lib/foodLog', () => ({
   localFoods: (...a: unknown[]) => mockLocalFoods(...a),
   logFood: (...a: unknown[]) => mockLogFood(...a),
-  recentsFor: jest.fn(async () => []),
+  recentsFor: (...a: unknown[]) => mockRecents(...a),
   saveFoodLocally: jest.fn(async () => 'new-id'),
 }));
 
@@ -85,6 +86,7 @@ beforeEach(() => {
   mockPush.mockReset();
   mockDismissTo.mockReset();
   mockLocalFoods.mockReset().mockResolvedValue([]);
+  mockRecents.mockReset().mockResolvedValue([]);
   mockLogFood.mockReset().mockResolvedValue('entry-1');
   mockSearchCatalog.mockReset().mockResolvedValue(answer());
   // Rejects by default, which is the OFFLINE case — the quantity step must
@@ -667,27 +669,76 @@ describe('the picking view', () => {
   });
 });
 
-/** A saved or shared food never logged before is still there to tap. */
-describe('saved foods without searching', () => {
-  beforeEach(() => {
-    mockLocalFoods.mockResolvedValue([SAVED_FOOD, SAVED_RECIPE]);
+/** "All" is short; the whole lists, shared food included, are a pill away. */
+describe('the lists without searching', () => {
+  const made = (n: number, over: object = {}) => ({
+    ...SAVED_FOOD,
+    id: `f${n}`,
+    name: `Food ${n}`,
+    ...over,
   });
-  const scope = async (name: string) => {
+  // 8 logged before, and 25 received: share 25 is the newest.
+  const recent = Array.from({ length: 8 }, (_, i) => made(i + 1));
+  const received = Array.from({ length: 25 }, (_, i) =>
+    made(101 + i, {
+      shared_by: 'ana',
+      shared_at: `2026-09-${String(i + 1).padStart(2, '0')}T10:00:00Z`,
+    }),
+  );
+  const rows = () =>
+    screen.queryAllByTestId(/^add-food-f\d+$/).map((r) => r.props.testID.slice('add-food-'.length));
+  const press = async (id: string) => {
     await act(async () => {
-      await fireEvent.press(screen.getByTestId(`add-scope-${name}`));
+      await fireEvent.press(screen.getByTestId(id));
     });
   };
 
-  it('lists them under All, My Foods and Recipes', async () => {
+  beforeEach(() => {
+    mockLocalFoods.mockResolvedValue([...recent, SAVED_RECIPE, ...received]);
+    mockRecents.mockResolvedValue(
+      recent.map((food) => ({ food, uses: 1, lastUsedOn: null })),
+    );
+  });
+
+  it('shows five recent and three newest shared under All', async () => {
     await render(<AddFoodScreen />);
-    await waitFor(() => expect(screen.getByTestId('add-food-mine-food')).toBeTruthy());
-    expect(screen.getByText('SAVED')).toBeTruthy();
+    await waitFor(() => expect(rows().length).toBeGreaterThan(0));
+    expect(rows()).toHaveLength(8);
+    expect(rows().slice(0, 5).every((id) => Number(id.slice(1)) <= 8)).toBe(true);
+    expect(rows().slice(5)).toEqual(['f125', 'f124', 'f123']);
+    expect(screen.getByText('SHARED WITH YOU')).toBeTruthy();
+    expect(screen.queryByTestId('add-food-mine-recipe')).toBeNull();
+  });
+
+  it('lists shared food newest first under Shared, twenty at a time', async () => {
+    await render(<AddFoodScreen />);
+    await waitFor(() => expect(rows().length).toBeGreaterThan(0));
+    await press('add-shared-all');
+    expect(rows()).toHaveLength(20);
+    expect(rows()[0]).toBe('f125');
+    expect(screen.getAllByText(/from @ana/).length).toBe(20);
+    await press('add-shared-more');
+    expect(rows()).toHaveLength(25);
+    expect(screen.queryByTestId('add-shared-more')).toBeNull();
+    await press('add-scope-shared');
+    expect(rows()).toHaveLength(25);
+  });
+
+  it('has everything saved under My Foods, and recipes under Recipes', async () => {
+    await render(<AddFoodScreen />);
+    await waitFor(() => expect(rows().length).toBeGreaterThan(0));
+    await press('add-scope-mine');
+    expect(rows()).toHaveLength(33);
     expect(screen.getByTestId('add-food-mine-recipe')).toBeTruthy();
-    await scope('mine');
-    expect(screen.getByTestId('add-food-mine-food')).toBeTruthy();
+    await press('add-scope-recipes');
+    expect(rows()).toHaveLength(0);
     expect(screen.getByTestId('add-food-mine-recipe')).toBeTruthy();
-    await scope('recipes');
-    expect(screen.queryByTestId('add-food-mine-food')).toBeNull();
-    expect(screen.getByTestId('add-food-mine-recipe')).toBeTruthy();
+  });
+
+  it('points at My Foods when nothing was logged for this meal', async () => {
+    mockLocalFoods.mockResolvedValue([SAVED_FOOD]);
+    mockRecents.mockResolvedValue([]);
+    await render(<AddFoodScreen />);
+    await waitFor(() => expect(screen.getByText(/under My Foods/)).toBeTruthy());
   });
 });

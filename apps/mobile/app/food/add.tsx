@@ -81,6 +81,7 @@ import {
   type Macros,
   type Meal,
 } from '@/lib/nutrition';
+import { sharedFromLine } from '@/lib/savedFoodsSort';
 import { request } from '@/lib/sync';
 import { momentumOpenFoodHref } from '@/lib/todayBoard';
 import { useAuthToken } from '@/lib/useAuthToken';
@@ -129,7 +130,14 @@ const SCOPES = [
   { key: 'all', label: 'All' },
   { key: 'mine', label: 'My Foods' },
   { key: 'recipes', label: 'Recipes' },
+  { key: 'shared', label: 'Shared' },
 ] as const;
+
+/** How much of each list "All" shows before handing over to a pill. */
+const RECENT_SHOWN = 5;
+const SHARED_PREVIEW = 3;
+/** How many more shared foods each "Show more" adds. */
+const SHARED_PAGE = 20;
 
 type Scope = (typeof SCOPES)[number]['key'];
 
@@ -152,8 +160,8 @@ export default function AddFoodScreen() {
   /**
    * Which sources the list draws from.
    *
-   * **Three chips, not the four the design asked for, and the two missing ones
-   * are refused rather than stubbed.** `Meals` has no backing at all — a food's
+   * **`Meals` and `verified-only`, which the design asked for, are refused
+   * rather than stubbed.** `Meals` has no backing at all — a food's
    * `kind` is `food | recipe` and nothing models a meal — and the design's
    * `verified-only` filter would filter on a field that does not exist in
    * `food_catalog`, in `nutrition_foods`, or on the wire. A chip that filters
@@ -163,7 +171,8 @@ export default function AddFoodScreen() {
    *
    * `All` and `My Foods` are the honest home for the distinction N51 already
    * built — the catalog is an additional source, the personal list is theirs —
-   * and `Recipes` is real because `kind` is stored and read.
+   * and `Recipes` is real because `kind` is stored and read. `Shared` is real
+   * because a food somebody sent carries `shared_at`.
    */
   const [scope, setScope] = useState<Scope>('all');
 
@@ -183,7 +192,7 @@ export default function AddFoodScreen() {
     let live = true;
     recentsFor(userId, meal)
       .then((rs) => {
-        if (live) setRecents(rankRecents(rs, date));
+        if (live) setRecents(rankRecents(rs, date, RECENT_SHOWN));
       })
       .catch(() => {});
     localFoods(userId, q)
@@ -286,20 +295,30 @@ export default function AddFoodScreen() {
    * The athlete's own rows, narrowed by scope. `Recipes` reads the stored
    * `kind`; it does not guess from the name.
    */
-  // `matches` with nothing typed is everything saved: "My Foods" and "Recipes"
-  // are that list, not only what has been logged before.
-  const ownRows = useMemo(() => {
-    const rows = searched || scope !== 'all' ? matches : recents;
-    return scope === 'recipes' ? rows.filter((f) => f.kind === 'recipe') : rows;
-  }, [searched, matches, recents, scope]);
+  // Everything somebody sent, newest first.
+  const shared = useMemo(
+    () =>
+      matches
+        .filter((f) => f.shared_at)
+        .sort((a, b) => String(b.shared_at).localeCompare(String(a.shared_at))),
+    [matches],
+  );
+  const [sharedShown, setSharedShown] = useState(SHARED_PAGE);
 
-  // Under "All", what is saved but not recent, so a food just received or
-  // saved can be logged without knowing to search for its name.
-  const savedRest = useMemo(() => {
+  // "All" stays short: a few recent, then a few shared. The whole lists are one
+  // pill away. `matches` with nothing typed is everything saved.
+  const ownRows = useMemo(() => {
+    if (scope === 'shared') return shared.slice(0, sharedShown);
+    if (scope === 'recipes') return matches.filter((f) => f.kind === 'recipe');
+    if (searched || scope === 'mine') return matches;
+    return recents;
+  }, [searched, matches, recents, scope, shared, sharedShown]);
+
+  const sharedPreview = useMemo(() => {
     if (searched || scope !== 'all') return [];
-    const recent = new Set(recents.map((f) => f.id));
-    return matches.filter((f) => !recent.has(f.id));
-  }, [searched, scope, matches, recents]);
+    const listed = new Set(recents.map((f) => f.id));
+    return shared.filter((f) => !listed.has(f.id)).slice(0, SHARED_PREVIEW);
+  }, [searched, scope, shared, recents]);
 
   const shown = ownRows;
   const exact = useMemo(
@@ -558,7 +577,9 @@ export default function AddFoodScreen() {
               <Text style={styles.rowName} numberOfLines={1}>
                 {f.name}
               </Text>
-              <Text style={styles.rowServing}>{f.serving_label}</Text>
+              <Text style={styles.rowServing}>
+                {[f.serving_label, sharedFromLine(f)].filter(Boolean).join(' · ')}
+              </Text>
             </View>
             <Text style={styles.rowKcal}>{Math.round(f.kcal)}</Text>
           </PressableScale>
@@ -647,22 +668,36 @@ export default function AddFoodScreen() {
         })}
       </View>
 
-      {/* No empty "Recent" heading sitting above the saved list. */}
-      {shown.length > 0 || savedRest.length === 0 ? (
-        <SectionHeader
-          label={
-            q.trim() ? 'Matches' : scope === 'all' ? 'Recent' : scope === 'mine' ? 'My foods' : 'Recipes'
-          }
-        />
+      {/* No empty heading sitting above another list. */}
+      {shown.length > 0 || sharedPreview.length === 0 ? (
+        <SectionHeader label={heading(scope, searched !== '')} />
       ) : null}
 
       {shown.map(savedRow)}
 
-      {savedRest.length > 0 ? (
+      {sharedPreview.length > 0 ? (
         <>
-          <SectionHeader label="Saved" />
-          {savedRest.map(savedRow)}
+          <SectionHeader
+            label="Shared with you"
+            action="See all"
+            onAction={() => setScope('shared')}
+            testID="add-shared-all"
+          />
+          {sharedPreview.map(savedRow)}
         </>
+      ) : null}
+
+      {scope === 'shared' && shared.length > sharedShown ? (
+        <PressableScale
+          onPress={() => setSharedShown((n) => n + SHARED_PAGE)}
+          accessibilityRole="button"
+          style={styles.manageLink}
+          testID="add-shared-more"
+        >
+          <Text style={styles.manageLinkText}>
+            Show more ({shared.length - sharedShown} left)
+          </Text>
+        </PressableScale>
       ) : null}
 
       {scope === 'recipes' ? (
@@ -688,12 +723,8 @@ export default function AddFoodScreen() {
         </PressableScale>
       ) : null}
 
-      {shown.length === 0 && savedRest.length === 0 && (
-        <Text style={styles.empty}>
-          {searched
-            ? 'Nothing saved by that name.'
-            : 'Log something once and it will be here next time.'}
-        </Text>
+      {shown.length === 0 && sharedPreview.length === 0 && (
+        <Text style={styles.empty}>{emptyLine(scope, searched !== '', matches.length > 0)}</Text>
       )}
 
       {/* N79 — the findability gap the phone-impossible audit named: this
@@ -1043,6 +1074,23 @@ function Field({
   );
 }
 
+function heading(scope: Scope, searched: boolean): string {
+  if (searched) return 'Matches';
+  if (scope === 'all') return 'Recent';
+  if (scope === 'mine') return 'My foods';
+  return scope === 'recipes' ? 'Recipes' : 'Shared with you';
+}
+
+function emptyLine(scope: Scope, searched: boolean, anySaved: boolean): string {
+  if (searched) return 'Nothing saved by that name.';
+  // "on this phone": it may not have finished downloading.
+  if (scope === 'shared') return 'No shared food on this phone yet.';
+  if (scope === 'all' && anySaved) {
+    return 'Nothing logged for this meal yet. Your saved foods are under My Foods.';
+  }
+  return 'Log something once and it will be here next time.';
+}
+
 function mealLabel(m: Meal): string {
   return m === 'snack' ? 'Snacks' : m[0].toUpperCase() + m.slice(1);
 }
@@ -1094,7 +1142,7 @@ const styles = StyleSheet.create({
   rowMain: { flex: 1, gap: 2 },
   rowName: { fontSize: 15, fontWeight: '600' },
   rowServing: { fontSize: 12, color: vola.textDim },
-  scopes: { flexDirection: 'row', gap: 8, marginBottom: 4 },
+  scopes: { flexWrap: 'wrap', flexDirection: 'row', gap: 8, marginBottom: 4 },
   scopePill: {
     paddingVertical: 7,
     paddingHorizontal: 14,
