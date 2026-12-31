@@ -214,8 +214,18 @@ EXIT_STALE = 5
 EXIT_USAGE = 64
 
 # Every exit code this script can produce, and what each means to a caller
-# that branches on it. `self_test` asserts they are pairwise distinct, so a
-# future code cannot be added on top of an existing one.
+# that branches on it. `self_test` scans this module for every `EXIT_*` name
+# and asserts their VALUES are distinct and that each appears here — so a
+# future code cannot be added on top of an existing one, which is the bug
+# T12 is, in general form.
+#
+# The first draft asserted `len(set(EXIT_MEANINGS)) != len(EXIT_MEANINGS)`,
+# which can never be true: dict keys are unique by construction, so the guard
+# validated something Python had just guaranteed. Caught by `ac-verifier` on
+# this change's own pre-merge gate, which added `EXIT_NEW = 2` with its own
+# entry here and watched the self-test stay green — CLAUDE.md's "two
+# check-digit guards validating arithmetic the code had just performed itself,
+# so they were true by construction", arriving in the fix for a collision.
 EXIT_MEANINGS = {
     EXIT_OK: "every declared check ran and passed",
     EXIT_NOT_CHECKED: "nothing ran, a declared check is missing, or one was skipped",
@@ -259,9 +269,15 @@ def build_parser() -> argparse.ArgumentParser:
     """The parser `main` uses — a function so `self_test` exercises THAT one.
 
     A vector that built its own `UsageExitParser` would prove the class and
-    nothing about this script: `main` reverting to a plain `ArgumentParser`
-    would leave it green. Same wiring lesson as the `pr_facts`/`resolve_pull`
-    check in `self_test` (H29), which was added for exactly that reason.
+    nothing about this script. Same wiring lesson as the `pr_facts`/
+    `resolve_pull` check in `self_test` (H29), which was added for exactly
+    that reason.
+
+    **The factory alone is not enough, and saying so was this change's own
+    first mistake.** It catches a change inside itself; it cannot catch `main`
+    ceasing to call it, which `ac-verifier` measured on the pre-merge gate by
+    inlining a plain `ArgumentParser` in `main` and watching every vector stay
+    green. `self_test` therefore drives `main` itself as well.
     """
     parser = UsageExitParser(
         description="Assert a pull request's head commit really was checked."
@@ -1390,7 +1406,7 @@ def self_test() -> int:
     #
     # Mutation-tested 2026-12-31 and transcribed in this change's history
     # entry: with `UsageExitParser` reverted to `argparse.ArgumentParser`, the
-    # three usage vectors fail by name ("exits 2 (EXIT_FAILED) ...") rather
+    # four argv vectors below fail by name ("exits 2 (EXIT_FAILED) ...") rather
     # than crashing, and the whole self-test exits 1.
     usage_checks = 0
 
@@ -1456,12 +1472,86 @@ def self_test() -> int:
         failures.append(f"  usage/--help: exits {help_code!r}, expected {EXIT_OK}")
 
     # And that no two codes share a number. EXIT_USAGE exists only because 2
-    # was taken; a second constant landing on a first would be the same bug.
+    # was taken; a second constant landing on a first is the same bug again.
+    #
+    # Scanned off the MODULE, not off `EXIT_MEANINGS`'s keys: a dict cannot
+    # hold a duplicate key, so asserting its keys are unique asserts nothing.
+    # See the comment above `EXIT_MEANINGS`. This version refuses a new
+    # `EXIT_NEW = 2`, which is the mutation that proved the old one vacuous.
     usage_checks += 1
-    if len(set(EXIT_MEANINGS)) != len(EXIT_MEANINGS) or EXIT_USAGE in {
-        EXIT_OK, EXIT_NOT_CHECKED, EXIT_FAILED, EXIT_PENDING, EXIT_ERROR, EXIT_STALE
-    }:
-        failures.append(f"  usage: exit codes are not pairwise distinct: {sorted(EXIT_MEANINGS)}")
+    codes = {name: value for name, value in globals().items()
+             if name.startswith("EXIT_") and isinstance(value, int)}
+    by_value: dict[int, list[str]] = {}
+    for name, value in sorted(codes.items()):
+        by_value.setdefault(value, []).append(name)
+    clashes = {value: names for value, names in by_value.items() if len(names) > 1}
+    if clashes:
+        failures.append(f"  usage: exit codes collide: {clashes}")
+    if len(codes) < 7:
+        # Positive control on the SCAN: if it ever finds fewer constants than
+        # this file is known to define, it is reporting an empty world rather
+        # than a clean one — the failure mode a parser dies of most often.
+        failures.append(f"  usage: the EXIT_* scan found only {len(codes)} constants: {sorted(codes)}")
+    undocumented = sorted(set(codes.values()) - set(EXIT_MEANINGS))
+    if undocumented:
+        failures.append(
+            f"  usage: {undocumented} has no EXIT_MEANINGS entry — a caller that "
+            "branches on it has nothing to read"
+        )
+
+    # Gap A, found by `ac-verifier` on this change's own pre-merge gate: the
+    # `build_parser` factory catches a change INSIDE the factory, and nothing
+    # caught `main` ceasing to call it. Measured — `main` rebuilt with an
+    # inline `argparse.ArgumentParser` left every vector above green, which is
+    # exactly the outcome the factory was introduced to prevent. So drive
+    # `main` ITSELF. It stays offline because the parse fails before any
+    # network call, and a `main` that RETURNS instead of raising is a failure
+    # too: that would mean it accepted the junk argv.
+    usage_checks += 1
+    real_argv = sys.argv
+    try:
+        sys.argv = ["check-ci-checks.py", "--", "--pr", "1115"]
+        with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
+            returned = main()
+    except SystemExit as exc:
+        code = exc.code if isinstance(exc.code, int) else 1
+        if code != EXIT_USAGE:
+            failures.append(
+                f"  usage/main(): exits {code}"
+                + (f" (EXIT_FAILED, {EXIT_MEANINGS[EXIT_FAILED]!r}) — the T12 collision"
+                   if code == EXIT_FAILED else "")
+                + f", expected {EXIT_USAGE}; `main` must parse through `build_parser`"
+            )
+    except Exception as exc:  # noqa: BLE001 — a crash here must be a reported failure, not a traceback
+        failures.append(f"  usage/main(): raised {type(exc).__name__}: {exc}")
+    else:
+        failures.append(
+            f"  usage/main(): returned {returned!r} instead of refusing a junk argv — "
+            "it parsed `-- --pr 1115` as valid"
+        )
+    finally:
+        sys.argv = real_argv
+
+    # And the `exit()` coercion, which has no other witness. A guard whose
+    # outcome is redundant still needs a test (CLAUDE.md): without this, the
+    # coercion reads as dead code and "the tests still pass without it" is a
+    # persuasive argument for deleting it. Measured: removing it left the
+    # self-test green.
+    usage_checks += 1
+    try:
+        with contextlib.redirect_stderr(io.StringIO()):
+            build_parser().exit(EXIT_FAILED)
+    except SystemExit as exc:
+        if exc.code != EXIT_USAGE:
+            failures.append(
+                f"  usage/exit() coercion: `parser.exit({EXIT_FAILED})` gave {exc.code!r}, "
+                f"expected {EXIT_USAGE} — an argparse that exits 2 outside `error()` "
+                "would restore the collision"
+            )
+    except Exception as exc:  # noqa: BLE001
+        failures.append(f"  usage/exit() coercion: raised {type(exc).__name__}: {exc}")
+    else:
+        failures.append("  usage/exit() coercion: `parser.exit` did not exit at all")
 
     if failures:
         print("check-ci-checks self-test FAILED:", file=sys.stderr)

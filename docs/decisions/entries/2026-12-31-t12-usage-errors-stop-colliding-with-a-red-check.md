@@ -62,19 +62,80 @@ Three details worth stating, because each was a decision rather than a default:
 - **`--help` and `--version` exit 0 and are untouched.** Help is not an error.
   The remap is on 2 alone precisely so it cannot swallow them, and there is a
   vector for that, below.
-- **`main` builds its parser through a `build_parser()` factory, and the
-  self-test calls that same function.** A vector that constructed its own
-  `UsageExitParser` would prove the class and nothing about the script: `main`
-  reverting to a plain `ArgumentParser` would leave it green. This is the same
-  wiring lesson as the `pr_facts`/`resolve_pull` check added for H29 (#1113),
-  which exists because a `pr_facts` that went back to a single read left every
-  vector above it green.
+- **`main` builds its parser through a `build_parser()` factory, the self-test
+  calls that same function, and the self-test also drives `main` itself.** A
+  vector that constructed its own `UsageExitParser` would prove the class and
+  nothing about the script. Same wiring lesson as the `pr_facts`/`resolve_pull`
+  check added for H29 (#1113), which exists because a `pr_facts` that went back
+  to a single read left every vector above it green. Why `main` is driven too
+  is the subject of "What the gate caught in this change" below — the factory
+  alone was not enough, and the first draft said it was.
 
-`EXIT_MEANINGS` now maps every code to what it means to a caller, and the
-self-test asserts they are pairwise distinct — so a future code cannot be added
-on top of an existing one, which is the bug this entry is about in general form.
+`EXIT_MEANINGS` maps every code to what it means to a caller, and the self-test
+scans the module for every `EXIT_*` name and asserts their **values** are
+distinct and documented — so a future code cannot be added on top of an existing
+one, which is the bug this entry is about in general form.
 
-### Mutation-checked, four ways
+### What the gate caught in this change
+
+Both gaps below were found by `ac-verifier` on this change's own `/pre-merge`
+run, by measurement rather than by reading, and both are instances of the
+failure the change exists to fix. They are recorded here rather than quietly
+fixed, because what is interesting is that a fix written *with* CLAUDE.md's
+"Verify that a check can fail" section open still shipped two guards that could
+not fail.
+
+**Gap A — the factory caught a change inside itself and nothing caught `main`
+ceasing to call it.** The vectors all went through `build_parser()`, so
+reverting the class inside that function turned four of them red, as intended.
+But `main` is free to stop calling the factory altogether: the verifier replaced
+`args = build_parser().parse_args()` with an inline plain `ArgumentParser`
+declaring the same three arguments, and **every vector stayed green while
+`pnpm run ci:checks -- --pr 1115` went back to exiting 2.** The fix had been
+un-wired at the one joint the wiring check did not cover, and the
+`build_parser` docstring asserted coverage it did not have. So `self_test` now
+drives `main` itself — `sys.argv` set to a junk argv, `main()` called, the code
+read off the `SystemExit`, `sys.argv` restored in a `finally` — and a `main`
+that *returns* instead of raising is a failure too, since that would mean it
+accepted the junk. Re-measured after the fix: the same mutation now produces
+exactly one named failure, `usage/main(): exits 2 (EXIT_FAILED, 'the checks ran
+and something is red') — the T12 collision, expected 64`.
+
+The first attempt to reproduce that mutation was itself worthless and is worth
+recording: inlining a parser that declared *no* arguments made `--self-test`
+an unrecognized argument, so the self-test never ran and the stock parser's own
+exit 2 was the only output. It looked like a caught mutation and measured
+nothing — an apparatus that failed before reaching the thing under test.
+
+**Gap B — the distinctness assertion was true by construction.** It read
+`len(set(EXIT_MEANINGS)) != len(EXIT_MEANINGS)`, and a dict cannot hold a
+duplicate key, so that half could never fire; only the hand-written
+`EXIT_USAGE in {...}` half did anything. The verifier added `EXIT_NEW = 2` with
+its own `EXIT_MEANINGS` entry and the self-test stayed green. This is
+CLAUDE.md's "two check-digit guards validating arithmetic the code had just
+performed itself, so they were true by construction" — arriving inside the fix
+for a collision, in the guard written to prevent the next one. It now scans the
+module's own `EXIT_*` names and groups them by value, which refuses that
+mutation by name: `usage: exit codes collide: {2: ['EXIT_FAILED', 'EXIT_NEW']}`.
+The scan carries a positive control of its own — fewer than seven constants
+found means it is reporting an empty world rather than a clean one.
+
+**And the `exit()` coercion had no witness at all.** Removing it left the
+self-test green, which makes it read as dead code; "the tests still pass
+without it" is a persuasive argument for deleting something load-bearing, and
+CLAUDE.md says a guard whose outcome is redundant still needs a test. It has
+one now: `build_parser().exit(2)` must raise `SystemExit(64)`.
+
+**One process note, since it cost twenty minutes.** Two of these fixes were
+written while a gate agent still held the worktree, and its mutate-and-restore
+cycle silently reverted two doc edits made in that window — producing a
+self-test run that reported the override as missing while the file on disk
+plainly contained it. That is N91 (#432) exactly: a reviewer is read-only about
+*fixing* and not about *writing*. The base commit existed, so nothing was lost;
+the reading that mattered was comparing the tree against `HEAD` rather than
+trusting either the red run or the file.
+
+### Mutation-checked, seven ways
 
 Per CLAUDE.md's "Verify that a check can fail". Each mutation was asserted to
 have actually applied to the file before anything was run (`assert t != before`),
@@ -87,6 +148,9 @@ nothing — and each produced a **named failure, not a crash**:
 | `error()` exits silently, dropping the usage line | ``usage/pnpm's `--` separator: printed no usage line, only ''`` ×4 |
 | `--pr` given `choices=["nothing"]`, so the parser refuses every real value | `usage/valid parse: `--pr 1115` must parse, got exit 64 / None — the usage vectors above prove nothing against a parser that refuses everything` |
 | `exit()` remaps EVERY status, not just 2 | `usage/--help: exits 64, expected 0` |
+| `main` inlines an equivalent plain `ArgumentParser` (Gap A) | `usage/main(): exits 2 (EXIT_FAILED, ...) — the T12 collision, expected 64` |
+| `EXIT_NEW = 2` added with its own `EXIT_MEANINGS` entry (Gap B) | `usage: exit codes collide: {2: ['EXIT_FAILED', 'EXIT_NEW']}` |
+| the `exit()` coercion removed | ``usage/exit() coercion: `parser.exit(2)` gave 2, expected 64`` |
 
 The third is the positive control, and it is the one that matters most: without
 it, every other vector is satisfied by a parser that refuses *everything*, which
