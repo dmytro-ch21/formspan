@@ -555,10 +555,25 @@ self-test, not a check of any PR.
 Exit codes are distinct on purpose: **1** nothing ran, a declared check is
 missing, or one was **skipped**; **2** something failed; **3** still running;
 **4** could not ask GitHub; **5** green but the PR is CONFLICTING, so the green
-is about a merge commit that no longer exists. A *skipped* check is counted as
+is about a merge commit that no longer exists; **64** you called it wrong, so it
+checked nothing and claims nothing. A *skipped* check is counted as
 not-checked rather than passed — five jobs behind a job-level `if:` are five
 check runs with the right names and a green tick, which is the same absence
 wearing better camouflage.
+
+**64 exists because argparse's default collided with 2** (T12, #1382). Every
+usage error — an unknown flag, a missing value, `--pr` and `--sha` together —
+used to exit **2**, the code this script publishes for *a check went red*.
+Measured 2026-09-11 while merging #1115 and again 2026-12-31: `pnpm run
+ci:checks -- --pr 1115` forwards the `--` literally, prints `unrecognized
+arguments`, and exited 2 — so a merge loop that branches on the code hunts a red
+check that never existed, and a wrapper treating only 0 as pass logs the run as
+checked-and-not-green **when nothing was ever checked**. 64 is BSD's `EX_USAGE`
+and collides with none of 0–5; `--self-test` asserts the codes stay pairwise
+distinct, and that `--help` still exits 0.
+
+**Pass arguments straight after the script name — `pnpm run ci:checks --pr <n>`,
+never `-- --pr <n>`.** pnpm forwards the separator to the script here.
 
 One deliberate tolerance: `mergeable` is `UNKNOWN` for a few seconds after every
 push, and `ci:checks` prints a note and still exits 0 there rather than crying
