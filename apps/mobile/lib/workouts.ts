@@ -7,6 +7,7 @@ import type { TokenGetter } from './useAuthToken';
 import type { Exercise } from './exercises';
 import { formatDistance, formatWeight, type UnitSystem } from './units';
 import { newTraceId, traceparent } from './trace';
+import { markBeforeRequest, noteRequested } from './workoutFreshness';
 
 export type Sport = 'strength' | 'running' | 'bjj';
 export type Goal = 'general' | 'powerlifting' | 'hypertrophy' | 'endurance';
@@ -311,13 +312,17 @@ export async function listWorkouts(
   scope: 'mine' | 'public',
   signal?: AbortSignal,
 ): Promise<Workout[]> {
+  // Before the request: what is uploaded from here on may be missing from the answer.
+  const mark = markBeforeRequest();
   const body = await request<{ workouts: Workout[] }>(
     getToken,
     `/workouts?scope=${scope}`,
     {},
     signal,
   );
-  return body.workouts ?? [];
+  const list = body.workouts ?? [];
+  noteRequested(list, mark);
+  return list;
 }
 
 export async function getWorkout(
