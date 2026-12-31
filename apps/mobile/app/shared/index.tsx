@@ -1,5 +1,5 @@
 import { useAuth } from '@clerk/clerk-expo';
-import { Stack, useRouter, type Href } from 'expo-router';
+import { Stack, useNavigation, useRouter, type Href } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, RefreshControl, StyleSheet } from 'react-native';
 
@@ -8,11 +8,13 @@ import { Text, View } from '@/components/Themed';
 import { vola } from '@/constants/Colors';
 import { useAccent } from '@/lib/AccentProvider';
 import { forgetSavedFoodsPulled } from '@/lib/foodLog';
+import { cacheWorkouts } from '@/lib/sessionStore';
 import { request as requestSync } from '@/lib/sync';
 import { acceptAllShares, acceptAllSummary } from '@/lib/shareAcceptAll';
 import { publishShareInboxCount } from '@/lib/shareInbox';
 import { playSound } from '@/lib/sounds';
 import { useAuthToken } from '@/lib/useAuthToken';
+import { listWorkouts } from '@/lib/workouts';
 import {
   acceptShare,
   dismissShare,
@@ -95,6 +97,9 @@ const DESTINATION: Record<string, (id: string) => Href> = {
  */
 const LANDED_MESSAGE = 'Accepted — the copy is yours now.';
 
+/** Added when the accept worked and the plan could not be fetched (W31). */
+const OPEN_WORKOUTS = 'open Workouts when you’re online.';
+
 /**
  * The `busy` value while Accept all runs (N529/#960). `busy` was already a
  * share id or null, and every control already disables on `busy !== null`,
@@ -118,6 +123,7 @@ export default function SharedScreen() {
   const { userId } = useAuth();
   const accent = useAccent();
   const router = useRouter();
+  const navigation = useNavigation();
 
   const [inbox, setInbox] = useState<ShareCard[] | null>(null);
   const [sent, setSent] = useState<SentShareCard[] | null>(null);
@@ -192,6 +198,20 @@ export default function SharedScreen() {
     if (userId) await forgetSavedFoodsPulled(userId).catch(() => {});
   }, [userId]);
 
+  // W31: the copy is made server-side, and a plan is edited and opened offline
+  // from `workout_cache`, which `requestSync` does not pull. The whole `mine`
+  // list, because `cacheWorkouts` deletes cached rows missing from it. False
+  // when it did not arrive, never an error: the accept itself worked.
+  const bringWorkoutsOver = useCallback(async () => {
+    if (!userId) return false;
+    try {
+      await cacheWorkouts(userId, await listWorkouts(getToken, 'mine'));
+      return true;
+    } catch {
+      return false;
+    }
+  }, [userId, getToken]);
+
   const accept = useCallback(
     async (card: ShareCard) => {
       setBusy(card.id);
@@ -208,17 +228,30 @@ export default function SharedScreen() {
         // and until it lands the accepted card is still on screen and still
         // tappable — a second tap would 404 against a share that is gone.
         setInbox((prev) => prev?.filter((s) => s.id !== card.id) ?? prev);
-        // The copy was made SERVER-SIDE, so this device has never heard of it.
-        // Without a pull the new plan is missing from the Workouts tab until
-        // something else happens to refresh, which reads as the accept having
-        // silently failed.
         if (card.resource_type.startsWith('nutrition_')) await foodNotPulledYet();
+        let onPhone = true;
+        if (copy.resource_type === 'workout') {
+          // The row is already gone and the fetch can be slow on gym wifi.
+          setLanded(`${LANDED_MESSAGE} Opening it…`);
+          onPhone = await bringWorkoutsOver();
+        }
+        // After the fetch: a push landing between its response and the cache
+        // write would have that write delete the plan just pushed.
         requestSync('share-accepted');
         const to = DESTINATION[copy.resource_type];
-        // Navigate to the RECIPIENT'S copy — never the sender's id, which they
-        // have no permission to open.
-        if (to) router.push(to(copy.resource_id));
-        else {
+        if (!onPhone) {
+          // Opened now it could be read but not edited, so it is not opened.
+          setLanded(`${LANDED_MESSAGE} It isn’t on this phone yet: ${OPEN_WORKOUTS}`);
+        } else if (to) {
+          // The athlete may have gone somewhere else while the plan was on its
+          // way, and is not pulled back.
+          if (mounted.current && navigation.isFocused()) {
+            setLanded(null);
+            // Navigate to the RECIPIENT'S copy — never the sender's id, which
+            // they have no permission to open.
+            router.push(to(copy.resource_id));
+          } else setLanded(LANDED_MESSAGE);
+        } else {
           // No route for this kind. The accept WORKED, so say so — otherwise
           // the row just disappears and the only signal is its absence, which
           // reads as the tap having failed.
@@ -235,7 +268,7 @@ export default function SharedScreen() {
         setBusy(null);
       }
     },
-    [getToken, router, reload, foodNotPulledYet],
+    [getToken, router, navigation, reload, foodNotPulledYet, bringWorkoutsOver],
   );
 
   /**
@@ -266,24 +299,29 @@ export default function SharedScreen() {
         (id) => acceptShare(getToken, id),
         { onAccepted: (id) => setInbox((prev) => prev?.filter((s) => s.id !== id) ?? prev) },
       );
+      if (failed.length > 0) {
+        setCardErrors(Object.fromEntries(failed.map((f) => [f.id, f.error])));
+      }
+      // Said before the fetch below, which can be slow with every card gone.
+      const summary = acceptAllSummary(accepted.length, failed.length);
+      setLanded(summary.landed);
+      setActionError(summary.error);
       if (accepted.length > 0) {
         playSound('success');
         const food = accepted.some(({ id }) =>
           inbox.find((c) => c.id === id)?.resource_type.startsWith('nutrition_'),
         );
         if (food) await foodNotPulledYet();
+        const plans = accepted.some(({ result }) => result.resource_type === 'workout');
+        if (plans && !(await bringWorkoutsOver())) {
+          setLanded(`${summary.landed} Your workouts aren’t on this phone yet: ${OPEN_WORKOUTS}`);
+        }
         requestSync('share-accepted');
       }
-      if (failed.length > 0) {
-        setCardErrors(Object.fromEntries(failed.map((f) => [f.id, f.error])));
-      }
-      const summary = acceptAllSummary(accepted.length, failed.length);
-      setLanded(summary.landed);
-      setActionError(summary.error);
     } finally {
       setBusy(null);
     }
-  }, [inbox, getToken, foodNotPulledYet]);
+  }, [inbox, getToken, foodNotPulledYet, bringWorkoutsOver]);
 
   // One verb for declining and for the sender taking it back — DELETE
   // /v1/shares/{id} covers both, because both are "this, gone".
@@ -403,7 +441,7 @@ export default function SharedScreen() {
                   </View>
                   <View style={styles.cardActions}>
                     <PressableScale
-                      onPress={() => accept(card)}
+                      onPress={() => void accept(card)}
                       disabled={busy !== null}
                       style={[
                         styles.accept,
