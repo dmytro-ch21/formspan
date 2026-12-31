@@ -1,3 +1,4 @@
+import { markBeforeRequest, notePushed, noteRequested } from '@/lib/workoutFreshness';
 import { useEffect, useState } from 'react';
 import { act, configure, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 
@@ -248,6 +249,21 @@ it('starting a session from a template sends the chosen intent, not always norma
     'u1',
     expect.objectContaining({ intent: 'light' }),
   );
+});
+
+it('keeps the LOCAL copy when an edit was uploaded while the server copy was on its way', async () => {
+  mockCachedWorkouts.mockResolvedValue([plan('Edited In The Gym')]);
+  mockGetWorkout.mockImplementation(async () => {
+    const answer = plan('Old Server Name');
+    noteRequested(answer as object, markBeforeRequest());
+    notePushed('w1');
+    return answer;
+  });
+  await render(<WorkoutDetailScreen />);
+  await waitFor(() => expect(mockGetWorkout).toHaveBeenCalled());
+  await act(async () => {});
+  expect(screen.queryByText('Old Server Name')).toBeNull();
+  expect(screen.getAllByText('Edited In The Gym').length).toBeGreaterThan(0);
 });
 
 it('keeps the LOCAL copy on screen when the local row is dirty', async () => {

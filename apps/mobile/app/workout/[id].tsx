@@ -38,6 +38,7 @@ import {
   type Workout,
   type WorkoutItem,
 } from '@/lib/workouts';
+import { pushedSince } from '@/lib/workoutFreshness';
 import {
   applySuggestions,
   fetchSuggestions,
@@ -188,7 +189,9 @@ export default function WorkoutDetailScreen() {
       const dirtyLocal = await dirtyWorkoutIDs(userId).catch(() => new Set<string>());
       sport = w.sport;
       setError(null);
-      if (!dirtyLocal.has(id)) {
+      // Nor is it newer if ours was uploaded after it was asked for (F74): the
+      // row is clean again, and the answer does not have the change.
+      if (!dirtyLocal.has(id) && !pushedSince(w, id)) {
         setWorkout(w);
         setItems(w.items);
       }

@@ -9,9 +9,11 @@ import {
   createLocalWorkout,
   deleteLocalWorkout,
   renameLocalWorkout,
+  saveLocalWorkoutItems,
   syncSessions,
 } from '../sessionStore';
-import { listWorkouts, type Workout } from '../workouts';
+import { pushedSince } from '../workoutFreshness';
+import { getWorkout, listWorkouts, type Workout } from '../workouts';
 import { migratedFixture, type FixtureDb } from './support/sqlite';
 
 let mockUuid = 0;
@@ -99,6 +101,41 @@ it('does not bring back a workout deleted and uploaded after the list was asked 
   await syncSessions('u1', token);
   await cacheWorkouts('u1', stale);
   expect(await names()).toEqual([]);
+});
+
+// The window the bug is really about: the upload lands while the request is out.
+it('keeps a rename uploaded while the list was in flight', async () => {
+  await synced('a', 'Old');
+  mockFetch.mockImplementationOnce(async () => {
+    const snapshot = server;
+    await renameLocalWorkout('u1', 'a', 'New');
+    await syncSessions('u1', token);
+    return {
+      ok: true,
+      status: 200,
+      headers: { get: () => null },
+      json: async () => ({ workouts: snapshot }),
+    };
+  });
+  await cacheWorkouts('u1', await list());
+  expect(await names()).toEqual(['New']);
+});
+
+it('keeps an item edit uploaded after the list was asked for', async () => {
+  await synced('a', 'Legs');
+  const stale = await list();
+  await saveLocalWorkoutItems('u1', 'a', [{ exercise_id: 'squat' } as never]);
+  await syncSessions('u1', token);
+  await cacheWorkouts('u1', stale);
+  expect((await cachedWorkouts('u1'))[0].items).toHaveLength(1);
+});
+
+it('marks a single fetched workout the same way', async () => {
+  await synced('a', 'Legs');
+  const one = await getWorkout(token, 'a');
+  await renameLocalWorkout('u1', 'a', 'New');
+  await syncSessions('u1', token);
+  expect(pushedSince(one, 'a')).toBe(true);
 });
 
 it('still takes a later list as the truth for the same workout', async () => {

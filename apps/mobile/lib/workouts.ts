@@ -330,7 +330,10 @@ export async function getWorkout(
   id: string,
   signal?: AbortSignal,
 ): Promise<Workout> {
-  return request<Workout>(getToken, `/workouts/${encodeURIComponent(id)}`, {}, signal);
+  const mark = markBeforeRequest();
+  const w = await request<Workout>(getToken, `/workouts/${encodeURIComponent(id)}`, {}, signal);
+  noteRequested(w, mark);
+  return w;
 }
 
 export async function createWorkout(

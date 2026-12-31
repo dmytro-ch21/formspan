@@ -107,6 +107,9 @@ export default function StartSessionScreen() {
       const list = await listWorkouts(getToken, 'mine');
       setWorkouts(list.filter((w) => w.sport === sport));
       await cacheWorkouts(userId, list);
+      // What the cache kept, not the answer: it may predate an upload (F74),
+      // and a session starts from these items.
+      setWorkouts(await cachedWorkouts(userId, sport));
       setError(null);
     } catch {
       // Offline is not an error here — whatever the cache had is on screen,

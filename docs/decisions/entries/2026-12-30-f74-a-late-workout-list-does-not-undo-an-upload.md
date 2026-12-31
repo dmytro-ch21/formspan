@@ -11,4 +11,8 @@ the cache leaves those rows alone until a later list. The mark travels with the
 list so no caller can forget it. A list built by hand has no mark and is treated
 as fresh.
 
+The same mark guards two screens the reviews found: the workout screen no
+longer adopts a fetched copy older than an upload, and the start screen shows
+what the cache kept rather than the downloaded list.
+
 Found by reading (W31 review) and reproduced in a test; not seen on a device.
