@@ -1,6 +1,8 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { ApiError } from '@/lib/apiError';
 
 import AthleteScreen from '../../app/athlete/[username]';
+import ProfileItemScreen from '../../app/profile-item';
 import ProfileSharingScreen from '../../app/profile/sharing';
 import { ProfilePageNotice } from '../../components/profile/ProfilePageNotice';
 
@@ -9,6 +11,9 @@ const mockPush = jest.fn();
 const mockPrefs = new Map<string, string>();
 const mockGetToken = async () => 't';
 let mockUsername = 'sam';
+let mockParams: Record<string, string> = {};
+const mockForget = jest.fn(async (_u: string) => {});
+const mockSync = jest.fn((_reason: string) => {});
 
 jest.mock('@/lib/apiRequest', () => ({
   apiRequest: (_t: unknown, path: string, init?: { method?: string; body?: string }) =>
@@ -17,6 +22,14 @@ jest.mock('@/lib/apiRequest', () => ({
 const mockProfile = jest.fn(async () => ({ username: 'me_handle' }));
 const mockRefocus = { current: 0 };
 jest.mock('@/lib/profile', () => ({ getProfile: () => mockProfile() }));
+jest.mock('@/lib/foodLog', () => ({ forgetSavedFoodsPulled: (u: string) => mockForget(u) }));
+jest.mock('@/lib/sync', () => ({ request: (r: string) => mockSync(r) }));
+const mockList = jest.fn(async () => [{ id: 'mine-1' }]);
+const mockCache = jest.fn(async (_u: string, _list: object[]) => {});
+jest.mock('@/lib/workouts', () => ({ listWorkouts: () => mockList() }));
+jest.mock('@/lib/sessionStore', () => ({
+  cacheWorkouts: (u: string, list: object[]) => mockCache(u, list),
+}));
 jest.mock('@/lib/apiError', () => ({
   ApiError: class extends Error {},
   isNotFound: (e: { status?: number }) => e?.status === 404,
@@ -34,7 +47,7 @@ jest.mock('expo-router', () => {
   return {
     Stack: { Screen: () => null },
     useRouter: () => ({ push: mockPush }),
-    useLocalSearchParams: () => ({ username: mockUsername }),
+    useLocalSearchParams: () => ({ username: mockUsername, ...mockParams }),
     // Bumping `mockRefocus` stands for the screen being focused again.
     useFocusEffect: (fn: () => void) => useEffect(fn, [fn, mockRefocus.current]),
   };
@@ -46,6 +59,8 @@ const settings = (confirmed: boolean) => ({
   records: true,
   training: true,
   weight: false,
+  programs: true,
+  recipes: true,
   confirmed,
 });
 
@@ -75,6 +90,18 @@ const friendPage = {
     { kind: 'first_podium', basis: 'reported', achieved_on: '2026-05-02' },
   ],
   training: [],
+  programs: [{ id: 'w1', name: 'Push day', sport: 'strength', exercises: 1 }],
+  recipes: [
+    {
+      id: 'r1',
+      name: 'Oats',
+      serving_label: '1 bowl',
+      kcal: 400,
+      protein_g: 30,
+      carb_g: 40,
+      fat_g: 10,
+    },
+  ],
 };
 
 beforeEach(() => {
@@ -82,6 +109,11 @@ beforeEach(() => {
   mockPush.mockReset();
   mockPrefs.clear();
   mockUsername = 'sam';
+  mockParams = {};
+  mockForget.mockClear();
+  mockSync.mockClear();
+  mockList.mockClear();
+  mockCache.mockClear();
 });
 
 describe('an athlete’s page', () => {
@@ -144,7 +176,7 @@ describe('the switches', () => {
     expect(mockApi).toHaveBeenCalledWith(
       'PUT',
       '/profile/page-settings',
-      '{"belt":true,"badges":true,"records":false,"training":true,"weight":false}',
+      '{"belt":true,"badges":true,"records":false,"training":true,"weight":false,"programs":true,"recipes":true}',
     );
     expect(screen.queryByTestId('profile-sharing-save')).toBeNull();
 
@@ -276,5 +308,168 @@ describe('the one-time notice', () => {
     await render(<ProfilePageNotice />);
     await act(async () => {});
     expect(screen.queryByTestId('profile-notice')).toBeNull();
+  });
+});
+
+/** What `apiRequest` throws for an answer from the server. */
+const refusal = (status: number) =>
+  Object.assign(Object.create(ApiError.prototype) as Error, { status });
+
+describe('programs and recipes', () => {
+  const program = {
+    id: 'w1',
+    name: 'Push day',
+    sport: 'strength',
+    exercises: 1,
+    items: [{ exercise_name: 'Bench Press', target_sets: 3, target_reps: 5, target_weight_kg: 80 }],
+  };
+  const recipe = {
+    ...friendPage.recipes[0],
+    items: [{ name: 'Rolled oats', quantity: 2, serving_label: '50 g' }],
+  };
+  const answer = (copy: () => object = () => ({ id: 'mine-1' })) =>
+    mockApi.mockImplementation(async (method: string, path: string) => {
+      if (method === 'POST') return copy();
+      if (path.endsWith('/page')) return friendPage;
+      return path.includes('/programs/') ? program : recipe;
+    });
+  const tap = async (label: string) => {
+    await act(async () => fireEvent.press(screen.getByText(label)));
+  };
+
+  it('lists them on the page and opens one', async () => {
+    answer();
+    await render(<AthleteScreen />);
+    await waitFor(() => screen.getByText('Push day'));
+    expect(screen.getByText('400 kcal · 30 g protein per serving')).toBeTruthy();
+    await tap('Push day');
+    expect(mockPush).toHaveBeenCalledWith({
+      pathname: '/profile-item',
+      params: { username: 'sam', kind: 'program', id: 'w1', mine: '' },
+    });
+  });
+
+  it('puts a copied program on this phone before offering to open it', async () => {
+    mockParams = { kind: 'program', id: 'w1' };
+    answer();
+    await render(<ProfileItemScreen />);
+    await waitFor(() => screen.getByText('Bench Press'));
+    expect(screen.getByText('3 × 5 · 80kg')).toBeTruthy();
+    await tap('Save a copy');
+    expect(mockApi).toHaveBeenCalledWith('POST', '/users/sam/programs/w1/copy', undefined);
+    expect(mockCache).toHaveBeenCalledWith('me', [{ id: 'mine-1' }]);
+    expect(screen.queryByText('Save a copy')).toBeNull();
+    await tap('Open your copy');
+    expect(mockPush).toHaveBeenCalledWith({ pathname: '/workout/[id]', params: { id: 'mine-1' } });
+  });
+
+  it('does not offer to open a program this phone could not fetch', async () => {
+    mockParams = { kind: 'program', id: 'w1' };
+    answer();
+    mockList.mockRejectedValueOnce(new Error('offline'));
+    await render(<ProfileItemScreen />);
+    await waitFor(() => screen.getByText('Bench Press'));
+    await tap('Save a copy');
+    expect(screen.getByText(/isn’t on this phone yet/)).toBeTruthy();
+    expect(screen.queryByText('Open your copy')).toBeNull();
+    expect(screen.queryByText('Save a copy')).toBeNull();
+  });
+
+  it('makes the phone pull its foods after saving a recipe', async () => {
+    mockParams = { kind: 'recipe', id: 'r1' };
+    answer();
+    await render(<ProfileItemScreen />);
+    await waitFor(() => screen.getByText('Rolled oats'));
+    await tap('Save a copy');
+    expect(mockForget).toHaveBeenCalledWith('me');
+    expect(mockSync).toHaveBeenCalled();
+    await tap('Go to your foods');
+    expect(mockPush).toHaveBeenCalledWith('/food/saved');
+  });
+
+  it('takes a withdrawn item off the screen when the save finds it gone', async () => {
+    mockParams = { kind: 'program', id: 'w1' };
+    answer(() => {
+      throw refusal(404);
+    });
+    await render(<ProfileItemScreen />);
+    await waitFor(() => screen.getByText('Bench Press'));
+    await tap('Save a copy');
+    expect(screen.queryByText('Bench Press')).toBeNull();
+    expect(screen.queryByText('Save a copy')).toBeNull();
+    expect(screen.getByText('This program isn’t shared any more.')).toBeTruthy();
+  });
+
+  it.each([
+    ['refused', 400, 'Couldn’t save a copy. Try again.', 0],
+    ['a gateway error', 502, /Check your own list/, 1],
+    ['lost', 0, /Check your own list/, 1],
+  ])('says what is known when the save is %s', async (_name, status, words, looked) => {
+    mockParams = { kind: 'recipe', id: 'r1' };
+    answer(() => {
+      throw status ? refusal(status) : new Error('offline');
+    });
+    await render(<ProfileItemScreen />);
+    await waitFor(() => screen.getByText('Rolled oats'));
+    await tap('Save a copy');
+    expect(screen.getByText(words)).toBeTruthy();
+    expect(mockSync).toHaveBeenCalledTimes(looked);
+  });
+
+  it('offers no copy of your own', async () => {
+    mockParams = { kind: 'program', id: 'w1', mine: '1' };
+    answer();
+    await render(<ProfileItemScreen />);
+    await waitFor(() => screen.getByText('Bench Press'));
+    expect(screen.queryByText('Save a copy')).toBeNull();
+  });
+
+  it('says so when it is no longer shared', async () => {
+    mockParams = { kind: 'program', id: 'w1' };
+    mockApi.mockRejectedValue(Object.assign(new Error('nf'), { status: 404 }));
+    await render(<ProfileItemScreen />);
+    await waitFor(() => screen.getByText('This program isn’t shared any more.'));
+    expect(screen.queryByText('Try again')).toBeNull();
+  });
+
+  it.each([
+    ['a kind that climbs', { kind: '../../account/deletion', id: 'w1' }, 'sam'],
+    ['an id that climbs', { kind: 'program', id: '..' }, 'sam'],
+    ['a name that climbs', { kind: 'program', id: 'w1' }, '..'],
+  ])('sends nothing for %s', async (_name, params, username) => {
+    mockUsername = username;
+    mockParams = params;
+    answer();
+    await render(<ProfileItemScreen />);
+    await act(async () => {});
+    expect(mockApi).not.toHaveBeenCalled();
+    expect(screen.queryByText('Save a copy')).toBeNull();
+  });
+
+  it('offers no copy of your own', async () => {
+    mockParams = { kind: 'program', id: 'w1', mine: '1' };
+    answer();
+    await render(<ProfileItemScreen />);
+    await waitFor(() => screen.getByText('Bench Press'));
+    expect(screen.queryByText('Save a copy')).toBeNull();
+  });
+
+  it('says so when it is no longer shared', async () => {
+    mockParams = { kind: 'program', id: 'w1' };
+    mockApi.mockRejectedValue(Object.assign(new Error('nf'), { status: 404 }));
+    await render(<ProfileItemScreen />);
+    await waitFor(() => screen.getByText('This program isn’t shared any more.'));
+    expect(screen.queryByText('Try again')).toBeNull();
+  });
+
+  it('does not claim nothing was saved when the reply is lost', async () => {
+    mockParams = { kind: 'program', id: 'w1' };
+    answer(() => {
+      throw new Error('offline');
+    });
+    await render(<ProfileItemScreen />);
+    await waitFor(() => screen.getByText('Bench Press'));
+    await tap('Save a copy');
+    expect(screen.getByText(/Check your own list/)).toBeTruthy();
   });
 });

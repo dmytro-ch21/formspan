@@ -17,7 +17,14 @@ import {
 } from '@/lib/accomplishments';
 import { ApiError, isNotFound } from '@/lib/apiError';
 import { sendFriendRequest } from '@/lib/friends';
-import { fetchProfilePage, pageDate, type PageRecord, type ProfilePage } from '@/lib/profilePage';
+import { PressableScale } from '@/components/ui/PressableScale';
+import {
+  fetchProfilePage,
+  pageDate,
+  type PageRecord,
+  type ItemKind,
+  type ProfilePage,
+} from '@/lib/profilePage';
 import { assistedNote, formatRecord, RECORD_LABEL, type PersonalRecord } from '@/lib/records';
 import { formatVolume, formatWeight, type UnitSystem } from '@/lib/units';
 import { useAuthToken } from '@/lib/useAuthToken';
@@ -188,7 +195,9 @@ function Athlete() {
 }
 
 function hasSections(p: ProfilePage): boolean {
-  return Boolean(p.belt || p.weight || p.badges || p.records || p.training);
+  return Boolean(
+    p.belt || p.weight || p.badges || p.records || p.training || p.programs || p.recipes,
+  );
 }
 
 function Section({
@@ -210,15 +219,42 @@ function Section({
   );
 }
 
-function Line({ title, detail, value }: { title: string; detail: string; value?: string }) {
-  return (
-    <View style={styles.line} accessible>
+function Line({
+  title,
+  detail,
+  value,
+  onPress,
+}: {
+  title: string;
+  detail: string;
+  value?: string;
+  onPress?: () => void;
+}) {
+  const body = (
+    <>
       <View style={styles.lineBody}>
         <Text style={styles.lineTitle}>{title}</Text>
         <Text style={styles.muted}>{detail}</Text>
       </View>
       {value ? <Text style={styles.value}>{value}</Text> : null}
-    </View>
+    </>
+  );
+  if (!onPress) {
+    return (
+      <View style={styles.line} accessible>
+        {body}
+      </View>
+    );
+  }
+  return (
+    <PressableScale
+      style={styles.line}
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={`${title}. ${detail}`}
+    >
+      {body}
+    </PressableScale>
   );
 }
 
@@ -230,6 +266,12 @@ function recordDetail(r: PageRecord, u: UnitSystem): string {
 }
 
 function Sections({ page, units }: { page: ProfilePage; units: UnitSystem }) {
+  const router = useRouter();
+  const open = (kind: ItemKind, id: string) =>
+    router.push({
+      pathname: '/profile-item',
+      params: { username: page.username, kind, id, mine: page.relation === 'self' ? '1' : '' },
+    });
   const badges = page.badges?.filter((b) =>
     (ACCOMPLISHMENT_KINDS as readonly string[]).includes(b.kind),
   );
@@ -268,6 +310,30 @@ function Sections({ page, units }: { page: ProfilePage; units: UnitSystem }) {
               title={t.name || SPORTS[t.sport] || 'Training'}
               detail={`${SPORTS[t.sport] ?? 'Training'} · ${new Date(t.ended_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}`}
               value={t.tonnage_kg > 0 ? formatVolume(t.tonnage_kg, units) : undefined}
+            />
+          ))}
+        </Section>
+      )}
+      {page.programs && (
+        <Section title="Programs" empty={page.programs.length === 0}>
+          {page.programs.map((w) => (
+            <Line
+              key={w.id}
+              title={w.name}
+              detail={`${SPORTS[w.sport] ?? 'Training'} · ${w.exercises} ${w.exercises === 1 ? 'exercise' : 'exercises'}`}
+              onPress={() => open('program', w.id)}
+            />
+          ))}
+        </Section>
+      )}
+      {page.recipes && (
+        <Section title="Recipes" empty={page.recipes.length === 0}>
+          {page.recipes.map((r) => (
+            <Line
+              key={r.id}
+              title={r.name}
+              detail={`${Math.round(r.kcal)} kcal · ${Math.round(r.protein_g)} g protein per serving`}
+              onPress={() => open('recipe', r.id)}
             />
           ))}
         </Section>

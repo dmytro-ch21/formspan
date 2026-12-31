@@ -3121,6 +3121,51 @@ components:
           type: boolean
           readOnly: true
           description: False until the athlete has saved their switches.
+        programs:
+          type: boolean
+          description: Optional on write; a client that omits it does not turn it on.
+        recipes:
+          type: boolean
+          description: Optional on write, like `programs`.
+    FriendProgram:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string }
+        sport: { type: string }
+        exercises: { type: integer }
+        items:
+          type: array
+          description: Present on the single program, not in the page's list.
+          items:
+            type: object
+            properties:
+              exercise_name: { type: string }
+              target_sets: { type: integer, nullable: true }
+              target_reps: { type: integer, nullable: true }
+              target_weight_kg: { type: number, nullable: true }
+              target_seconds: { type: integer, nullable: true }
+              target_distance_m: { type: integer, nullable: true }
+    FriendRecipe:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string }
+        serving_label: { type: string }
+        kcal: { type: number }
+        protein_g: { type: number }
+        carb_g: { type: number }
+        fat_g: { type: number }
+        yield_servings: { type: number, nullable: true }
+        items:
+          type: array
+          description: Present on the single recipe, not in the page's list.
+          items:
+            type: object
+            properties:
+              name: { type: string }
+              quantity: { type: number }
+              serving_label: { type: string }
     ProfilePage:
       type: object
       required: [username, display_name, relation]
@@ -3179,6 +3224,12 @@ components:
           properties:
             weight_kg: { type: number }
             measured_on: { type: string, format: date }
+        programs:
+          type: array
+          items: { $ref: "#/components/schemas/FriendProgram" }
+        recipes:
+          type: array
+          items: { $ref: "#/components/schemas/FriendRecipe" }
     PublicProfile:
       type: object
       description: >
@@ -8278,6 +8329,108 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ProfilePage" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /users/{username}/programs/{id}:
+    get:
+      summary: One program from a friend's profile page
+      operationId: getFriendProgram
+      description: >
+        Under the page's rule: the athlete or an accepted friend, their switch
+        on, and for a friend their switches saved. Every refusal is 404. No
+        notes are sent.
+      parameters:
+      - name: username
+        in: path
+        required: true
+        schema: { type: string }
+      - name: id
+        in: path
+        required: true
+        schema: { type: string }
+      responses:
+        "200":
+          description: The program.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FriendProgram" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /users/{username}/programs/{id}/copy:
+    post:
+      summary: Save a copy of a friend's program
+      operationId: copyFriendProgram
+      parameters:
+      - name: username
+        in: path
+        required: true
+        schema: { type: string }
+      - name: id
+        in: path
+        required: true
+        schema: { type: string }
+      responses:
+        "201":
+          description: The id of the caller's own copy.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id]
+                properties:
+                  id: { type: string }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /users/{username}/recipes/{id}:
+    get:
+      summary: One recipe from a friend's profile page
+      operationId: getFriendRecipe
+      description: >
+        Under the page's rule: the athlete or an accepted friend, their switch
+        on, and for a friend their switches saved. Every refusal is 404. No
+        notes are sent.
+      parameters:
+      - name: username
+        in: path
+        required: true
+        schema: { type: string }
+      - name: id
+        in: path
+        required: true
+        schema: { type: string }
+      responses:
+        "200":
+          description: The recipe.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FriendRecipe" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /users/{username}/recipes/{id}/copy:
+    post:
+      summary: Save a copy of a friend's recipe
+      operationId: copyFriendRecipe
+      parameters:
+      - name: username
+        in: path
+        required: true
+        schema: { type: string }
+      - name: id
+        in: path
+        required: true
+        schema: { type: string }
+      responses:
+        "201":
+          description: The id of the caller's own copy.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id]
+                properties:
+                  id: { type: string }
+        "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
   /profile/page-settings:

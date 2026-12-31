@@ -33,9 +33,60 @@ export type ProfilePage = {
     tonnage_kg: number;
   }[];
   weight?: { weight_kg: number; measured_on: string };
+  programs?: FriendProgram[];
+  recipes?: FriendRecipe[];
 };
 
-export const SECTION_KEYS = ['belt', 'badges', 'records', 'training', 'weight'] as const;
+export type FriendProgram = { id: string; name: string; sport: string; exercises: number };
+export type ProgramDetail = FriendProgram & {
+  items: {
+    exercise_name: string;
+    target_sets: number | null;
+    target_reps: number | null;
+    target_weight_kg: number | null;
+    target_seconds: number | null;
+    target_distance_m: number | null;
+  }[];
+};
+export type FriendRecipe = {
+  id: string;
+  name: string;
+  serving_label: string;
+  kcal: number;
+  protein_g: number;
+  carb_g: number;
+  fat_g: number;
+  yield_servings: number | null;
+};
+export type RecipeDetail = FriendRecipe & {
+  items: { name: string; quantity: number; serving_label: string }[];
+};
+export type ItemKind = 'program' | 'recipe';
+
+/** These arrive from a link, so none of them is trusted to shape a path. */
+export function isItemKind(kind: unknown): kind is ItemKind {
+  return kind === 'program' || kind === 'recipe';
+}
+
+// encodeURIComponent leaves "." and ".." alone, and both climb the path.
+export function isPathValue(value: unknown): value is string {
+  return typeof value === 'string' && value !== '' && value !== '.' && value !== '..';
+}
+
+function segment(value: string): string {
+  if (!isPathValue(value)) throw new Error('Not a name.');
+  return encodeURIComponent(value);
+}
+
+export const SECTION_KEYS = [
+  'belt',
+  'badges',
+  'records',
+  'training',
+  'weight',
+  'programs',
+  'recipes',
+] as const;
 export type SectionKey = (typeof SECTION_KEYS)[number];
 
 export type PageSettings = Record<SectionKey, boolean> & {
@@ -48,7 +99,7 @@ export function fetchProfilePage(
   username: string,
   signal?: AbortSignal,
 ): Promise<ProfilePage> {
-  return apiRequest<ProfilePage>(getToken, `/users/${encodeURIComponent(username)}/page`, {
+  return apiRequest<ProfilePage>(getToken, `/users/${segment(username)}/page`, {
     signal,
   });
 }
@@ -72,5 +123,33 @@ export function pageDate(day: string): string {
     day: 'numeric',
     month: 'short',
     year: 'numeric',
+  });
+}
+
+function itemPath(username: string, kind: ItemKind, id: string): string {
+  if (!isItemKind(kind)) throw new Error('Not a kind.');
+  const list = kind === 'program' ? 'programs' : 'recipes';
+  return `/users/${segment(username)}/${list}/${segment(id)}`;
+}
+
+export function fetchFriendItem<T extends ProgramDetail | RecipeDetail>(
+  getToken: TokenGetter,
+  username: string,
+  kind: ItemKind,
+  id: string,
+  signal?: AbortSignal,
+): Promise<T> {
+  return apiRequest<T>(getToken, itemPath(username, kind, id), { signal });
+}
+
+/** Saves your own copy and returns its id. */
+export function copyFriendItem(
+  getToken: TokenGetter,
+  username: string,
+  kind: ItemKind,
+  id: string,
+): Promise<{ id: string }> {
+  return apiRequest<{ id: string }>(getToken, `${itemPath(username, kind, id)}/copy`, {
+    method: 'POST',
   });
 }

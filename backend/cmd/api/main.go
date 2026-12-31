@@ -373,6 +373,8 @@ func main() {
 		Accomplishments: accomplishment.NewPostgresRepository(pool),
 		Training:        feed.NewPostgresRepository(pool, friendRepo),
 		Lifts:           session.NewPostgresRepository(pool),
+		Programs:        workoutRepo,
+		Recipes:         nutrition.NewPostgresRepository(pool),
 	}, photoStore)
 	planHandler := plan.NewHandler(plan.NewPostgresRepository(pool))
 	themeHandler := theme.NewHandler(theme.NewPostgresRepository(pool))
@@ -902,6 +904,10 @@ func main() {
 	mux.Handle("PATCH /v1/modules", verifier.RequireAuth(http.HandlerFunc(profileHandler.SetModules)))
 	// Profile pages (N604): another athlete's data, decided in athletepage.
 	mux.Handle("GET /v1/users/{username}/page", verifier.RequireAuth(http.HandlerFunc(athletePageHandler.Get)))
+	mux.Handle("GET /v1/users/{username}/programs/{id}", verifier.RequireAuth(http.HandlerFunc(athletePageHandler.Program)))
+	mux.Handle("POST /v1/users/{username}/programs/{id}/copy", verifier.RequireAuth(http.HandlerFunc(athletePageHandler.CopyProgram)))
+	mux.Handle("GET /v1/users/{username}/recipes/{id}", verifier.RequireAuth(http.HandlerFunc(athletePageHandler.Recipe)))
+	mux.Handle("POST /v1/users/{username}/recipes/{id}/copy", verifier.RequireAuth(http.HandlerFunc(athletePageHandler.CopyRecipe)))
 	mux.Handle("GET /v1/profile/page-settings", verifier.RequireAuth(http.HandlerFunc(athletePageHandler.GetSettings)))
 	mux.Handle("PUT /v1/profile/page-settings", verifier.RequireAuth(http.HandlerFunc(athletePageHandler.PutSettings)))
 

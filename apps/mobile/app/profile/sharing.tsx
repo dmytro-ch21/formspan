@@ -30,6 +30,14 @@ export const SECTION_COPY: Record<SectionKey, { label: string; hint: string }> =
     hint: 'Your last ten finished sessions: name, sport, date and time, sets and volume. Shown even if your training is not in the feed. Never your notes.',
   },
   weight: { label: 'Body weight', hint: 'Your latest weigh-in. Off unless you turn it on.' },
+  programs: {
+    label: 'Programs',
+    hint: 'Your workouts, including copies of VOLA or public ones. Not ones a friend sent you. Notes stay private.',
+  },
+  recipes: {
+    label: 'Recipes',
+    hint: 'Recipes you made, not ones sent to you. Friends can save a copy.',
+  },
 };
 
 /**

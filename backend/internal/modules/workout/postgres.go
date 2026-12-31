@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -627,6 +628,8 @@ func (r *PostgresRepository) CopyTo(ctx context.Context, tx pgx.Tx, resourceID, 
 		name, notes string
 		sport       Sport
 		goal        *Goal
+		sharedBy    *string
+		sharedAt    *time.Time
 	)
 	// The SAME visibility predicate the share was authorized under, re-applied
 	// at accept time. Authorization happened when the share was SENT and this
@@ -634,9 +637,9 @@ func (r *PostgresRepository) CopyTo(ctx context.Context, tx pgx.Tx, resourceID, 
 	// $1` would copy whatever holds that id by then. With client-supplied ids,
 	// one freed by a delete and re-taken by another athlete is not hypothetical.
 	err := tx.QueryRow(ctx, `
-		SELECT name, sport, goal, notes
+		SELECT name, sport, goal, notes, shared_by_user_id, shared_at
 		FROM workouts WHERE `+visibleTo+` AND id = $2`,
-		sharerID, resourceID).Scan(&name, &sport, &goal, &notes)
+		sharerID, resourceID).Scan(&name, &sport, &goal, &notes, &sharedBy, &sharedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		// Deleted between sending and accepting — or no longer the sharer's to
 		// pass on. The share module clears the dead row rather than letting it
@@ -647,12 +650,19 @@ func (r *PostgresRepository) CopyTo(ctx context.Context, tx pgx.Tx, resourceID, 
 		return "", false, fmt.Errorf("workout: copy read: %w", err)
 	}
 
+	// Sent by somebody else: remember who. Duplicating a received one keeps
+	// its origin, so a copy of a copy is still not the athlete's to publish.
+	if sharerID != newOwnerID {
+		now := time.Now()
+		sharedBy, sharedAt = &sharerID, &now
+	}
+
 	var newID string
 	if err := tx.QueryRow(ctx, `
-		INSERT INTO workouts (id, owner_user_id, name, sport, goal, notes, visibility)
-		VALUES (gen_random_uuid()::text, $1, $2, $3, $4, $5, 'private')
+		INSERT INTO workouts (id, owner_user_id, name, sport, goal, notes, visibility, shared_by_user_id, shared_at)
+		VALUES (gen_random_uuid()::text, $1, $2, $3, $4, $5, 'private', $6, $7)
 		RETURNING id`,
-		newOwnerID, name, sport, goal, notes).Scan(&newID); err != nil {
+		newOwnerID, name, sport, goal, notes, sharedBy, sharedAt).Scan(&newID); err != nil {
 		return "", false, fmt.Errorf("workout: copy insert: %w", err)
 	}
 
