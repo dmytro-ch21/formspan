@@ -656,6 +656,16 @@ describe('the drop gap counts slots without the lifted row (N553)', () => {
     expect(gap).toBeLessThan(order.indexOf('food-entry-c-row'));
   });
 
+  /**
+   * The indicator must take no room: anything that does moves the lifted row
+   * away from the finger holding it.
+   */
+  it.each([0, 1, 2])('marks slot %i without moving any row', async (slot) => {
+    await dragCard('a', slot);
+    const line = screen.getByTestId('meal-breakfast-drop-gap');
+    expect(StyleSheet.flatten(line.props.style).position).toBe('absolute');
+  });
+
   it('a drop at the END of the meal opens the seam below the last row', async () => {
     // Lifting `a` leaves [b, c], which has two slots — so slot 2 is the end of
     // the meal, and the seam belongs BELOW c. Asserting the position and not

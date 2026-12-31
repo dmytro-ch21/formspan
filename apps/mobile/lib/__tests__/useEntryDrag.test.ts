@@ -393,3 +393,25 @@ describe('F44 — haptics', () => {
     expect(impact()).toBe(0);
   });
 });
+
+/**
+ * The row builds its `PanResponder` from these, so a new identity mid-drag
+ * restarts the gesture's `dy` and the lifted row leaves the finger. The day
+ * view passes a new `onDrop` on every render.
+ */
+describe('callbacks a live gesture holds', () => {
+  it('keep their identity when onDrop and measure stay or onDrop changes', async () => {
+    const measure = async () => ({ sections: [], rows: [] });
+    const first = jest.fn();
+    const second = jest.fn();
+    const { result, rerender } = await renderHook(
+      ({ onDrop }: { onDrop: () => void }) => useEntryDrag({ enabled: true, measure, onDrop }),
+      { initialProps: { onDrop: first } },
+    );
+    const before = result.current;
+    await rerender({ onDrop: second });
+    for (const key of ['start', 'move', 'end', 'cancel'] as const) {
+      expect([key, result.current[key] === before[key]]).toEqual([key, true]);
+    }
+  });
+});
